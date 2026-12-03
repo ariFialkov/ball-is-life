@@ -681,14 +681,15 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
   holder.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(SKELETON_BONES.map((b) => bones[b]));
   const meshes: THREE.SkinnedMesh[] = [];
-  for (const [b, m] of [
-    [body, bodyMat],
-    [jersey, jerseyMat],
-    [shorts, shortsMat],
+  for (const [b, m, name] of [
+    [body, bodyMat, 'body'],
+    [jersey, jerseyMat, 'jersey'],
+    [shorts, shortsMat, 'shorts'],
   ] as const) {
     const g = b.build();
     g.scale(h, h, h);
     const mesh = new THREE.SkinnedMesh(g, m);
+    mesh.name = name;
     mesh.frustumCulled = false;
     mesh.castShadow = true;
     mesh.receiveShadow = false;

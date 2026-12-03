@@ -26,6 +26,14 @@ series and to rosters that keep getting updated.
   from a rolling recording of the scene; the match is paused while one plays, so they never touch
   the game.
 
+## Asset catalog (for artists)
+
+`asset-catalog/` is a second page, deployed with the game at **`<pages-url>/asset-catalog/`** (e.g. `https://arifialkov.github.io/ball-is-life/asset-catalog/`; locally `npm run dev` then `/asset-catalog/`). It lists every 3D asset in the game: the arena (court, hoops, stands, crowd, jumbotron, ad boards, lights), the player body and skeleton, all 24 team kits, the balls, the All-Star contest props and the team crests.
+
+Everything is **built live with the game's own code** (no exported copies that can go stale): each card has a rendered thumbnail and the stats read from the real objects (size in metres, triangles, vertices, draw calls, instances, parts, materials with team-colour flags, textures, bones, lights). Search matches names, tags, files, parts and colours (e.g. `rim`, `kit away`, `#ff7a1a`); filter by category, team-coloured, has textures, rigged or instanced; pick a preview team to see team-coloured assets in its colours; sort by name, triangles or size. Clicking an asset opens a live 3D viewer (orbit, wireframe, turntable, animation picker for players, PNG snapshot), the texture canvases with PNG downloads, the parts / materials / bones tables, reskin notes, and the code that builds it (excerpt + GitHub line link). **Export manifest (JSON)** downloads all of it for tooling; `?asset=<id>` deep-links one asset.
+
+Sources: arena parts are named children of `Arena` (`getObjectByName('rim')` etc.), contest props are factories in `src/engine/props.ts`, players come from `src/engine/body.ts` (geometry) and `src/engine/jersey.ts` (kit textures), balls from `src/engine/ball.ts`, crests from `src/data/logos.ts`. The catalog's registry is `src/catalog/registry.ts`: add an entry there when a new 3D asset is added to the game.
+
 ## Quick start
 
 ```bash

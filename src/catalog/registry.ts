@@ -1,0 +1,368 @@
+/**
+ * Every 3D asset in the game, built with the game's own code. The catalog renders each one,
+ * measures it (see inspect.ts) and links to where it is made, so the listing can never drift from
+ * what the game actually draws.
+ */
+import * as THREE from 'three';
+import { Arena } from '../engine/arena.ts';
+import { Ball, type BallStyle } from '../engine/ball.ts';
+import { Character } from '../engine/character.ts';
+import * as P from '../engine/props.ts';
+import { teamLogoCanvas } from '../data/logos.ts';
+import { TEAMS, type TeamDef } from '../data/teams.ts';
+import arenaSrc from '../engine/arena.ts?raw';
+import ballSrc from '../engine/ball.ts?raw';
+import bodySrc from '../engine/body.ts?raw';
+import characterSrc from '../engine/character.ts?raw';
+import jerseySrc from '../engine/jersey.ts?raw';
+import propsSrc from '../engine/props.ts?raw';
+import logosSrc from '../data/logos.ts?raw';
+import teamsSrc from '../data/teams.ts?raw';
+
+export const REPO = 'https://github.com/ariFialkov/ball-is-life/blob/main/';
+
+/** Source text by repo path, for line links and code excerpts. */
+export const SOURCES: Record<string, string> = {
+  'src/engine/arena.ts': arenaSrc,
+  'src/engine/ball.ts': ballSrc,
+  'src/engine/body.ts': bodySrc,
+  'src/engine/character.ts': characterSrc,
+  'src/engine/jersey.ts': jerseySrc,
+  'src/engine/props.ts': propsSrc,
+  'src/data/logos.ts': logosSrc,
+  'src/data/teams.ts': teamsSrc,
+};
+
+export type Category = 'Arena' | 'Players' | 'Kits' | 'Balls' | 'Contest props' | 'Textures';
+export const CATEGORIES: Category[] = ['Arena', 'Players', 'Kits', 'Balls', 'Contest props', 'Textures'];
+
+export interface BuildCtx {
+  /** The preview team (team-coloured assets are built in its colours). */
+  team: TeamDef;
+  /** A second team (the away side of the crowd). */
+  away: TeamDef;
+}
+
+export interface Built {
+  object: THREE.Object3D;
+  /** Players: the character, so the viewer can pose and animate it. */
+  character?: Character;
+  /** Shared resources the catalog must not dispose (cached textures). */
+  shared?: boolean;
+  /** Called every frame in the viewer. */
+  tick?: (dt: number, t: number) => void;
+}
+
+export interface SourceRef {
+  file: string;
+  /** Text that starts the definition (its line is looked up in the source). */
+  symbol: string;
+  label: string;
+}
+
+export interface AssetDef {
+  id: string;
+  name: string;
+  category: Category;
+  tags: string[];
+  /** Built in the preview team's colours (changes with the team picker). */
+  teamColored: boolean;
+  /** Bound to one team (kits). */
+  team?: TeamDef;
+  description: string;
+  /** Where and how to reskin it. */
+  reskin: string;
+  sources: SourceRef[];
+  /** Thumbnail camera direction (from the object toward the camera). */
+  view?: [number, number, number];
+  /** Named children left out of the framing (e.g. the roof plane). */
+  frameIgnore?: string[];
+  build?: (ctx: BuildCtx) => Built;
+  /** 2D textures (crests): the canvas itself. */
+  image?: (ctx: BuildCtx) => HTMLCanvasElement;
+  /** In-game uses of a texture. */
+  usedOn?: string;
+}
+
+// --- Helpers ----------------------------------------------------------------------------------
+
+const detach = (o: THREE.Object3D) => {
+  o.parent?.remove(o);
+  return o;
+};
+
+/** Build an arena and keep only one named part (the rest is disposed by the caller's GC). */
+function arenaPart(ctx: BuildCtx, name: string | null): Built {
+  const a = new Arena({ homeTeam: ctx.team, awayTeam: ctx.away, mobile: false });
+  a.drawJumbotron({ abbr: ctx.team.abbr, score: 88, color: ctx.team.colors.primary }, { abbr: ctx.away.abbr, score: 84, color: ctx.away.colors.primary }, '2:14', 'Q4  ·  SHOT 9');
+  const obj = name ? detach(a.group.getObjectByName(name)!) : a.group;
+  return { object: obj, tick: (_dt, t) => a.update(t) };
+}
+
+/** A posed player in a team kit. */
+function player(def: TeamDef['roster'][number], kit: TeamDef['kits']['home'], state: 'idle' | 'idleBall' | 'run' | 'dribble' | 'defense' = 'idle'): Built {
+  const c = new Character(def, kit);
+  c.setState(state);
+  for (let i = 0; i < 40; i++) c.update(1 / 60, state === 'run' ? 0.8 : 0);
+  return { object: c.root, character: c, tick: (dt) => c.update(dt, c.state === 'run' || c.state === 'dribble' ? 0.7 : 0) };
+}
+
+const src = (file: string, symbol: string, label = symbol): SourceRef => ({ file, symbol, label });
+
+// --- Registry ---------------------------------------------------------------------------------
+
+const ARENA_RESKIN =
+  'All arena geometry is generated in Arena (engine/arena.ts) from regulation court constants (engine/constants.ts). Team colours come from TeamDef.colors (data/teams.ts). Textures are painted on canvases at runtime: replace the canvas painting to restyle, or load an image into the same CanvasTexture slot.';
+
+const assets: AssetDef[] = [
+  {
+    id: 'arena',
+    name: 'Arena (complete)',
+    category: 'Arena',
+    tags: ['scene', 'composite', 'court', 'hoops', 'stands', 'crowd', 'lights', 'jumbotron'],
+    teamColored: true,
+    description: "The whole home arena as the game builds it for a match: court, both hoops, stands and upper-deck band, the instanced crowd, the jumbotron, ad boards and the lighting rig. Every part is a named child (getObjectByName).",
+    reskin: ARENA_RESKIN,
+    sources: [src('src/engine/arena.ts', 'export class Arena', 'Arena')],
+    view: [0.9, 0.75, 1.0],
+    frameIgnore: ['roof', 'lights'],
+    build: (ctx) => arenaPart(ctx, null),
+  },
+  {
+    id: 'court',
+    name: 'Court floor',
+    category: 'Arena',
+    tags: ['floor', 'hardwood', 'lines', 'paint', 'logo', 'apron', 'canvas texture'],
+    teamColored: true,
+    description: 'Regulation 28.65 x 15.24 m hardwood: planks, all court lines, team-coloured keys, the centre-court crest and sideline wordmarks are painted on one canvas texture; the out-of-bounds apron is a separate plane in the team secondary colour.',
+    reskin: 'Repaint in Arena.buildFloor: the 2048 px wide canvas is mapped 1:1 onto the court (px per metre = 2048 / 28.65). Keep line positions (they match the physics). The apron colour is TeamDef.colors.secondary x 0.55.',
+    sources: [src('src/engine/arena.ts', 'private buildFloor', 'Arena.buildFloor')],
+    view: [0.35, 1.0, 0.55],
+    build: (ctx) => arenaPart(ctx, 'court'),
+  },
+  {
+    id: 'hoop',
+    name: 'Hoop assembly',
+    category: 'Arena',
+    tags: ['backboard', 'rim', 'net', 'stanchion', 'pad', 'basket'],
+    teamColored: true,
+    description: 'One basket: glass backboard (physical material) with frame and shooter square, the rim (torus) and bracket, a line-segment net (animated in play), and the stanchion post, arm and team-coloured padding. Two are built, mirrored (hoopEast / hoopWest).',
+    reskin: 'Arena.buildHoop. Rim, backboard and net sizes are regulation and used by the ball physics (RIM_R, RIM_H, BACKBOARD_* in engine/constants.ts): restyle materials freely, but keep those dimensions. The pad uses TeamDef.colors.primary.',
+    sources: [src('src/engine/arena.ts', 'private buildHoop', 'Arena.buildHoop'), src('src/engine/arena.ts', 'export class Arena', 'nets (animated)')],
+    view: [-0.9, 0.35, 0.9],
+    build: (ctx) => arenaPart(ctx, 'hoopEast'),
+  },
+  {
+    id: 'stands',
+    name: 'Stands, upper deck and scorer’s table',
+    category: 'Arena',
+    tags: ['seating', 'bleachers', 'facade', 'table', 'roof'],
+    teamColored: true,
+    description: '14 stepped rows of seating on all four sides, the upper-deck facade band (team primary, slightly emissive), the scorer’s table and the dark roof plane.',
+    reskin: 'Arena.buildStands. Row count/depth/height are the loop constants; the crowd (separate asset) is placed on the same rows, so change both together.',
+    sources: [src('src/engine/arena.ts', 'private buildStands', 'Arena.buildStands')],
+    view: [0.8, 0.8, 1.0],
+    frameIgnore: ['roof'],
+    build: (ctx) => arenaPart(ctx, 'stands'),
+  },
+  {
+    id: 'crowd',
+    name: 'Crowd',
+    category: 'Arena',
+    tags: ['fans', 'instanced', 'capsule', 'shader', 'animated'],
+    teamColored: true,
+    description: 'Thousands of capsule fans in one InstancedMesh (one draw call), coloured per instance from a palette of the home and away team colours plus neutrals. A small vertex-shader patch makes some of them bob.',
+    reskin: 'Arena.buildCrowd. Swap the CapsuleGeometry for a low-poly fan mesh (keep it under ~60 triangles: it is instanced thousands of times). Colours: the palette array. Animation: the onBeforeCompile patch (uTime).',
+    sources: [src('src/engine/arena.ts', 'private buildCrowd', 'Arena.buildCrowd')],
+    view: [0.6, 0.9, 1.0],
+    build: (ctx) => arenaPart(ctx, 'crowd'),
+  },
+  {
+    id: 'jumbotron',
+    name: 'Jumbotron',
+    category: 'Arena',
+    tags: ['scoreboard', 'screen', 'canvas texture', 'live'],
+    teamColored: true,
+    description: 'Four-sided centre-hung scoreboard 16 m up: a dark frame and four screens sharing one live canvas texture (redrawn with the score and clocks by Arena.drawJumbotron).',
+    reskin: 'Frame/screens in Arena.buildJumbotron; the screen artwork is drawn every few frames by Arena.drawJumbotron (1024 x 384 canvas).',
+    sources: [src('src/engine/arena.ts', 'private buildJumbotron', 'Arena.buildJumbotron'), src('src/engine/arena.ts', '  drawJumbotron(', 'Arena.drawJumbotron')],
+    view: [0.9, 0.25, 1.0],
+    build: (ctx) => arenaPart(ctx, 'jumbotron'),
+  },
+  {
+    id: 'adboards',
+    name: 'Courtside ad boards',
+    category: 'Arena',
+    tags: ['signage', 'led', 'canvas texture', 'emissive'],
+    teamColored: true,
+    description: 'LED-style boards around the court (two sides, two ends) sharing a 2048 x 128 canvas of repeating slogans in the team colours, emissive so they glow.',
+    reskin: 'Arena.buildAdBoards: edit the words array or replace the canvas painting. The texture repeats horizontally (RepeatWrapping).',
+    sources: [src('src/engine/arena.ts', 'private buildAdBoards', 'Arena.buildAdBoards')],
+    view: [0.5, 0.6, 1.0],
+    build: (ctx) => arenaPart(ctx, 'adBoards'),
+  },
+  {
+    id: 'lights',
+    name: 'Lighting rig',
+    category: 'Arena',
+    tags: ['lights', 'shadows', 'spotlights', 'hemisphere', 'directional'],
+    teamColored: false,
+    description: 'Hemisphere fill, a shadow-casting key light, a cool fill light and four decorative spotlights over the court. Shown over the court floor with light helpers.',
+    reskin: 'Arena.buildLights. The key light’s shadow camera is fitted to the court; mobile uses a 1024 shadow map and dimmer spots.',
+    sources: [src('src/engine/arena.ts', 'private buildLights', 'Arena.buildLights')],
+    view: [0.7, 0.9, 1.0],
+    build: (ctx) => {
+      const a = new Arena({ homeTeam: ctx.team, mobile: false });
+      const g = new THREE.Group();
+      const lights = detach(a.group.getObjectByName('lights')!);
+      g.add(detach(a.group.getObjectByName('court')!), lights);
+      lights.traverse((o) => {
+        if (o instanceof THREE.SpotLight) g.add(new THREE.SpotLightHelper(o, 0xffd166));
+        if (o instanceof THREE.DirectionalLight) g.add(new THREE.DirectionalLightHelper(o, 2, 0x38ff7a));
+      });
+      g.userData.ownLights = true;
+      return { object: g };
+    },
+  },
+  {
+    id: 'player-rig',
+    name: 'Player body and skeleton',
+    category: 'Players',
+    tags: ['character', 'skinned', 'rig', 'bones', 'body', 'jersey', 'shorts'],
+    teamColored: true,
+    description: 'Every player is one procedurally generated, skinned body: a 17-bone skeleton driving three skinned meshes: body (vertex-coloured skin, hair, face, socks, shoes), jersey (canvas texture with cut-out neck and armholes) and shorts. Height, build (by position), skin tone and hair vary per player; all animation is procedural (engine/character.ts).',
+    reskin: 'Geometry: buildBody in engine/body.ts (height-normalised; proportions in engine/bodyShape.ts, J). Skin tones and hair colours: SKIN_TONES and HAIR in body.ts. Animation poses: Character.generatePose. Keep the bone names: the animation and IK address them.',
+    sources: [src('src/engine/body.ts', 'export function buildBody', 'buildBody'), src('src/engine/body.ts', 'export const SKELETON_BONES', 'SKELETON_BONES'), src('src/engine/character.ts', 'export class Character', 'Character')],
+    view: [0.5, 0.25, 1.0],
+    build: (ctx) => player(ctx.team.roster[0], ctx.team.kits.away, 'idleBall'),
+  },
+  ...(['PG', 'SF', 'C'] as const).map((pos, k): AssetDef => ({
+    id: `build-${pos.toLowerCase()}`,
+    name: `Body build: ${pos === 'PG' ? 'guard' : pos === 'SF' ? 'wing' : 'big man'} (${pos})`,
+    category: 'Players',
+    tags: ['character', 'skinned', 'build', 'proportions', pos],
+    teamColored: true,
+    description: `The same generated body at a ${pos === 'PG' ? 'point guard' : pos === 'SF' ? 'small forward' : 'centre'}'s height and build. Bulk scales with position (bulkFor in bodyShape.ts); limbs, hips and the jersey/shorts textures follow it.`,
+    reskin: 'Proportions: J and bulkFor in engine/bodyShape.ts; profiles (torsoProfile, jerseyProfile) shape the mesh rings.',
+    sources: [src('src/engine/body.ts', 'export function buildBody', 'buildBody')],
+    view: [0.5, 0.2, 1.0],
+    build: (ctx) => player(ctx.team.roster.find((p) => p.pos === pos) ?? ctx.team.roster[k], ctx.team.kits.home, 'idle'),
+  })),
+  ...TEAMS.flatMap((t) =>
+    (['home', 'away'] as const).map(
+      (side): AssetDef => ({
+        id: `kit-${t.id}-${side}`,
+        name: `${t.city} ${t.name} · ${side} kit`,
+        category: 'Kits',
+        tags: ['uniform', 'jersey', 'shorts', side, t.abbr, t.city, t.name, 'canvas texture'],
+        teamColored: false,
+        team: t,
+        description: `${t.city} ${t.name} ${side} uniform on a player: jersey ${t.kits[side].jersey}, trim ${t.kits[side].trim}, shorts ${t.kits[side].shorts}, numbers ${t.kits[side].number}. The jersey and shorts are painted canvases (name, number, crest, themed pattern) wrapped on the skinned meshes.`,
+        reskin: `Kit colours: kits.${side} in data/teams.ts (buildTeam). Artwork: paintJersey / paintShorts in engine/jersey.ts (jersey 1024 x 768, shorts 1024 x 512; half-size on mobile). The texture layout is shown below: download it, repaint, and either load the image in place of the canvas or port the change into the painter.`,
+        sources: [src('src/engine/jersey.ts', 'export function paintJersey', 'paintJersey'), src('src/engine/jersey.ts', 'export function paintShorts', 'paintShorts'), src('src/data/teams.ts', 'kits: {', 'TeamDef.kits')],
+        view: [0.35, 0.18, 1.0],
+        build: () => player(t.roster[0], t.kits[side], 'idle'),
+      }),
+    ),
+  ),
+  ...(
+    [
+      ['standard', 'Game ball', 'The match ball: orange pebbled leather with black channels, painted on a 512 x 256 equirectangular canvas.'],
+      ['money', 'Money ball', 'The 3-Point Contest money ball (worth 2): red, white and blue panels.'],
+      ['starry', 'Starry ball', 'The 3-Point Contest “starry” ball (the last rack’s bonus ball).'],
+    ] as [BallStyle, string, string][]
+  ).map(
+    ([style, name, description]): AssetDef => ({
+      id: `ball-${style}`,
+      name,
+      category: 'Balls',
+      tags: ['ball', 'sphere', 'canvas texture', style],
+      teamColored: false,
+      description: `${description} Radius 0.121 m (BALL_R), 24 x 18 segment sphere, with a separate soft shadow disc.`,
+      reskin: 'makeBallTexture / paintContestBall in engine/ball.ts paint the 512 x 256 texture (equirectangular: u around, v pole to pole). Keep BALL_R: the physics uses it.',
+      sources: [src('src/engine/ball.ts', 'export class Ball', 'Ball'), src('src/engine/ball.ts', style === 'standard' ? 'function makeBallTexture' : 'function paintContestBall', style === 'standard' ? 'makeBallTexture' : 'paintContestBall')],
+      view: [0.6, 0.5, 1.0],
+      build: () => {
+        const b = new Ball(style);
+        return { object: b.mesh, shared: true };
+      },
+    }),
+  ),
+  ...(
+    [
+      ['chair', 'Slalom chair', 'Skills Challenge chair to dribble around (team-coloured seat and back).', true, (ctx: BuildCtx) => P.makeChair(ctx.team), 'makeChair', ['seat', 'skills', 'obstacle'], [0.8, 0.6, 1]],
+      ['cone', 'Slalom cone', 'Small orange cone beside each slalom chair.', false, () => P.makeCone(), 'makeCone', ['cone', 'skills', 'obstacle'], [0.7, 0.5, 1]],
+      ['pylon', 'Crossover pylon', 'Tall banded pylon for the second-half crossover drill.', false, () => P.makePylon(), 'makePylon', ['cone', 'skills', 'obstacle'], [0.7, 0.5, 1]],
+      ['pass-target', 'Chest-pass target', 'Red ring with two bullseye rings on a weighted stand; the chest pass has to go through it.', false, () => P.makePassTarget(P.PASS_TARGET_H), 'makePassTarget', ['target', 'ring', 'skills'], [0.5, 0.35, 1]],
+      ['bounce-target', 'Bounce-pass target', 'Low cyan ring on two legs; the bounce pass comes up through it.', false, () => P.makeBounceTarget(P.BOUNCE_TARGET_H), 'makeBounceTarget', ['target', 'ring', 'skills'], [0.5, 0.4, 1]],
+      ['gate-arrow', 'Gate arrow', 'Big cyan chevron on the floor showing which side of a chair or pylon to go round.', false, () => P.makeGateArrow(), 'makeGateArrow', ['decal', 'floor', 'guide', 'skills'], [0.2, 1, 0.5]],
+      ['route-chevron', 'Route chevron', 'Small chevron of the painted route (one leg per stage, lit when it is that stage).', false, () => P.makeRouteChevron(), 'makeRouteChevron', ['decal', 'floor', 'guide', 'skills'], [0.2, 1, 0.5]],
+      ['spot-marker', 'Spot marker', 'Green floor ring marking a passing or shooting spot.', false, () => P.makeSpotMarker(), 'makeSpotMarker', ['decal', 'floor', 'guide', 'skills'], [0.2, 1, 0.6]],
+      ['logo-circle', 'Logo-three circle', 'Big painted circle on the logo-three spot (team colour).', true, (ctx: BuildCtx) => P.makeLogoCircle(ctx.team), 'makeLogoCircle', ['decal', 'floor', 'skills'], [0.2, 1, 0.6]],
+      ['beacon', 'Objective beacon', 'Pulsing column of light on the next Skills Challenge objective.', false, () => P.makeBeacon(), 'makeBeacon', ['fx', 'guide', 'skills', 'transparent'], [0.7, 0.4, 1]],
+      ['station-sign', 'Station sign', 'Camera-facing sprite sign for each station (number badge + title, 512 x 128 canvas).', true, (ctx: BuildCtx) => P.makeSign('1', 'CHAIRS', ctx.team.colors.primary), 'makeSign', ['sprite', 'sign', 'skills', 'canvas texture'], [0, 0, 1]],
+      ['ball-rack', '3-point ball rack', 'Rack holding five balls at each 3-Point Contest station (team-coloured top).', true, (ctx: BuildCtx) => P.makeBallRack(ctx.team, 1.45), 'makeBallRack', ['rack', '3-point', 'stand'], [0.6, 0.6, 1]],
+      ['money-stand', 'Money-ball stand', 'Short stand for the money ball between the racks.', true, (ctx: BuildCtx) => P.makeBallRack(ctx.team, 0.45), 'makeBallRack', ['rack', '3-point', 'stand'], [0.6, 0.6, 1]],
+    ] as [string, string, string, boolean, (ctx: BuildCtx) => THREE.Object3D, string, string[], [number, number, number]][]
+  ).map(
+    ([id, name, description, teamColored, make, fn, tags, view]): AssetDef => ({
+      id: `prop-${id}`,
+      name,
+      category: 'Contest props',
+      tags: [...tags, 'all-star', 'prop'],
+      teamColored,
+      description,
+      reskin: `Factory ${fn} in engine/props.ts (used by the contests, which only place it). Built in its own local frame: feet on y = 0, facing +Z.`,
+      sources: [src('src/engine/props.ts', `export function ${fn}`, fn)],
+      view,
+      build: (ctx) => ({ object: make(ctx) }),
+    }),
+  ),
+  ...TEAMS.map(
+    (t): AssetDef => ({
+      id: `crest-${t.id}`,
+      name: `${t.city} ${t.name} crest`,
+      category: 'Textures',
+      tags: ['logo', 'crest', 'badge', '2d', t.abbr, t.city, t.name],
+      teamColored: false,
+      team: t,
+      description: `Procedural crest for the ${t.city} ${t.name} (${t.abbr}): shield, motif and abbreviation in ${t.colors.primary} / ${t.colors.secondary}.`,
+      reskin: 'drawLogo / drawMotif in data/logos.ts draw the crest at any size. To use artwork instead, return an image from teamLogoCanvas (every use goes through it or drawLogo).',
+      usedOn: 'Centre court (court texture), jersey chest, HUD score bug, menus and results screens.',
+      sources: [src('src/data/logos.ts', 'export function drawLogo', 'drawLogo'), src('src/data/logos.ts', 'export function drawMotif', 'drawMotif')],
+      image: () => teamLogoCanvas(t, 512),
+    }),
+  ),
+];
+
+export const ASSETS = assets;
+
+/** 1-based line of a definition in its source file (0 if not found). */
+export function sourceLine(ref: SourceRef): number {
+  const text = SOURCES[ref.file];
+  if (!text) return 0;
+  const i = text.indexOf(ref.symbol);
+  return i < 0 ? 0 : text.slice(0, i).split('\n').length;
+}
+
+/** The definition's code: from its line to the end of the block (by brace depth), capped. */
+export function sourceExcerpt(ref: SourceRef, maxLines = 90): string {
+  const text = SOURCES[ref.file];
+  const line = sourceLine(ref);
+  if (!text || !line) return '';
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let depth = 0;
+  let opened = false;
+  for (let i = line - 1; i < lines.length && out.length < maxLines; i++) {
+    out.push(lines[i]);
+    for (const ch of lines[i]) {
+      if (ch === '{') {
+        depth++;
+        opened = true;
+      } else if (ch === '}') depth--;
+    }
+    if (opened && depth <= 0) break;
+  }
+  return out.join('\n');
+}

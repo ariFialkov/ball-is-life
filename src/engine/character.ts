@@ -282,10 +282,12 @@ export class Character {
     });
     // Selection ring under the controlled player.
     this.highlight = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }));
+    this.highlight.name = 'selectionRing';
     this.highlight.rotation.x = -Math.PI / 2;
     this.highlight.position.y = 0.012;
     this.root.add(this.highlight);
     this.shadowBlob = new THREE.Mesh(new THREE.CircleGeometry(0.4, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+    this.shadowBlob.name = 'shadowBlob';
     this.shadowBlob.rotation.x = -Math.PI / 2;
     this.shadowBlob.position.y = 0.008;
     this.root.add(this.shadowBlob);

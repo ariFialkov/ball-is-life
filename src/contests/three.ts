@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeBallRack } from '../engine/props.ts';
 import type { App, Screen } from '../app/app.ts';
 import { h } from '../app/app.ts';
 import { RIM_H, RIM_X } from '../engine/constants.ts';
@@ -281,21 +282,9 @@ class ThreePointContest {
 
   private buildRacks() {
     const s = this.scene;
-    const mat = new THREE.MeshStandardMaterial({ color: 0x1c1c22, metalness: 0.5, roughness: 0.4 });
-    const accent = new THREE.MeshStandardMaterial({ color: this.o.team.colors.primary, emissive: new THREE.Color(this.o.team.colors.primary).multiplyScalar(0.3) });
     for (const st of this.stations) {
-      const g = new THREE.Group();
-      const len = st.kind === 'rack' ? 1.45 : 0.45;
-      const top = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.36), accent);
-      top.position.y = 0.74;
-      g.add(top);
-      for (const dx of [-len / 2 + 0.06, len / 2 - 0.06]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.74, 0.3), mat);
-        leg.position.set(dx, 0.37, 0);
-        g.add(leg);
-      }
+      const g = makeBallRack(this.o.team, st.kind === 'rack' ? 1.45 : 0.45);
       g.position.copy(st.stand);
-      g.rotation.y = Math.atan2(st.along.z, -st.along.x) + Math.PI;
       g.rotation.y = Math.atan2(-st.along.z, st.along.x);
       s.group.add(g);
       this.stands.push(g);

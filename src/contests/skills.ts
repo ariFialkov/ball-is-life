@@ -9,6 +9,7 @@ import { audio } from '../engine/audio.ts';
 import { buttonNames } from '../engine/input.ts';
 import { clamp } from '../core/rng.ts';
 import { dunkBallPos, evalDunk, newDunkFrame, planDunk, type DunkFrame, type DunkPlan } from '../match/dunk.ts';
+import { BOUNCE_TARGET_H, PASS_TARGET_H, ROUTE_ON, TARGET_R, chevronGeometry, makeBeacon, makeBounceTarget, makeChair, makeCone, makeGateArrow, makeLogoCircle, makePassTarget, makePylon, makeRouteChevron, makeSign, makeSpotMarker, routeMaterial } from '../engine/props.ts';
 import { ContestScene, ReleaseMeter, type ContestOptions, type StandingRow } from './base.ts';
 import { launchJumper, plannedMiss, releaseError } from './shotPhysics.ts';
 import { USER, planRounds, rank, roundTargets, type Id, type RoundPlan } from './plan.ts';
@@ -32,8 +33,7 @@ const CHAIRS = [-10.5, -7.5, -4.5, -1.5];
 const GATE_SIDE = [1, -1, 1, -1];
 const CONE_Z = 2.4;
 const PASS_SPOT = new THREE.Vector3(1.6, 0, 2.2);
-const TARGET = new THREE.Vector3(5.4, 1.5, 6.3);
-const TARGET_R = 0.42;
+const TARGET = new THREE.Vector3(5.4, PASS_TARGET_H, 6.3);
 const START = new THREE.Vector3(-HALF_L + 1.0, 0, 0);
 /** On the 3-point line on the wing at the first end (clear of the chairs). */
 const THREE_SPOT = new THREE.Vector3(-RIM_X + 7.6 * Math.cos(0.6), 0, 7.6 * Math.sin(0.6));
@@ -45,7 +45,7 @@ const CONE_LINE = -4.6;
 const CONE_SIDE = [1, -1, 1, -1];
 const BOUNCE_SPOT = new THREE.Vector3(7.6, 0, -3.4);
 /** A low ring: the bounce pass has to come up through it. */
-const BOUNCE_TARGET = new THREE.Vector3(10.6, 0.85, -6.3);
+const BOUNCE_TARGET = new THREE.Vector3(10.6, BOUNCE_TARGET_H, -6.3);
 const DUNK_SPOT = new THREE.Vector3(RIM_X - 1.5, 0, -0.6);
 /** The logo three: about 9.4m out at the top of the far end. */
 const LOGO_SPOT = new THREE.Vector3(RIM_X - 9.4, 0, 0);
@@ -179,63 +179,38 @@ class SkillsChallenge {
   private buildCourse(): THREE.Mesh {
     const s = this.scene;
     const team = this.o.team;
-    const chairMat = new THREE.MeshStandardMaterial({ color: 0x23232b, roughness: 0.6 });
-    const seatMat = new THREE.MeshStandardMaterial({ color: team.colors.primary });
-    const coneMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, emissive: 0x552200 });
+    // Pieces come from engine/props.ts (shared with the asset catalog); this places them.
     CHAIRS.forEach((x, i) => {
-      const chair = new THREE.Group();
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), seatMat);
-      seat.position.y = 0.48;
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), seatMat);
-      back.position.set(0, 0.75, -0.22);
-      chair.add(seat, back);
-      for (const [dx, dz] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.48, 0.04), chairMat);
-        leg.position.set(dx, 0.24, dz);
-        chair.add(leg);
-      }
+      const chair = makeChair(team);
       chair.position.set(x, 0, 0);
       chair.rotation.y = -Math.PI / 2;
       s.group.add(chair);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.5, 12), coneMat);
+      const cone = makeCone();
       cone.position.set(x, 0.25, GATE_SIDE[i] * CONE_Z);
       s.group.add(cone);
       // A big chevron on the floor on the side of the chair to go round (pointing the way).
-      const arrow = new THREE.Mesh(chevronGeometry(1.15), new THREE.MeshBasicMaterial({ color: ROUTE_ON, side: THREE.DoubleSide, transparent: true, opacity: 0.95 }));
-      arrow.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+      const arrow = makeGateArrow();
       arrow.position.set(x, 0.022, GATE_SIDE[i] * CONE_Z * 0.5);
       s.group.add(arrow);
       this.markers.push(arrow);
     });
     // Second half: crossover cones (tall pylons), each with its arrow on the side to go.
-    const pylonMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, emissive: 0x552200 });
-    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
     CONES.forEach((x, i) => {
-      const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.85, 16), pylonMat);
-      pylon.position.set(x, 0.425, CONE_LINE);
-      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.15, 0.1, 16), stripeMat);
-      stripe.position.set(x, 0.5, CONE_LINE);
-      s.group.add(pylon, stripe);
-      const arrow = new THREE.Mesh(chevronGeometry(1.15), new THREE.MeshBasicMaterial({ color: ROUTE_ON, side: THREE.DoubleSide, transparent: true, opacity: 0.95 }));
-      arrow.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+      const pylon = makePylon();
+      pylon.position.set(x, 0, CONE_LINE);
+      s.group.add(pylon);
+      const arrow = makeGateArrow();
       arrow.position.set(x, 0.022, CONE_LINE + CONE_SIDE[i] * 1.1);
       s.group.add(arrow);
       this.coneMarkers.push(arrow);
     });
     // The bounce-pass target: a low ring on short legs, facing the passing spot.
-    const low = new THREE.Mesh(new THREE.TorusGeometry(TARGET_R, 0.05, 10, 32), new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0b3a44 }));
-    low.position.copy(BOUNCE_TARGET);
-    low.lookAt(BOUNCE_SPOT.x, BOUNCE_TARGET.y, BOUNCE_SPOT.z);
-    s.group.add(low);
-    for (const dz of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, BOUNCE_TARGET.y), new THREE.MeshStandardMaterial({ color: 0x333333 }));
-      const sideV = new THREE.Vector3(BOUNCE_SPOT.z - BOUNCE_TARGET.z, 0, BOUNCE_TARGET.x - BOUNCE_SPOT.x).normalize().multiplyScalar(TARGET_R * dz);
-      leg.position.set(BOUNCE_TARGET.x + sideV.x, BOUNCE_TARGET.y / 2 - TARGET_R * 0.3, BOUNCE_TARGET.z + sideV.z);
-      s.group.add(leg);
-    }
+    const bounce = makeBounceTarget(BOUNCE_TARGET.y);
+    bounce.position.set(BOUNCE_TARGET.x, 0, BOUNCE_TARGET.z);
+    bounce.lookAt(BOUNCE_SPOT.x, 0, BOUNCE_SPOT.z);
+    s.group.add(bounce);
     // The logo three: a big painted circle.
-    const logo = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.25, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(team.colors.primary), transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
-    logo.rotation.x = -Math.PI / 2;
+    const logo = makeLogoCircle(team);
     logo.position.set(LOGO_SPOT.x, 0.019, LOGO_SPOT.z);
     s.group.add(logo);
     // The route painted on the floor, one leg per stage.
@@ -252,7 +227,7 @@ class SkillsChallenge {
     ];
     const chev = chevronGeometry(0.7);
     for (const [stage, pts] of legs) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false });
+      const mat = routeMaterial();
       this.routes.set(stage, mat);
       const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
       const len = curve.getLength();
@@ -261,7 +236,7 @@ class SkillsChallenge {
         const u = k / n;
         const p = curve.getPointAt(u);
         const tg = curve.getTangentAt(u);
-        const m = new THREE.Mesh(chev, mat);
+        const m = makeRouteChevron(mat, chev);
         m.rotation.set(-Math.PI / 2, 0, Math.atan2(-tg.z, tg.x) - Math.PI / 2);
         m.position.set(p.x, 0.018, p.z);
         s.group.add(m);
@@ -284,45 +259,22 @@ class SkillsChallenge {
       s.group.add(sp);
       this.signs.set(stage, sp);
     }
-    // Chest-pass target: a ring on a stand, facing the passing spot.
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(TARGET_R, 0.05, 10, 32), new THREE.MeshStandardMaterial({ color: 0xff3b3b, emissive: 0x551010 }));
-    ring.position.copy(TARGET);
-    ring.lookAt(PASS_SPOT.x, TARGET.y, PASS_SPOT.z);
-    s.group.add(ring);
-    // Bullseye rings inside it (the ball goes through them) and a weighted stand.
-    for (const [rr, col] of [[TARGET_R * 0.66, 0xffffff], [TARGET_R * 0.33, 0xff3b3b]] as [number, number][]) {
-      const inner = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.018, 8, 32), new THREE.MeshBasicMaterial({ color: col }));
-      inner.position.copy(TARGET);
-      inner.lookAt(PASS_SPOT.x, TARGET.y, PASS_SPOT.z);
-      s.group.add(inner);
-    }
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, TARGET.y - TARGET_R), new THREE.MeshStandardMaterial({ color: 0x333333 }));
-    pole.position.set(TARGET.x, (TARGET.y - TARGET_R) / 2, TARGET.z);
-    s.group.add(pole);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 20), new THREE.MeshStandardMaterial({ color: 0x222228 }));
-    base.position.set(TARGET.x, 0.03, TARGET.z);
-    s.group.add(base);
+    // Chest-pass target: a ring with bullseye rings on a weighted stand, facing the passing spot.
+    const target = makePassTarget(TARGET.y);
+    target.position.set(TARGET.x, 0, TARGET.z);
+    target.lookAt(PASS_SPOT.x, 0, PASS_SPOT.z);
+    s.group.add(target);
     for (const p of [PASS_SPOT, THREE_SPOT, BOUNCE_SPOT, LOGO_SPOT]) {
-      const spot = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.85, 32), new THREE.MeshBasicMaterial({ color: 0x38ff7a, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
-      spot.rotation.x = -Math.PI / 2;
+      const spot = makeSpotMarker();
       spot.position.set(p.x, 0.02, p.z);
       s.group.add(spot);
     }
-    return ring;
+    return target.getObjectByName('ring') as THREE.Mesh;
   }
 
   /** A pulsing column of light on the next objective. */
   private buildBeacon(): THREE.Group {
-    const g = new THREE.Group();
-    const col = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 3.4, 28, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x38ff7a, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    col.position.y = 1.7;
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 36), new THREE.MeshBasicMaterial({ color: 0x38ff7a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.025;
-    g.add(col, ring);
+    const g = makeBeacon();
     this.scene.group.add(g);
     return g;
   }
@@ -1066,8 +1018,6 @@ class SkillsChallenge {
   }
 }
 
-/** The lit route and the gate arrows: a bright cyan that stands out on a wood floor. */
-const ROUTE_ON = 0x22d3ee;
 
 const START_PROMPT = 'MOVE TO START THE CLOCK';
 
@@ -1086,55 +1036,6 @@ const STAGE_PROMPT: Record<Stage, string> = {
   logo: 'FINISH IT · LOGO THREE',
   done: '',
 };
-
-/** A flat chevron (pointing +Y before it is laid on the floor). */
-function chevronGeometry(size: number): THREE.ShapeGeometry {
-  const w = size;
-  const sh = new THREE.Shape();
-  sh.moveTo(0, w * 0.55);
-  sh.lineTo(w * 0.55, -w * 0.1);
-  sh.lineTo(w * 0.22, -w * 0.1);
-  sh.lineTo(0, w * 0.16);
-  sh.lineTo(-w * 0.22, -w * 0.1);
-  sh.lineTo(-w * 0.55, -w * 0.1);
-  sh.lineTo(0, w * 0.55);
-  return new THREE.ShapeGeometry(sh);
-}
-
-/** A station sign: a number badge and a title, as a camera-facing sprite. */
-function makeSign(num: string, text: string, color: string): THREE.Sprite {
-  const cv = document.createElement('canvas');
-  cv.width = 512;
-  cv.height = 128;
-  const g = cv.getContext('2d')!;
-  g.fillStyle = 'rgba(8,10,16,0.82)';
-  g.beginPath();
-  g.roundRect(4, 14, 504, 100, 50);
-  g.fill();
-  g.fillStyle = '#ffd166';
-  g.beginPath();
-  g.arc(64, 64, 42, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#111';
-  g.font = '900 54px system-ui, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(num, 64, 67);
-  g.fillStyle = '#fff';
-  g.font = 'italic 900 46px system-ui, sans-serif';
-  g.textAlign = 'left';
-  g.fillText(text, 124, 67);
-  g.strokeStyle = color;
-  g.lineWidth = 4;
-  g.beginPath();
-  g.roundRect(4, 14, 504, 100, 50);
-  g.stroke();
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sp.scale.set(2.0, 0.5, 1);
-  return sp;
-}
 
 function hDist(a: THREE.Vector3, b: THREE.Vector3) {
   return Math.hypot(a.x - b.x, a.z - b.z);

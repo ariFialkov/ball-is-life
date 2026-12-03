@@ -38,6 +38,8 @@ export class Arena {
   constructor(opts: ArenaOptions) {
     this.home = opts.homeTeam;
     const g = this.group;
+    g.name = 'arena';
+    // Every part is named (see the asset catalog, asset-catalog/), so it can be found with getObjectByName.
     g.add(this.buildFloor(opts.homeTeam));
     g.add(this.buildHoop(1));
     g.add(this.buildHoop(-1));
@@ -160,6 +162,7 @@ export class Arena {
       new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH),
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.05 }),
     );
+    floor.name = 'floor';
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     grp.add(floor);
@@ -167,15 +170,18 @@ export class Arena {
       new THREE.PlaneGeometry(COURT_LENGTH + 7, COURT_WIDTH + 7),
       new THREE.MeshStandardMaterial({ color: new THREE.Color(team.colors.secondary).multiplyScalar(0.55), roughness: 0.8 }),
     );
+    apron.name = 'apron';
     apron.rotation.x = -Math.PI / 2;
     apron.position.y = -0.005;
     apron.receiveShadow = true;
     grp.add(apron);
+    grp.name = 'court';
     return grp;
   }
 
   private buildHoop(side: 1 | -1): THREE.Group {
     const grp = new THREE.Group();
+    grp.name = side > 0 ? 'hoopEast' : 'hoopWest';
     const x = side * BACKBOARD_X;
     // Backboard.
     const board = new THREE.Mesh(
@@ -183,23 +189,28 @@ export class Arena {
       new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, roughness: 0.05, transmission: 0.2, metalness: 0 }),
     );
     board.position.set(x, BACKBOARD_BOTTOM + BACKBOARD_H / 2, 0);
+    board.name = 'backboard';
     board.castShadow = true;
     grp.add(board);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, BACKBOARD_H + 0.06, BACKBOARD_W + 0.06), new THREE.MeshStandardMaterial({ color: 0x222222, wireframe: true }));
+    frame.name = 'backboardFrame';
     frame.position.copy(board.position);
     grp.add(frame);
     // Inner square.
     const sq = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.45, 0.59), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }));
+    sq.name = 'shooterSquare';
     sq.position.set(x - side * 0.002, RIM_H + 0.225, 0);
     grp.add(sq);
     // Rim.
     const rim = new THREE.Mesh(new THREE.TorusGeometry(RIM_R, RIM_TUBE, 10, 36), new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.4, metalness: 0.6 }));
     rim.rotation.x = Math.PI / 2;
     rim.position.set(side * RIM_X, RIM_H, 0);
+    rim.name = 'rim';
     rim.castShadow = true;
     grp.add(rim);
     // Rim bracket.
     const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.12), rim.material);
+    bracket.name = 'rimBracket';
     bracket.position.set(side * (RIM_X + RIM_R + 0.07), RIM_H - 0.02, 0);
     grp.add(bracket);
     // Net.
@@ -222,18 +233,22 @@ export class Arena {
     const netGeo = new THREE.BufferGeometry();
     netGeo.setAttribute('position', new THREE.Float32BufferAttribute(netPts, 3));
     const net = new THREE.LineSegments(netGeo, new THREE.LineBasicMaterial({ color: 0xf4f4f4, transparent: true, opacity: 0.9 }));
+    net.name = 'net';
     this.nets.push(net);
     grp.add(net);
     // Stanchion.
     const stMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.6 });
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.9, 0.3), stMat);
     post.position.set(side * (HALF_L + 1.4), 1.95, 0);
+    post.name = 'stanchionPost';
     post.castShadow = true;
     grp.add(post);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.15, 0.2), stMat);
+    arm.name = 'stanchionArm';
     arm.position.set(side * (HALF_L + 0.2), 3.85, 0);
     grp.add(arm);
     const pad = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.4, 0.5), new THREE.MeshStandardMaterial({ color: this.home.colors.primary }));
+    pad.name = 'stanchionPad';
     pad.position.set(side * (HALF_L + 1.4), 0.75, 0);
     grp.add(pad);
     return grp;
@@ -241,6 +256,7 @@ export class Arena {
 
   private buildStands(team: TeamDef): THREE.Group {
     const grp = new THREE.Group();
+    grp.name = 'stands';
     const mat = new THREE.MeshStandardMaterial({ color: 0x15161c, roughness: 0.9 });
     const rows = 14;
     const inner = { x: HALF_L + 4.5, z: HALF_W + 4.5 };
@@ -259,6 +275,7 @@ export class Arena {
       const endB = endA.clone();
       endB.position.x = -(inner.x + d + step / 2);
       for (const m of [sideA, sideB, endA, endB]) {
+        m.name = 'standRow';
         m.receiveShadow = true;
         grp.add(m);
       }
@@ -276,15 +293,18 @@ export class Arena {
       [0.5, bz * 2 + 1, -bx, 0],
     ]) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 1.2, d), bandMat);
+      slab.name = 'upperDeckBand';
       slab.position.set(x, by, z);
       grp.add(slab);
     }
     // Scorer's table.
     const table = new THREE.Mesh(new THREE.BoxGeometry(9, 0.8, 0.8), new THREE.MeshStandardMaterial({ color: team.colors.secondary, emissive: new THREE.Color(team.colors.primary).multiplyScalar(0.3) }));
+    table.name = 'scorersTable';
     table.position.set(0, 0.4, -(HALF_W + 1.4));
     grp.add(table);
     // Ceiling / roof plane to catch bloom-ish darkness.
     const roof = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ color: 0x0a0b10, roughness: 1 }));
+    roof.name = 'roof';
     roof.rotation.x = Math.PI / 2;
     roof.position.y = 24;
     grp.add(roof);
@@ -326,6 +346,7 @@ export class Arena {
         );
     };
     const mesh = new THREE.InstancedMesh(geo, mat, positions.length);
+    mesh.name = 'crowd';
     const dummy = new THREE.Object3D();
     const palette = [home.colors.primary, home.colors.primary, home.colors.secondary, away.colors.primary, '#222222', '#dddddd', '#4a4a52', '#8a2a2a', '#2a4a8a'];
     const color = new THREE.Color();
@@ -352,15 +373,20 @@ export class Arena {
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshBasicMaterial({ map: texture });
+    const jumbo = new THREE.Group();
+    jumbo.name = 'jumbotron';
+    this.group.add(jumbo);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.2, 8.2), new THREE.MeshStandardMaterial({ color: 0x111115, roughness: 0.7 }));
+    frame.name = 'jumbotronFrame';
     frame.position.set(0, 16, 0);
-    this.group.add(frame);
+    jumbo.add(frame);
     for (let i = 0; i < 4; i++) {
       const screen = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 2.85), mat);
       const a = (i * Math.PI) / 2;
       screen.position.set(Math.sin(a) * 4.12, 16, Math.cos(a) * 4.12);
       screen.rotation.y = a;
-      this.group.add(screen);
+      screen.name = 'jumbotronScreen';
+      jumbo.add(screen);
     }
     return { canvas, ctx, texture };
   }
@@ -399,6 +425,7 @@ export class Arena {
 
   private buildLights(mobile: boolean): THREE.Group {
     const grp = new THREE.Group();
+    grp.name = 'lights';
     const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x24170f, 0.75);
     grp.add(hemi);
     const key = new THREE.DirectionalLight(0xfff4e6, 2.2);
@@ -434,6 +461,7 @@ export class Arena {
 
   private buildAdBoards(team: TeamDef): THREE.Group {
     const grp = new THREE.Group();
+    grp.name = 'adBoards';
     const c = document.createElement('canvas');
     c.width = 2048;
     c.height = 128;
@@ -458,6 +486,7 @@ export class Arena {
     const mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.5 });
     const len = COURT_LENGTH + 6;
     const boardA = new THREE.Mesh(new THREE.BoxGeometry(len, 0.9, 0.12), mat);
+    boardA.name = 'adBoardSide';
     boardA.position.set(0, 0.45, HALF_W + 3.8);
     grp.add(boardA);
     const boardB = boardA.clone();
@@ -467,6 +496,7 @@ export class Arena {
     const endMat = mat.clone();
     for (const side of [-1, 1]) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(COURT_WIDTH + 4, 0.9, 0.12), endMat);
+      b.name = 'adBoardEnd';
       b.position.set(side * (HALF_L + 3.8), 0.45, 0);
       b.rotation.y = side * Math.PI / 2;
       grp.add(b);

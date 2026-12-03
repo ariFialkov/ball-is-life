@@ -34,8 +34,10 @@ export class Ball {
     // No DOM (unit tests): physics only, no texture.
     const tex = typeof document === 'undefined' ? null : (textureCache[style] ??= makeBallTexture(style));
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 18), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65, metalness: 0 }));
+    this.mesh.name = 'ball';
     this.mesh.castShadow = true;
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(BALL_R * 1.1, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
+    this.shadow.name = 'ballShadow';
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = 0.01;
   }
