@@ -14,7 +14,7 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "resolveJsonModule": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "@rollerz/sdk", "@rollerz/ragency"]
   },
-  "include": ["src", "tests", "server"]
+  "include": ["src", "tests"]
 }

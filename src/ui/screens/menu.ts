@@ -1,5 +1,5 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { casino, fmtCredits } from '../../app/casino.ts';
+import { platform } from '../../platform/rollerz.ts';
 import { store } from '../../app/store.ts';
 import { makeCareerPlayer } from '../../data/teams.ts';
 import { audio } from '../../engine/audio.ts';
@@ -38,7 +38,7 @@ export function menuScreen(app: App): Screen {
   const tiles = h(
     'div',
     { class: 'menu-buttons' },
-    tile('QUICK GAME', 'MONEYLINE 1:1 – 2.5:1', 'quick', () => app.show(quickGameScreen(app)), true),
+    tile('QUICK GAME', 'ONE GAME · ONE BET', 'quick', () => app.show(quickGameScreen(app)), true),
     tile('MY CAREER', career ? `CONTINUE · ${career.playerName.toUpperCase()}` : 'ROOKIE TO LEGEND', 'career', () => app.show(careerScreen(app)), false, careerNumber),
     tile('PLAYOFFS', playoffLabel, 'playoffs', () => app.show(playoffsScreen(app))),
     tile('ALL-STAR', '3PT · DUNK · SKILLS', 'allstar', () => app.show(allStarScreen(app))),
@@ -47,15 +47,12 @@ export function menuScreen(app: App): Screen {
   const foot = h(
     'div',
     { class: 'menu-foot' },
-    h('span', {}, `RTP ${(casino.rtp * 100).toFixed(1)}% · ${app.input.state.gamepadConnected ? 'CONTROLLER CONNECTED' : 'KEYBOARD · TOUCH · CONTROLLER'}`),
-    h('span', {}, '18+ · DEMO CREDITS ONLY'),
+    h('span', {}, `${app.input.state.gamepadConnected ? 'CONTROLLER CONNECTED' : 'KEYBOARD · TOUCH · CONTROLLER'}`),
+    h('span', {}, platform.demo ? '18+ · DEMO PLAY' : '18+ · PLAY RESPONSIBLY'),
   );
   el.append(header, h('div', { class: 'frame-body' }, hero, tiles), foot);
   return {
     el,
     keepReel: true,
-    update() {
-      bal.lastChild!.textContent = `${fmtCredits(casino.balance)} CR`;
-    },
   };
 }

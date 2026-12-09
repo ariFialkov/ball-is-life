@@ -1,6 +1,6 @@
 # Ball Is Life 27
 
-A 3D basketball betting game in the style of the modern NBA 2K menus and gameplay, built as an installable PWA that runs on desktop and mobile. Every round is a bet. The front end plays like a skill-based sports game; the backend resolves every round as a strictly deterministic, RTP-controlled betting game and the on-court bots are steered to reproduce that result.
+A 3D basketball betting game in the style of the modern NBA 2K menus and gameplay, built as an installable PWA that runs on desktop and mobile. Every game is a bet on the [Rollerz](https://rollerz.dev) platform: each one is a single **Pick One** round that the platform decides and pays, and the game plays that result out on the court, with the bots steered to land on it.
 
 **Play it:** https://arifialkov.github.io/ball-is-life/ (auto-deployed from `main` by `.github/workflows/deploy-pages.yml`)
 
@@ -12,7 +12,7 @@ series and to rosters that keep getting updated.
 - **Menus**: bright, logo-led and fitted to the screen. Every screen has a header, a body and an
   action bar sized to the viewport, so nothing scrolls on desktop or on phones in either
   orientation. Team pickers are compact logo grids beside the 3D roster. Long lists, such as the
-  career game log and the settings ledger, scroll inside their own panel.
+  career game log and the round history, scroll inside their own panel.
 - **In game**:
   - a logo scorebug with team-colour slabs, a possession marker and the shot clock;
   - lower-third chyrons with the scorer's line, scoring runs ("CAP ON A 9-0 RUN"), steals and
@@ -41,40 +41,40 @@ npm install
 npm run dev        # http://localhost:5173
 npm run build      # production build in dist/
 npm run preview    # serve the production build
-npm test           # RTP audit + determinism tests (vitest)
-npm run server     # optional reference backend exposing the outcome engine over HTTP
+npm test           # unit tests (vitest)
 ```
 
-Demo credits only. The game starts you with 1,000 CR; Settings has a `+1000 DEMO` button.
+The game needs the Rollerz platform to take bets. `.env` points every build at the testing environment (`VITE_ROLLERZ_URL=https://test.rollerz.dev`), which opens a demo session with a demo balance when the page is opened directly (local dev, GitHub Pages). Launched by the platform, the same build plays the player's real session. A production release sets `VITE_ROLLERZ_URL=https://prod.rollerz.dev` (for example in `.env.production.local`); `vite.config.ts` refuses any other URL.
+
+In dev builds a **Test outcomes** panel (from `@rollerz/framework`) lets you force the next round per option (`WIN`, `LOSE`, ...): Quick Game, Playoffs and Career play `option1` of the chosen preset, so set the option the matchup line uses (Settings → Odds lists them). Any build shows it with `?devpanel`, but only where the server offers test outcomes, never against production and never in a real session. `?sdklog` turns on the SDK's console logging.
 
 ## Game modes
 
-| Mode | Bet | Payout |
-| --- | --- | --- |
-| **Quick Game** | Moneyline on your team. Fractional odds from 1:1 to 2.5:1 depending on the rating gap between the two teams. | Win pays `bet × (1 + odds)`. |
-| **My Career** | One contract stake. Create your player (first and last name), start on the bench and get subbed in for your "moments" (the stretches you sit are simulated, so you never watch live play from the bench; if the game goes to overtime you play all of it). Every game is graded F to A+ from your real stat line, judged for your position and how far into your career you are; good grades earn incentive bonuses and more minutes. | The career pays exactly the ticket, reached through what happens to it: injuries, contract calls, locker-room fallout, trades when you have banked more; extensions, shoe deals and retirement tours when you have banked less. |
-| **Playoffs** | Entry stake into an 8-team single-elimination bracket. | Ladder: out in QF 0x · reach SF 1.2x · reach Final 3x · Champion 10x. Cash out between rounds at the current ladder value. |
-| **All-Star** | Entry stake into the 3-Point Contest, Slam Dunk Contest or Skills Challenge against three league stars, in the real formats (a first round, then a final). You go first in every round; the bots go after. | Champion 3x (dunk 4x), runner-up 1.5x (dunk 1.2x). |
+Every game you bet on is one Pick One round: pick a stake from the platform's play amounts, and a win pays `stake × odds`. The odds follow the matchup (see below).
 
-**2 Players (local co-op).** On a desktop with at least one controller connected, Quick Game shows a **2 PLAYERS** toggle: you and a friend play on the same team, on the same screen, against the bots (the opponents are always bots, so the result still lands on the ticket exactly like a solo game). With two controllers each player gets one (the keyboard also drives P1); with one controller, one player uses it and the other the keyboard, and **SWAP** flips who gets which. Each player has their own coloured ring and P1 / P2 tag (cyan and magenta), their own shot meter and their own context hints. Passing to a bot hands that bot to the passer; passing to your friend keeps you on your man. On defense each player keeps their own man and Cross / A / E switches to the nearest free teammate (never the other player's man). A player whose controller disconnects is handed to the AI until it is back.
+| Mode | Each round is | A hit means |
+| --- | --- | --- |
+| **Quick Game** | One game, your team against the opponent you pick. | Your team wins. |
+| **My Career** | One career game, staked from the locker room. Create your player (first and last name, free), start on the bench and get subbed in for your "moments" (the stretches you sit are simulated, so you never watch live play from the bench; if the game goes to overtime you play all of it). Every game is graded F to A+ from your real stat line, judged for your position and how far into your career you are; good grades earn you more minutes. Grades never touch money. | Your team wins. |
+| **Playoffs** | One bracket game (QF, SF, Final) of an 8-team single-elimination run. Nothing is staked between games: stake each game from the bracket. | Your team wins and goes through. A loss ends the run. |
+| **All-Star** | One contest entry: 3-Point Contest, Slam Dunk Contest or Skills Challenge against three league stars, in the real formats (a first round, then a final). The field is drawn and shown before you stake. You go first in every round; the bots go after. | You win the title. Any other place pays nothing. |
+
+**2 Players (local co-op).** On a desktop with at least one controller connected, Quick Game shows a **2 PLAYERS** toggle: you and a friend play on the same team, on the same screen, against the bots (the opponents are always bots, so the result still lands on the platform's round exactly like a solo game). With two controllers each player gets one (the keyboard also drives P1); with one controller, one player uses it and the other the keyboard, and **SWAP** flips who gets which. Each player has their own coloured ring and P1 / P2 tag (cyan and magenta), their own shot meter and their own context hints. Passing to a bot hands that bot to the passer; passing to your friend keeps you on your man. On defense each player keeps their own man and Cross / A / E switches to the nearest free teammate (never the other player's man). A player whose controller disconnects is handed to the AI until it is back.
 
 Twelve fictional teams with full 13-man rosters, procedural crests, home/away kits, arenas and play styles live in `src/data/teams.ts`.
 
 ## How the betting layer works
 
-Everything about money is decided by `src/core/casino/engine.ts` **before** a round starts, from `hash(serverSeed, clientSeed, nonce)`:
+All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded from the platform by the two script tags in `index.html`. There is no local outcome engine and nothing on the device decides or changes a result or an amount.
 
-1. **Paytables** (`paytables.ts`) describe the *shape* of each mode's prize distribution. At resolution time the winning probabilities are scaled so that `Σ p_i × payout_i = RTP` exactly; the remaining mass is the losing outcome. Changing the RTP therefore never changes the feel of a mode, only how often it pays.
-2. **Match scripts**: for every game the engine draws win/lose, a final margin and a 16-point Brownian-bridge *margin trajectory* with lead changes. For career games it also draws the user's target stat line and minutes share; for contests it draws the user's finishing place.
-3. **The Director** (`src/match/director.ts`) runs inside every live match. It compares the live margin with the scripted trajectory and continuously tunes bot make-probabilities, steal/interception rates and rebounding. Early on the gain is low, so games feel loose and the player's inputs matter; late in the game the gain rises and, if the scripted winner is not in front, "force" mode makes the bots convert everything (or nothing) and press for steals so the user cannot stall the clock. In career mode the same loop steers teammates to feed (or freeze out) the user to land the scripted stat line. Contests are turn-based: the user plays first in every round, then the bots' results are steered (relative to what the user actually scored) to land above or below per the ticket, including who reaches the final (`src/contests/plan.ts`).
-4. **Settlement**: quick game and playoff rounds settle on the on-court result (the director guarantees it matches the ticket; a `directorMisses` counter is exposed for monitoring). Career and contests settle on the ticket.
-5. **Provably fair**: the hash of `serverSeed:nonce` is shown before every round and the seed is revealed in the ledger after settlement (Settings → Round Ledger verifies it client-side).
+1. **Session.** On boot the game calls `init({ engineId: PICK_ONE })` and `openGame()`. The session carries the balance, currency, play amounts and the engine's presets (`coin` 2 options, `three`, `five`, `weighted` 5/3/2, each with its RTP).
+2. **Pricing a matchup** (`src/platform/lines.ts`). Every preset option is a *line* with a chance `p` and odds `rtp / p` (1.90×, 2.85×, 3.17×, 4.75× on the testing environment). The game estimates the player's chance from the matchup (team overalls; for a contest, the player's rating against the field) and backs the line closest to it, so an underdog gets longer odds. The game only chooses the preset and the option; the price is the platform's.
+3. **Play.** `setPreset(line.preset)`, then `play(stake, { choice })` debits the stake and returns `{ hit, odds }`. The round is written to local storage the moment it returns.
+4. **Playing it out.** The round becomes a match script (`src/core/script.ts`): win or lose, a final margin and a 16-point Brownian-bridge margin trajectory with lead changes. The **Director** (`src/match/director.ts`) runs inside every live match, compares the live margin with the trajectory and tunes bot make-probabilities, steals and rebounding; late in the game, if the scripted winner is not in front, "force" mode makes the bots convert everything (or nothing). Its endgame windows scale with the quarter length. Contests steer the bots' scores relative to what the player actually scored so the player takes the title on a hit and finishes 2nd to 4th otherwise (`src/contests/plan.ts`).
+5. **Ragency.** While the match runs the game reports what it shows of the payout (`ragency.updateWin`: the prize while your side leads, nothing while it trails, with your score), and once it is over it reports the shown result (`reportResult`) before collecting. Ragency checks it against the platform's result.
+6. **Settle.** `collect(roundId)` pays; it is retried when an answer is lost. Modes follow the platform's result (a playoff run ends on a losing round), and the round goes to Settings → History.
 
-### Configuring the RTP
-
-Settings → Operator lets you set the RTP (80–99%), the server seed and the bet limits. `npm run rtp:audit` Monte-Carlos 200k tickets per mode and asserts the realised return matches the configured RTP (tests in `tests/rtp.audit.test.ts`).
-
-The engine uses only erasable TypeScript syntax, so the same file runs in Node without a build step. `server/server.mjs` is a reference backend (`POST /api/round`, `GET /api/reveal/:nonce`, `POST /api/operator`). The PWA ships with the engine embedded (`src/app/casino.ts`) so it works fully offline; swapping that facade for `fetch('/api/round')` moves resolution server-side without touching the game.
+**Safety.** One round at a time. A play is never resent blindly: when the platform cannot confirm one (`RECOVER_REQUIRED`, a timed-out play), the game asks for a reload, and on the next launch the platform resumes the open round and the game collects it, applies it to its mode and tells the player. Leaving mid-game (closing the tab, or **SIM TO FINAL** in the pause menu) never loses a round. Session-ending errors (expired, signed out, blocked territory, opened elsewhere) show a gate with the lobby link the launch provided. Test outcomes are sent only when the server lists them, never against production, never in a real session. The docs token used to install the SDK skill lives in `~/.rollerz` and never in this repository.
 
 ## Controls (2K layout)
 
@@ -142,7 +142,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 
 ### Debug / test hooks
 
-`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match.
+`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match and `window.__platform` the platform client.
 
 ## All-Star Saturday
 
@@ -154,11 +154,11 @@ All three contests are physics-based: every shot, pass and dunk is a real ball f
   - **Run-up**: Lob button tosses it off the glass, Bounce button bounces it up for yourself, Pass flips it to a teammate on the wing who throws the alley-oop, and Screen (L1/LB/F) calls a teammate into the lane to jump over. Shoot takes off.
   - **In the air**: right stick (arrows / swipe) ↑ windmill, ↓ between the legs, ← → behind the back; Lob does a 360, Pass a reverse; Shoot slams. Moves chain as long as the flight lasts.
   - One third-person camera behind the dunker the whole time, and **slow motion** whenever there's a decision to make (the end of the run-up, the gather, and the flight until the slam).
-  - It is all physical: a lob has to be caught (time the takeoff to the toss; a **JUMP!** cue shows a good moment), every move takes real air time, and the ball only goes down if your hand is over the rim. It is built so a beginner dunks it most of the time: slam can be pressed early (the dunker throws it down as soon as the hand gets there), and he finishes it himself if you never press it; moves that wouldn't finish in time are refused rather than wrecking the dunk; lobs are caught generously; and a teammate you'd clip ducks out of the way (no hurdle credit, but the dunk is still on). Judges reward difficulty, chaining, a clean finish and variety (they mark down something they've already seen from you); retries cost. Bots freestyle too, with combos chosen to score what the outcome ticket needs (`src/contests/dunkScore.ts`, unit tested). Top 2 go to the final.
+  - It is all physical: a lob has to be caught (time the takeoff to the toss; a **JUMP!** cue shows a good moment), every move takes real air time, and the ball only goes down if your hand is over the rim. It is built so a beginner dunks it most of the time: slam can be pressed early (the dunker throws it down as soon as the hand gets there), and he finishes it himself if you never press it; moves that wouldn't finish in time are refused rather than wrecking the dunk; lobs are caught generously; and a teammate you'd clip ducks out of the way (no hurdle credit, but the dunk is still on). Judges reward difficulty, chaining, a clean finish and variety (they mark down something they've already seen from you); retries cost. Bots freestyle too, with combos chosen to score what the platform's round needs (`src/contests/dunkScore.ts`, unit tested). Top 2 go to the final.
 - **Skills Challenge**, two halves on one clock. **First half** (classic course): weave the chairs on the blue-arrow side, hit the chest-pass target, make a layup at the far basket, then dribble back to the 3-point line at the first end and make a three. **Second half** (the same idea, new drills): cross over through the cones on the other side of the floor, bounce-pass it off the floor and up through a low target, dunk at the far basket, and finish with a logo three from about 9.4m. Every pass and shot must go in before you move on. The route is painted on the floor (the current leg lit), a green beacon marks the next objective, numbered signs mark the stations, and a step tracker and a how-to line say what to do with which button. Fastest 2 go to the final.
 
 Bot turns can be watched at speed or skipped (Cross / A / Enter, or the SKIP button).
 
 ### Not implemented (yet)
 
-Fouls and free throws, substitutions/fatigue outside career moments, and online multiplayer. The betting layer is a demo with local credits.
+Fouls and free throws, substitutions/fatigue outside career moments, and online multiplayer.

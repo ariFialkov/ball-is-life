@@ -1,9 +1,7 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { casino, fmtCredits } from '../../app/casino.ts';
 import { store } from '../../app/store.ts';
 import { TEAMS, teamById, makeCareerPlayer, type PlayerDef, type TeamDef } from '../../data/teams.ts';
-import { CONTEST_PAYTABLES } from '../../core/casino/paytables.ts';
-import { ART, betPanel, fineHash, frame, logoImg } from '../common.ts';
+import { ART, fineRound, frame, logoImg, stakePanel } from '../common.ts';
 import { threePointContest } from '../../contests/three.ts';
 import { dunkContest } from '../../contests/dunk.ts';
 import { skillsChallenge } from '../../contests/skills.ts';
@@ -12,7 +10,11 @@ import { fmt } from '../../contests/base.ts';
 import { menuScreen } from './menu.ts';
 import { audio } from '../../engine/audio.ts';
 import { Rng } from '../../core/rng.ts';
-import type { RoundTicket } from '../../core/casino/types.ts';
+import { contestPlacement } from '../../core/script.ts';
+import { platform, type Round } from '../../platform/rollerz.ts';
+import { contestChance, formatOdds } from '../../platform/lines.ts';
+import { placeRound, settleRound } from '../roundflow.ts';
+import type { ResultRound } from './results.ts';
 
 type ContestId = 'three' | 'dunk' | 'skills';
 
@@ -22,15 +24,43 @@ const CONTESTS: { id: ContestId; name: string; blurb: string; rating: keyof Play
   { id: 'skills', name: 'SKILLS CHALLENGE', blurb: '2 halves: chairs · chest pass · layup · three, then cones · bounce pass · dunk · logo 3 · fastest 2 to the final', rating: 'handle' },
 ];
 
+/** The player as they enter a contest: their MyCareer name if they have one, otherwise YOU. */
+function contestant(contest: ContestId) {
+  const first = store.data.playerFirst || (store.data.playerName ? store.data.playerName.split(' ')[0] : '');
+  const last = store.data.playerLast || (store.data.playerName ? store.data.playerName.split(' ').slice(1).join(' ') : '') || 'You';
+  const player = makeCareerPlayer(first, last, contest === 'dunk' ? 'SF' : contest === 'three' ? 'SG' : 'PG');
+  player.number = 7;
+  return { player, name: `${first} ${last}`.trim() };
+}
+
+/**
+ * Each contest entry is one Pick One round: a hit is the title. The field is drawn before the bet
+ * and shown, and the line follows how the player's rating stacks up against it.
+ */
 export function allStarScreen(app: App): Screen {
   app.startReel();
   const f = frame({ title: 'ALL-STAR SATURDAY', kicker: `REPRESENTING THE ${teamById(store.data.favTeam).name.toUpperCase()} · CHANGE TEAM IN QUICK GAME`, onBack: () => app.show(menuScreen(app)), split: true });
   let contest: ContestId = 'three';
   const team = teamById(store.data.favTeam);
-  const bet = betPanel({ label: 'ENTRY STAKE' });
+  const fieldSeed = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const fieldFor = (c: ContestId) => pickBots(c, team, `bots:${c}:${fieldSeed}`);
+  const lineFor = () => {
+    const key = CONTESTS.find((c) => c.id === contest)!.rating;
+    return platform.lineFor(contestChance(contestant(contest).player.ratings[key], fieldFor(contest).map((b) => b.def.ratings[key])));
+  };
+  const stake = stakePanel({ label: 'ENTRY STAKE', line: lineFor(), onChange: () => refresh() });
   const cards = h('div', { class: 'contest-cards' });
-  const pay = h('div', { class: 'row' });
+  const field = h('div', { class: 'row' });
   const enter = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'ENTER CONTEST');
+  let priced = '';
+  const refresh = () => {
+    const key = `${contest}:${platform.state}:${platform.balance}`;
+    if (key !== priced) {
+      priced = key;
+      stake.setLine(lineFor());
+    }
+    (enter as HTMLButtonElement).disabled = !platform.canPlay(stake.stake, lineFor());
+  };
   const render = () => {
     cards.innerHTML = '';
     for (const c of CONTESTS) {
@@ -44,25 +74,25 @@ export function allStarScreen(app: App): Screen {
       };
       cards.append(card);
     }
-    const pt = CONTEST_PAYTABLES[contest];
-    pay.innerHTML = '';
-    pay.append(h('div', { class: 'chip gold' }, `CHAMPION: ${pt[0]}x`), h('div', { class: 'chip' }, `RUNNER-UP: ${pt[1]}x`), h('div', { class: 'chip' }, '3RD / 4TH: 0x'));
-    (enter as HTMLButtonElement).disabled = !casino.canBet(bet.bet);
+    const key = CONTESTS.find((c) => c.id === contest)!.rating;
+    field.innerHTML = '';
+    field.append(h('div', { class: 'chip gold' }, `YOU ${contestant(contest).player.ratings[key]}`));
+    for (const b of fieldFor(contest)) field.append(h('div', { class: 'chip' }, `${b.def.name.split(' ').slice(-1)[0]} (${b.team.abbr}) ${b.def.ratings[key]}`));
+    refresh();
   };
-  enter.onclick = () => {
-    if (!casino.canBet(bet.bet)) return;
-    audio.click();
-    const ticket = casino.placeBet(contest, bet.bet, { team: team.id });
-    runContest(app, ticket, contest, team);
+  enter.onclick = async () => {
+    const c = contest;
+    const info = CONTESTS.find((x) => x.id === c)!;
+    const round = await placeRound(enter, { mode: 'allstar', label: `All-Star · ${info.name}`, stake: stake.stake, line: lineFor(), context: { contest: c } });
+    if (round) runContest(app, round, c, team, fieldFor(c));
   };
   f.body.append(
     cards,
-    h('div', { class: 'panel gold' }, h('h3', {}, 'PAYOUT · 4 COMPETITORS'), pay, h('div', { class: 'muted', style: 'font-size:var(--fs-s);margin:6px 0' }, 'You go first in every round, then three league stars. Win the final or finish runner-up to cash.'), bet.el),
+    h('div', { class: 'panel gold' }, h('h3', {}, 'THE FIELD · WIN THE TITLE TO CASH'), field, h('div', { class: 'muted', style: 'font-size:var(--fs-s);margin:6px 0' }, 'You go first in every round, then three league stars. The title pays your stake at the odds below; any other finish pays nothing.'), stake.el),
   );
   f.foot.append(enter);
   render();
-  bet.el.addEventListener('click', () => render());
-  return { el: f.el, keepReel: true };
+  return { el: f.el, keepReel: true, update: refresh };
 }
 
 function pickBots(contest: ContestId, exclude: TeamDef, seed: string): { def: PlayerDef; team: TeamDef }[] {
@@ -77,33 +107,28 @@ function pickBots(contest: ContestId, exclude: TeamDef, seed: string): { def: Pl
   return rng.shuffle(pool.sort((a, b) => b.def.ratings[key] - a.def.ratings[key]).slice(0, 6)).slice(0, 3);
 }
 
-function runContest(app: App, ticket: RoundTicket, contest: ContestId, team: TeamDef) {
-  if (ticket.outcome.kind !== 'contest') return;
-  const outcome = ticket.outcome;
-  // Your MyCareer name if you have one; otherwise the jersey just says YOU.
-  const first = store.data.playerFirst || (store.data.playerName ? store.data.playerName.split(' ')[0] : '');
-  const last = store.data.playerLast || (store.data.playerName ? store.data.playerName.split(' ').slice(1).join(' ') : '') || 'You';
-  const name = `${first} ${last}`.trim();
-  const player = makeCareerPlayer(first, last, contest === 'dunk' ? 'SF' : contest === 'three' ? 'SG' : 'PG');
-  player.number = 7;
+function runContest(app: App, round: Round, contest: ContestId, team: TeamDef, bots: { def: PlayerDef; team: TeamDef }[]) {
+  const { player, name } = contestant(contest);
   const info = CONTESTS.find((c) => c.id === contest)!;
-  const strip = `${info.name} · STAKE ${fmtCredits(ticket.bet)} CR · CHAMPION PAYS ${fmtCredits(ticket.bet * outcome.paytable[0])}`;
-  const onFinish = (r: ContestResult) => {
-    // The bet settles on the ticket; the standings were steered to land on it.
-    const mult = outcome.paytable[outcome.place - 1] ?? 0;
-    const entry = casino.settle(ticket, mult, `${info.name}: ${ordinal(r.place)}${r.tiebreak ? ' (tiebreaker)' : ''}`);
-    app.show(contestResults(app, { r, info: info.name, payout: entry.payout, bet: ticket.bet, mult, hash: ticket.fairnessHash }));
+  const strip = `${info.name} · STAKE ${platform.format(round.stake)} @ ${formatOdds(round.odds)} · TITLE PAYS ${platform.format(round.prize)}`;
+  // The standings are steered to the platform's result: the title on a hit.
+  const placement = contestPlacement(round.hit, round.id, bots.length);
+  const onFinish = async (r: ContestResult) => {
+    const me = r.rows.find((x) => x.id === -1);
+    const score = me ? (me.final ?? me.r1) : 0;
+    const settled = await settleRound(round, r.place === 1, Number.isFinite(score) ? score : 0);
+    app.show(contestResults(app, { r, info: info.name, round: settled }));
   };
   const opts: ContestOptions = {
     team,
     player,
     userName: name,
-    bots: pickBots(contest, team, `bots:${ticket.id}`),
-    place: outcome.place,
-    botsAbove: outcome.botsAbove,
+    bots,
+    place: placement.place,
+    botsAbove: placement.botsAbove,
     strip,
-    seed: `contest:${ticket.id}`,
-    onFinish,
+    seed: `contest:${round.id}`,
+    onFinish: (r) => void onFinish(r),
   };
   if (contest === 'three') app.show(threePointContest(app, opts));
   else if (contest === 'dunk') app.show(dunkContest(app, opts));
@@ -114,7 +139,7 @@ function ordinal(n: number) {
   return `${n}${['ST', 'ND', 'RD', 'TH'][Math.min(3, n - 1)]}`;
 }
 
-export function contestResults(app: App, o: { r: ContestResult; info: string; payout: number; bet: number; mult: number; hash: string }): Screen {
+export function contestResults(app: App, o: { r: ContestResult; info: string; round: ResultRound }): Screen {
   app.startReel();
   const el = h('div', { class: 'screen center fade-in' });
   const r = o.r;
@@ -124,7 +149,7 @@ export function contestResults(app: App, o: { r: ContestResult; info: string; pa
     cell.append(logoImg(row.team, 22), ` ${row.name} (${row.team.abbr})`);
     table.append(h('tr', { class: row.id === -1 ? 'you' : '' }, h('td', {}, `${i + 1}`), cell, h('td', {}, fmt(row.r1, r.unit)), h('td', {}, row.final === null ? '—' : fmt(row.final, r.unit))));
   });
-  const won = o.payout > 0;
+  const won = (o.round.paid ?? 0) > 0;
   const back = h('button', { class: 'btn primary', 'data-nav-default': '' }, 'ALL-STAR SATURDAY');
   back.onclick = () => app.show(allStarScreen(app));
   const menu = h('button', { class: 'btn' }, 'MAIN MENU');
@@ -133,9 +158,9 @@ export function contestResults(app: App, o: { r: ContestResult; info: string; pa
     'div',
     { class: 'final-card' },
     h('div', { class: 'final-banner' }, h('div', { class: 'kicker' }, o.info), h('div', { class: 'title huge' }, r.place === 1 ? 'CHAMPION' : `${ordinal(r.place)} PLACE`)),
-    h('div', { class: 'final-strip' }, h('div', { class: `payout ${won ? 'win' : 'lose'}` }, won ? `+${fmtCredits(o.payout)} CR` : 'NO RETURN'), h('div', { class: 'chip' }, `STAKE ${fmtCredits(o.bet)} · ${o.mult.toFixed(2)}x${r.tiebreak ? ' · TIEBREAKER' : ''}`)),
+    h('div', { class: 'final-strip' }, h('div', { class: `payout ${won ? 'win' : 'lose'}` }, o.round.paid == null ? 'SETTLING…' : won ? `+${platform.format(o.round.paid)}` : 'NO RETURN'), h('div', { class: 'chip' }, `STAKE ${platform.format(o.round.stake)} · ${formatOdds(o.round.odds)}${r.tiebreak ? ' · TIEBREAKER' : ''}`)),
     h('div', { class: 'panel volt fill' }, h('h3', {}, 'FINAL STANDINGS'), table),
-    h('div', { class: 'frame-foot' }, fineHash(o.hash), menu, back),
+    h('div', { class: 'frame-foot' }, fineRound(o.round.id), menu, back),
   );
   el.append(card);
   if (won) audio.cash();

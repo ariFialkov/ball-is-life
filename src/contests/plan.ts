@@ -1,11 +1,11 @@
 /**
  * Round planning for the two-round All-Star contests (first round, then a
- * final for the top finishers), driven by the outcome ticket.
+ * final for the top finishers), driven by the platform round (see core/script.ts contestPlacement).
  *
- * The ticket fixes the user's final place and which bots finish above them.
+ * The round fixes the user's final place and which bots finish above them.
  * The user always performs first in every round; the bots' results are then
  * steered (relative to whatever the user actually scored) so the standings
- * land on the ticket. Competitor ids: -1 is the user, 0..n-1 are the bots.
+ * land on the round. Competitor ids: -1 is the user, 0..n-1 are the bots.
  */
 export type Id = number;
 export const USER: Id = -1;

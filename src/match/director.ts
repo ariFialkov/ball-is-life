@@ -1,4 +1,4 @@
-import type { MatchScript } from '../core/casino/types.ts';
+import type { MatchScript } from '../core/script.ts';
 import { clamp } from '../core/rng.ts';
 
 export interface CareerSteer {
@@ -45,10 +45,13 @@ export class Director {
   /** Checkpoint amplitude scale: scripts are authored for full-length games, short games get proportionally smaller swings. */
   readonly scale: number;
   readonly finalMargin: number;
+  /** Endgame clock scale: the protection windows below are set for 2-minute quarters. */
+  private readonly clockScale: number;
 
   constructor(script: MatchScript, career: CareerSteer | null = null, quarterLength = 240) {
     this.script = script;
     this.career = career;
+    this.clockScale = clamp(quarterLength / 120, 0.25, 1.5);
     this.scale = clamp(quarterLength / 240, 0.35, 1);
     this.finalMargin = Math.max(1, Math.round(script.margin * this.scale)) * (script.userWins ? 1 : -1);
   }
@@ -89,7 +92,8 @@ export class Director {
     const late = t01 >= 0.749; // fourth quarter or overtime
     if (late) {
       const cushion = margin * need; // positive when the scripted winner leads
-      const secs = Math.max(0, remaining);
+      // Seconds left, in 2-minute-quarter terms, so short quarters still leave room to steer.
+      const secs = Math.max(0, remaining) / this.clockScale;
       // Required cushion grows as the end approaches less time means we need to be in front already.
       const needed = secs < 15 ? 3 : secs < 40 ? 1 : secs < 75 ? -4 : -10;
       if (cushion < needed) {

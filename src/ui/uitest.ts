@@ -6,9 +6,7 @@ import type { App } from '../app/app.ts';
 import { TEAMS } from '../data/teams.ts';
 import { resultsScreen } from './screens/results.ts';
 import { contestResults } from './screens/allstar.ts';
-import { storyScreen } from './screens/career.ts';
 import { menuScreen } from './screens/menu.ts';
-import type { CareerSave } from '../app/store.ts';
 
 export function installUiTest(app: App) {
   const back = () => app.show(menuScreen(app));
@@ -19,11 +17,8 @@ export function installUiTest(app: App) {
           title: 'TEAM WIN',
           teams: [TEAMS[0], TEAMS[1]],
           scores: [104, 98],
-          payout: 25.1,
-          bet: 10,
-          multiplier: 2.51,
-          fairnessHash: '8c4ea32c69fa903d78133b0061157514a8f2',
-          lines: ['Grand prize paid at 10x the entry stake.', 'Current ladder value 30 CR.'],
+          round: { id: 'c0a8f3e2-5b7d-4e1a-9c3f-2d6b8e4a1f07', stake: 200, odds: 2.85, paid: 570 },
+          lines: ['On to the Semi-Final. Stake the next game from the bracket.'],
           actions: [
             { label: 'PLAY AGAIN', primary: true, onClick: back },
             { label: 'MAIN MENU', onClick: back },
@@ -41,15 +36,8 @@ export function installUiTest(app: App) {
             tiebreak: false,
           },
           info: '3-POINT CONTEST',
-          payout: 15,
-          bet: 10,
-          mult: 1.5,
-          hash: '8c4ea32c69fa903d78133b0061157514',
+          round: { id: 'c0a8f3e2-5b7d-4e1a-9c3f-2d6b8e4a1f07', stake: 200, odds: 4.75, paid: 0 },
         }),
       ),
-    story: () => {
-      const save = { first: 'Marcus', last: 'Okonkwo', playerName: 'Marcus Okonkwo', gamesPlayed: 3 } as unknown as CareerSave;
-      app.show(storyScreen(app, save, { title: 'EXTENSION OFFER', text: 'The front office wants to keep you. Your agent brings two structures.', choices: [{ label: '4 years, fully guaranteed', outcome: 'You sign.' }, { label: '2 years plus incentives', outcome: 'You bet on yourself.' }] }, back, 'SEE THE FINAL CONTRACT'));
-    },
   };
 }

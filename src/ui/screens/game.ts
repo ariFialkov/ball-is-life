@@ -17,7 +17,8 @@ export interface GameScreenOptions {
   matchOptions: Omit<MatchOptions, 'scene' | 'camera' | 'input' | 'mobile' | 'userControlled'>;
   strip: string;
   onFinish: (result: GameResult) => void;
-  onQuit: () => void;
+  /** Every frame while the match runs (the live win shown to Ragency). */
+  onTick?: (match: Match) => void;
 }
 
 /** Plays a full match with HUD, pause menu and (career) moment fast-forwards. */
@@ -71,16 +72,26 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
       store.save();
       cam.textContent = `CAMERA: ${app.camera.mode.toUpperCase()}`;
     };
-    const quit = h('button', { class: 'btn ghost' }, 'FORFEIT & QUIT');
-    quit.onclick = () => {
+    // The round is already decided by the platform: leaving early simulates to the final buzzer.
+    const skip = h('button', { class: 'btn ghost' }, 'SIM TO FINAL');
+    skip.onclick = () => {
       closeDialog();
-      destroy();
-      opts.onQuit();
+      skipToFinal();
     };
-    dialog = h('div', { class: 'dialog' }, h('div', { class: 'panel' }, h('h3', {}, 'PAUSED'), h('div', { class: 'muted' }, opts.strip), resume, cam, quit, h('div', { class: 'notice' }, 'Forfeiting settles the bet as a loss.')));
+    dialog = h('div', { class: 'dialog' }, h('div', { class: 'panel' }, h('h3', {}, 'PAUSED'), h('div', { class: 'muted' }, opts.strip), resume, cam, skip, h('div', { class: 'notice' }, 'Your stake is in: simming to the final settles the round on the final score.')));
     app.overlay.appendChild(dialog);
   };
   hud.onPause = openPause;
+  let skipped = false;
+  const skipToFinal = () => {
+    if (skipped || finished || match.phase === 'end') return;
+    skipped = true;
+    endReplay();
+    match.simToFinal();
+    startSim('FINAL');
+    simTimer = 1.8;
+    opts.onTick?.(match);
+  };
 
   const startSim = (text: string) => {
     simOverlay = h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, text), h('div', { class: 'scoreline' }, `${match.scores[0]} – ${match.scores[1]}`), h('div', { class: 'muted' }, 'SIMULATING...'));
@@ -160,6 +171,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     if (after === 'finish') finishGame();
   };
   const finishGame = () => {
+    opts.onTick?.(match);
     const result: GameResult = { scores: [match.scores[0], match.scores[1]], userWon: match.scores[0] > match.scores[1], match };
     audio.cheer(0.5);
     destroy();
@@ -237,6 +249,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.touch.setSwipe(withBall);
       }
       for (let i = 0; i < app.timeScale; i++) match.update(Math.min(dt, 1 / 30));
+      opts.onTick?.(match);
       const events = match.takeEvents();
       hud.update(dt, match, events);
       if (broadcast) {

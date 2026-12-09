@@ -21,7 +21,7 @@ export interface ContestOptions {
   player: PlayerDef;
   userName: string;
   bots: ContestBot[];
-  /** From the outcome ticket: the user's final place and which bots finish above them. */
+  /** From the platform round: the user's final place and which bots finish above them. */
   place: number;
   botsAbove: boolean[];
   strip: string;

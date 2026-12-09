@@ -1,6 +1,38 @@
-import type { LedgerEntry, OperatorConfig, RoundTicket } from '../core/casino/types.ts';
-import { DEFAULT_OPERATOR } from '../core/casino/engine.ts';
 import type { Position } from '../data/teams.ts';
+
+/** The game modes a Pick One round can be played in. */
+export type ModeId = 'quick' | 'playoffs' | 'allstar' | 'career';
+
+/**
+ * One Pick One round as the game keeps it: written the moment the platform answers the play (so a
+ * reload can settle it), and kept in the history once collected. Amounts are in minor units of the
+ * session currency. The platform's own records are the source of truth; this is the player's view.
+ */
+export interface RoundRecord {
+  roundId: string;
+  mode: ModeId;
+  /** What the round was on, e.g. "Quick Game · LAK vs CAP". */
+  label: string;
+  stake: number;
+  preset: string;
+  choice: string;
+  /** The multiple a hit pays, as the round reported it. */
+  odds: number;
+  /** Whether the round hit: the game plays it out as a win. */
+  hit: boolean;
+  /** What the round pays, as the platform reported it at play. */
+  win: number;
+  currency: string;
+  startedAt: number;
+  /** Set once collected. */
+  settledAt?: number;
+  /** What the platform paid at collect (minor units). */
+  paid?: number;
+  /** Ragency's check of what the game showed: true, false, or absent when not reported. */
+  checked?: boolean;
+  /** Mode details needed to apply a round settled after a reload (the playoff round, the career game). */
+  context?: Record<string, unknown>;
+}
 
 export interface Settings {
   quarterLength: number;
@@ -28,24 +60,20 @@ export interface CareerGameLog {
   /** Share of regulation on the floor. */
   min: number;
   grade: number;
-  bonus: number;
   win: boolean;
   score: [number, number];
   opp: string;
   notes: string[];
   injured?: boolean;
-}
-
-export interface CareerEventLog {
-  afterGame: number;
-  title: string;
-  text: string;
-  /** Money this event adds (+) or forfeits (-), in bet multiples. */
-  amount: number;
+  /** The round the game was played on (absent for a game settled after a reload with no box score). */
+  roundId?: string;
+  stake?: number;
+  paid?: number;
 }
 
 export interface CareerSave {
-  ticket: RoundTicket;
+  /** Seeds the schedule and the player's story. */
+  id: string;
   playerName: string;
   first: string;
   last: string;
@@ -53,55 +81,53 @@ export interface CareerSave {
   teamId: string;
   gamesPlayed: number;
   log: CareerGameLog[];
-  /** Earned so far: incentives plus event money (bet multiples). */
-  earned: number;
   /** Next game's share of the minutes (follows performance). */
   minutes: number;
-  events: CareerEventLog[];
-  midEventDone: boolean;
 }
 
 export interface PlayoffSave {
-  ticket: RoundTicket;
+  /** Seeds the bracket's other games. */
+  id: string;
   teamId: string;
   bracket: string[]; // 8 team ids seeded
   results: { round: number; home: string; away: string; winner: string; score: [number, number] }[];
   roundsWon: number;
   finished: boolean;
+  /** Staked and paid over the run (minor units). */
+  staked: number;
+  paid: number;
 }
 
 export interface SaveData {
   version: number;
-  balance: number;
   settings: Settings;
-  operator: OperatorConfig;
-  nonce: number;
-  ledger: LedgerEntry[];
   career: CareerSave | null;
   playoffs: PlayoffSave | null;
-  totals: { wagered: number; returned: number; rounds: number };
+  /** Rounds played on this device, newest first (capped). */
+  rounds: RoundRecord[];
+  /** A round the platform has answered but the game has not collected yet. */
+  pendingRound: RoundRecord | null;
+  /** The stake last chosen (minor units), offered again next time when the session allows it. */
+  lastStake: number | null;
   favTeam: string;
-  clientSeed: string;
   playerName: string;
   playerFirst: string;
   playerLast: string;
 }
 
 const KEY = 'ball-is-life:v1';
+const VERSION = 2;
 
 function defaults(): SaveData {
   return {
-    version: 1,
-    balance: 1000,
+    version: VERSION,
     settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false },
-    operator: { ...DEFAULT_OPERATOR },
-    nonce: 0,
-    ledger: [],
     career: null,
     playoffs: null,
-    totals: { wagered: 0, returned: 0, rounds: 0 },
+    rounds: [],
+    pendingRound: null,
+    lastStake: null,
     favTeam: 'cap',
-    clientSeed: Math.random().toString(36).slice(2, 10),
     playerName: '',
     playerFirst: '',
     playerLast: '',
@@ -116,8 +142,15 @@ export class Store {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        this.data = { ...defaults(), ...parsed, settings: { ...defaults().settings, ...(parsed.settings ?? {}) }, operator: { ...DEFAULT_OPERATOR, ...(parsed.operator ?? {}) } };
+        const parsed = JSON.parse(raw) as Partial<SaveData> & Record<string, unknown>;
+        if ((parsed.version ?? 1) < VERSION) {
+          // Version 1 ran its own outcome engine with play credits: those balances, tickets and the
+          // runs built on them mean nothing to the platform. Keep the player's settings and names.
+          this.data = { ...defaults(), settings: { ...defaults().settings, ...(parsed.settings ?? {}) }, favTeam: parsed.favTeam ?? 'cap', playerName: parsed.playerName ?? '', playerFirst: parsed.playerFirst ?? '', playerLast: parsed.playerLast ?? '' };
+          this.save();
+        } else {
+          this.data = { ...defaults(), ...parsed, settings: { ...defaults().settings, ...(parsed.settings ?? {}) } };
+        }
       }
     } catch {
       /* ignore corrupt saves */
@@ -132,8 +165,11 @@ export class Store {
     }
   }
 
+  /** Clears the player's progress and settings. A round the platform has not settled is kept, so it still settles. */
   reset() {
+    const pending = this.data.pendingRound;
     this.data = defaults();
+    this.data.pendingRound = pending;
     this.save();
   }
 }

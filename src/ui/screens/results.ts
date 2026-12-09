@@ -1,8 +1,9 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { fmtCredits } from '../../app/casino.ts';
+import { platform } from '../../platform/rollerz.ts';
+import { formatOdds } from '../../platform/lines.ts';
 import type { TeamDef } from '../../data/teams.ts';
 import type { Match } from '../../match/match.ts';
-import { fineHash, logoImg } from '../common.ts';
+import { fineRound, logoImg } from '../common.ts';
 import { audio } from '../../engine/audio.ts';
 
 export interface ResultsOptions {
@@ -10,21 +11,28 @@ export interface ResultsOptions {
   teams: [TeamDef, TeamDef];
   scores: [number, number];
   match?: Match;
-  payout: number;
-  bet: number;
-  multiplier: number;
-  fairnessHash: string;
+  /** The Pick One round the game was played on; absent for a summary that settles nothing. */
+  round?: ResultRound;
   lines?: string[];
   actions: { label: string; primary?: boolean; onClick: () => void }[];
   /** Middle label of the score slab (FINAL by default; RECORD for a career summary). */
   scoreLabel?: string;
 }
 
+export interface ResultRound {
+  id: string;
+  stake: number;
+  odds: number;
+  /** What the platform paid (minor units); null when the round could not be settled yet. */
+  paid: number | null;
+}
+
 /** The broadcast final: score slab with logos, the payout, player of the game and the box score. */
 export function resultsScreen(app: App, o: ResultsOptions): Screen {
   app.startReel();
   const el = h('div', { class: 'screen center fade-in' });
-  const won = o.payout > 0;
+  const r = o.round;
+  const won = !!r && (r.paid ?? 0) > 0;
   const [a, b] = o.teams;
   const same = a === b;
   const side = (t: TeamDef, pts: number, r: boolean) =>
@@ -36,8 +44,11 @@ export function resultsScreen(app: App, o: ResultsOptions): Screen {
     h('div', { class: 'mid' }, h('div', { class: 'f' }, o.scoreLabel ?? (same ? 'RECORD' : 'FINAL')), h('div', { class: 's' }, same ? 'W – L' : o.match && o.match.period > 4 ? `OT${o.match.period > 5 ? o.match.period - 4 : ''}` : '')),
     side(b, o.scores[1], true),
   );
-  const payout = h('div', { class: `payout ${won ? 'win' : 'lose'}` }, won ? `+${fmtCredits(o.payout)} CR` : 'NO RETURN');
-  const strip = h('div', { class: 'final-strip' }, h('div', { class: 'title big' }, o.title), payout, h('div', { class: 'chip' }, `STAKE ${fmtCredits(o.bet)} · ${o.multiplier.toFixed(2)}x`));
+  const strip = h('div', { class: 'final-strip' }, h('div', { class: 'title big' }, o.title));
+  if (r) {
+    const text = r.paid == null ? 'SETTLING…' : won ? `+${platform.format(r.paid)}` : 'NO RETURN';
+    strip.append(h('div', { class: `payout ${won ? 'win' : 'lose'}` }, text), h('div', { class: 'chip' }, `STAKE ${platform.format(r.stake)} · ${formatOdds(r.odds)}`));
+  }
   const details = h('div', { class: 'final-details' });
   const left = h('div', { class: 'panel gold' });
   const potg = o.match ? playerOfTheGame(o.match) : null;
@@ -49,7 +60,8 @@ export function resultsScreen(app: App, o: ResultsOptions): Screen {
   }
   if (left.childElementCount) details.append(left);
   if (o.match) details.append(boxScore(o.match));
-  const actions = h('div', { class: 'frame-foot' }, fineHash(o.fairnessHash));
+  const actions = h('div', { class: 'frame-foot' });
+  if (r) actions.append(fineRound(r.id));
   for (const x of o.actions) {
     const btn = h('button', { class: `btn ${x.primary ? 'primary' : ''}`, ...(x.primary ? { 'data-nav-default': '' } : {}) }, x.label);
     btn.onclick = () => {

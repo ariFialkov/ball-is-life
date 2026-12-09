@@ -1,14 +1,18 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { casino, fmtCredits } from '../../app/casino.ts';
-import { store, type PlayoffSave } from '../../app/store.ts';
+import { store, type PlayoffSave, type RoundRecord } from '../../app/store.ts';
 import { TEAMS, teamById, type TeamDef } from '../../data/teams.ts';
-import { PLAYOFF_LADDER, PLAYOFF_ROUND_NAMES } from '../../core/casino/paytables.ts';
 import { Rng } from '../../core/rng.ts';
-import { betPanel, fineHash, frame, logoImg, teamCard } from '../common.ts';
+import { scriptForResult } from '../../core/script.ts';
+import { frame, logoImg, stakePanel, teamCard } from '../common.ts';
 import { gameScreen } from './game.ts';
-import { resultsScreen } from './results.ts';
+import { resultsScreen, type ResultRound } from './results.ts';
 import { menuScreen } from './menu.ts';
 import { audio } from '../../engine/audio.ts';
+import { platform, type Round } from '../../platform/rollerz.ts';
+import { matchupChance } from '../../platform/lines.ts';
+import { liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
+
+export const PLAYOFF_ROUND_NAMES = ['Quarter-Final', 'Semi-Final', 'Final'];
 
 /** Standard 8-team seeding: 1v8, 4v5, 3v6, 2v7 so 1 and 2 can only meet in the final. */
 const PAIRS = [
@@ -24,13 +28,33 @@ export function playoffsScreen(app: App): Screen {
   return setupScreen(app);
 }
 
+/**
+ * Every playoff game is its own Pick One round: stake it, win it to go through. A loss ends the
+ * run. A game settled after a reload is applied to the bracket here.
+ */
+platform.onRecovered('playoffs', (rec: RoundRecord) => {
+  const save = store.data.playoffs;
+  const c = rec.context as { run?: string; round?: number; mine?: string; opp?: string } | undefined;
+  if (!save || !c || c.run !== save.id || save.finished || c.round !== save.roundsWon || !c.mine || !c.opp) return;
+  const margin = scriptForResult(rec.hit, 0, rec.roundId).margin;
+  const base = 20 + new Rng(`po-score:${rec.roundId}`).int(0, 10);
+  applyResult(save, c.round, teamById(c.mine), teamById(c.opp), rec.hit, rec.hit ? [base + margin, base] : [base, base + margin], rec);
+});
+
+function applyResult(save: PlayoffSave, round: number, mine: TeamDef, opp: TeamDef, won: boolean, score: [number, number], rec: { stake: number; paid?: number | null }) {
+  save.results.push({ round, home: mine.id, away: opp.id, winner: won ? mine.id : opp.id, score });
+  save.staked += rec.stake;
+  save.paid += rec.paid ?? 0;
+  if (won) save.roundsWon = round + 1;
+  if (!won || save.roundsWon >= 3) save.finished = true;
+  store.save();
+}
+
 function setupScreen(app: App): Screen {
   const f = frame({ title: 'PLAYOFFS', kicker: '8-TEAM BRACKET · SINGLE ELIMINATION', onBack: () => app.show(menuScreen(app)), split: true });
   let mine: TeamDef = teamById(store.data.favTeam);
   app.showTeam(mine);
   const grid = h('div', { class: 'grid' });
-  const bet = betPanel({ label: 'ENTRY STAKE' });
-  const ladder = h('div', { class: 'row' }, ...PLAYOFF_LADDER.map((m, i) => h('div', { class: `chip${i === 3 ? ' gold' : ''}` }, i === 0 ? 'OUT IN QF: 0x' : i === 3 ? `CHAMPION: ${m}x` : `${['', 'REACH SF', 'REACH FINAL'][i]}: ${m}x`)));
   const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'ENTER THE PLAYOFFS');
   const render = () => {
     grid.innerHTML = '';
@@ -46,16 +70,14 @@ function setupScreen(app: App): Screen {
       };
       grid.append(c);
     }
-    (start as HTMLButtonElement).disabled = !casino.canBet(bet.bet);
   };
   start.onclick = () => {
-    if (!casino.canBet(bet.bet)) return;
     audio.click();
-    const ticket = casino.placeBet('playoffs', bet.bet, { team: mine.id });
-    const rng = new Rng(`bracket:${ticket.id}`);
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const rng = new Rng(`bracket:${id}`);
     const others = rng.shuffle(TEAMS.filter((t) => t !== mine)).slice(0, 7);
     const field = [mine, ...others].sort((a, b) => b.ovr - a.ovr);
-    const save: PlayoffSave = { ticket, teamId: mine.id, bracket: field.map((t) => t.id), results: [], roundsWon: 0, finished: false };
+    const save: PlayoffSave = { id, teamId: mine.id, bracket: field.map((t) => t.id), results: [], roundsWon: 0, finished: false, staked: 0, paid: 0 };
     store.data.playoffs = save;
     store.save();
     app.show(bracketScreen(app, save));
@@ -63,11 +85,15 @@ function setupScreen(app: App): Screen {
   f.body.append(
     h('div', { class: 'title mid' }, 'CHOOSE YOUR TEAM'),
     grid,
-    h('div', { class: 'panel gold' }, h('h3', {}, 'PRIZE LADDER'), ladder, h('div', { class: 'muted', style: 'font-size:var(--fs-s);margin:6px 0' }, 'Cash out between rounds at the ladder value, or play on for the title.'), bet.el),
+    h(
+      'div',
+      { class: 'panel gold' },
+      h('h3', {}, 'HOW IT PAYS'),
+      h('div', { class: 'muted', style: 'font-size:var(--fs-s);margin:6px 0' }, 'Three games to the title. Every game is its own bet: pick your stake before tip-off, and a win pays at that matchup\'s odds. Lose and you are out.'),
+    ),
   );
   f.foot.append(start);
   render();
-  bet.el.addEventListener('click', () => render());
   return { el: f.el };
 }
 
@@ -92,7 +118,7 @@ function roundTeams(save: PlayoffSave, round: number): [string, string][] {
 
 /** Ensure all bot-vs-bot games in a round are resolved. */
 function resolveBotGames(save: PlayoffSave, round: number) {
-  const rng = new Rng(`sim:${save.ticket.id}:${round}`);
+  const rng = new Rng(`sim:${save.id}:${round}`);
   for (const [a, b] of roundTeams(save, round)) {
     if (a === '?' || b === '?') continue;
     if (a === save.teamId || b === save.teamId) continue;
@@ -106,9 +132,6 @@ function bracketScreen(app: App, save: PlayoffSave): Screen {
   app.startReel();
   const f = frame({ title: 'THE BRACKET', kicker: 'PLAYOFFS', onBack: () => app.show(menuScreen(app)) });
   const mine = teamById(save.teamId);
-  const ticket = save.ticket;
-  if (ticket.outcome.kind !== 'playoffs') throw new Error('bad ticket');
-  const outcome = ticket.outcome;
   const round = save.roundsWon;
   resolveBotGames(save, round);
   store.save();
@@ -134,127 +157,83 @@ function bracketScreen(app: App, save: PlayoffSave): Screen {
     }
     bracket.append(col);
   }
-  const champ = save.results.find((x) => x.round === 2)?.winner;
-  const ladderCol = h('div', { class: 'round ladder' }, h('h4', {}, 'LADDER'));
-  PLAYOFF_LADDER.forEach((m, i) => ladderCol.append(h('div', { class: i === round ? 'you' : '' }, h('span', {}, i === 0 ? 'Out in QF' : i === 3 ? 'Champion' : `Reach ${['', 'SF', 'Final'][i]}`), h('span', {}, `${m}x`))));
-  if (champ) ladderCol.append(h('div', { class: 'w' }, h('span', {}, 'CHAMPION'), h('span', {}, teamById(champ).abbr)));
-  bracket.append(ladderCol);
+  const runCol = h('div', { class: 'round ladder' }, h('h4', {}, 'YOUR RUN'));
+  runCol.append(h('div', {}, h('span', {}, 'Games won'), h('span', {}, `${save.roundsWon} / 3`)), h('div', {}, h('span', {}, 'Staked'), h('span', {}, platform.format(save.staked))), h('div', { class: save.paid > 0 ? 'w' : '' }, h('span', {}, 'Won'), h('span', {}, platform.format(save.paid))));
+  bracket.append(runCol);
 
   const actions = f.foot;
-  const cashValue = PLAYOFF_LADDER[round] * ticket.bet;
-  if (opp) {
-    const play = h('button', { class: 'btn primary' }, `PLAY ${PLAYOFF_ROUND_NAMES[round].toUpperCase()} VS ${opp.abbr}`);
-    play.onclick = () => {
-      audio.click();
-      playRound(app, save, mine, opp, round);
-    };
-    actions.append(play);
-    if (round > 0) {
-      const cash = h('button', { class: 'btn success' }, `CASH OUT ${fmtCredits(cashValue)} CR`);
-      cash.onclick = () => {
-        audio.click();
-        save.finished = true;
-        store.save();
-        const entry = casino.settle(ticket, PLAYOFF_LADDER[round], `Cashed out after ${round} round${round > 1 ? 's' : ''}`);
-        app.show(
-          resultsScreen(app, {
-            title: 'CASHED OUT',
-            teams: [mine, opp],
-            scores: [0, 0],
-            payout: entry.payout,
-            bet: ticket.bet,
-            multiplier: PLAYOFF_LADDER[round],
-            fairnessHash: ticket.fairnessHash,
-            actions: [{ label: 'MAIN MENU', primary: true, onClick: () => app.show(menuScreen(app)) }],
-          }),
-        );
-      };
-      actions.append(cash);
+  const lineFor = () => (opp ? platform.lineFor(matchupChance(mine.ovr, opp.ovr)) : null);
+  const stake = stakePanel({ label: opp ? `STAKE ON ${mine.abbr} vs ${opp.abbr}` : 'STAKE', line: lineFor(), onChange: () => refresh() });
+  const play = h('button', { class: 'btn primary' }, opp ? `PLAY ${PLAYOFF_ROUND_NAMES[round].toUpperCase()} VS ${opp.abbr}` : 'WAITING');
+  const leave = h('button', { class: 'btn' }, 'LEAVE THE RUN');
+  leave.onclick = () => {
+    if (!confirm('Leave this playoff run? Nothing is staked between games, so nothing is lost.')) return;
+    audio.click();
+    save.finished = true;
+    store.save();
+    app.show(playoffsScreen(app));
+  };
+  let priced = '';
+  const refresh = () => {
+    const key = `${platform.state}:${platform.balance}`;
+    if (key !== priced) {
+      priced = key;
+      stake.setLine(lineFor());
     }
-  }
-  const strip = `${mine.city.toUpperCase()} ${mine.name.toUpperCase()} · SEED ${save.bracket.indexOf(save.teamId) + 1} · STAKE ${fmtCredits(ticket.bet)} CR`;
-  f.body.append(h('div', { class: 'kicker' }, strip), h('div', { class: 'panel fill' }, bracket));
-  actions.prepend(fineHash(ticket.fairnessHash));
-  void outcome;
-  return { el: f.el, keepReel: true };
+    (play as HTMLButtonElement).disabled = !opp || !platform.canPlay(stake.stake, lineFor());
+  };
+  play.onclick = async () => {
+    if (!opp) return;
+    const r = await placeRound(play, {
+      mode: 'playoffs',
+      label: `Playoffs ${PLAYOFF_ROUND_NAMES[round]} · ${mine.abbr} vs ${opp.abbr}`,
+      stake: stake.stake,
+      line: lineFor(),
+      context: { run: save.id, round, mine: mine.id, opp: opp.id },
+    });
+    if (r) playRound(app, save, mine, opp, round, r);
+  };
+  actions.append(leave, play);
+  const strip = `${mine.city.toUpperCase()} ${mine.name.toUpperCase()} · SEED ${save.bracket.indexOf(save.teamId) + 1}`;
+  f.body.append(h('div', { class: 'kicker' }, strip), h('div', { class: 'panel fill' }, bracket), h('div', { class: 'panel gold' }, stake.el));
+  refresh();
+  return { el: f.el, keepReel: true, update: refresh };
 }
 
-function playRound(app: App, save: PlayoffSave, mine: TeamDef, opp: TeamDef, round: number) {
-  const ticket = save.ticket;
-  if (ticket.outcome.kind !== 'playoffs') return;
-  const script = ticket.outcome.scripts[round] ?? ticket.outcome.scripts[ticket.outcome.scripts.length - 1];
+function playRound(app: App, save: PlayoffSave, mine: TeamDef, opp: TeamDef, round: number, bet: Round) {
   const higherSeed = save.bracket.indexOf(mine.id) < save.bracket.indexOf(opp.id);
   app.show(
     gameScreen(app, {
-      matchOptions: { teams: [mine, opp], script, quarterLength: store.data.settings.quarterLength, homeIndex: higherSeed ? 0 : 1, seed: `po:${ticket.id}:${round}` },
-      strip: `${PLAYOFF_ROUND_NAMES[round].toUpperCase()} · ${mine.abbr} vs ${opp.abbr} · WIN TO REACH ${round < 2 ? PLAYOFF_ROUND_NAMES[round + 1].toUpperCase() : 'THE TITLE'}`,
-      onFinish: (r) => {
-        save.results.push({ round, home: mine.id, away: opp.id, winner: r.userWon ? mine.id : opp.id, score: r.scores });
-        if (r.userWon) {
-          save.roundsWon = round + 1;
-          if (save.roundsWon >= 3) {
-            save.finished = true;
-            store.save();
-            const entry = casino.settle(ticket, PLAYOFF_LADDER[3], `CHAMPIONS! ${mine.abbr} beat ${opp.abbr} ${r.scores[0]}-${r.scores[1]}`);
-            app.show(
-              resultsScreen(app, {
-                title: 'CHAMPIONS',
-                teams: [mine, opp],
-                scores: r.scores,
-                match: r.match,
-                payout: entry.payout,
-                bet: ticket.bet,
-                multiplier: PLAYOFF_LADDER[3],
-                fairnessHash: ticket.fairnessHash,
-                lines: ['Grand prize paid at 10x the entry stake.'],
-                actions: [{ label: 'MAIN MENU', primary: true, onClick: () => app.show(menuScreen(app)) }],
-              }),
-            );
-            return;
-          }
-          store.save();
-          app.show(
-            resultsScreen(app, {
-              title: `${PLAYOFF_ROUND_NAMES[round].toUpperCase()} WON`,
-              teams: [mine, opp],
-              scores: r.scores,
-              match: r.match,
-              payout: 0,
-              bet: ticket.bet,
-              multiplier: PLAYOFF_LADDER[save.roundsWon],
-              fairnessHash: ticket.fairnessHash,
-              lines: [`Current ladder value ${fmtCredits(PLAYOFF_LADDER[save.roundsWon] * ticket.bet)} CR. Cash out or play on from the bracket.`],
-              actions: [{ label: 'TO THE BRACKET', primary: true, onClick: () => app.show(playoffsScreen(app)) }],
-            }),
-          );
-        } else {
-          save.finished = true;
-          store.save();
-          const mult = PLAYOFF_LADDER[round];
-          const entry = casino.settle(ticket, mult, `Eliminated in ${PLAYOFF_ROUND_NAMES[round]} by ${opp.abbr}`);
-          app.show(
-            resultsScreen(app, {
-              title: 'ELIMINATED',
-              teams: [mine, opp],
-              scores: r.scores,
-              match: r.match,
-              payout: entry.payout,
-              bet: ticket.bet,
-              multiplier: mult,
-              fairnessHash: ticket.fairnessHash,
-              actions: [
-                { label: 'NEW RUN', primary: true, onClick: () => app.show(playoffsScreen(app)) },
-                { label: 'MAIN MENU', onClick: () => app.show(menuScreen(app)) },
-              ],
-            }),
-          );
-        }
-      },
-      onQuit: () => {
-        save.finished = true;
-        store.save();
-        casino.settle(ticket, 0, `Forfeited in ${PLAYOFF_ROUND_NAMES[round]}`);
-        app.show(menuScreen(app));
+      matchOptions: { teams: [mine, opp], script: scriptForResult(bet.hit, Math.abs(mine.ovr - opp.ovr), bet.id), quarterLength: store.data.settings.quarterLength, homeIndex: higherSeed ? 0 : 1, seed: `po:${bet.id}` },
+      strip: `${PLAYOFF_ROUND_NAMES[round].toUpperCase()} · ${mine.abbr} vs ${opp.abbr} · ${roundStrip(bet)}`,
+      onTick: liveWin(bet),
+      onFinish: async (r) => {
+        const settled: ResultRound = await settleRound(bet, r.userWon, r.scores[0]);
+        // The bracket follows the platform's result (the court shows it; see settleRound).
+        const won = bet.hit;
+        applyResult(save, round, mine, opp, won, r.scores, settled);
+        const champion = won && save.roundsWon >= 3;
+        app.show(
+          resultsScreen(app, {
+            title: champion ? 'CHAMPIONS' : won ? `${PLAYOFF_ROUND_NAMES[round].toUpperCase()} WON` : 'ELIMINATED',
+            teams: [mine, opp],
+            scores: r.scores,
+            match: r.match,
+            round: settled,
+            lines: champion
+              ? [`Title run: staked ${platform.format(save.staked)}, won ${platform.format(save.paid)}.`]
+              : won
+                ? [`On to the ${PLAYOFF_ROUND_NAMES[round + 1]}. Stake the next game from the bracket.`]
+                : [`Out in the ${PLAYOFF_ROUND_NAMES[round]}. Run total: staked ${platform.format(save.staked)}, won ${platform.format(save.paid)}.`],
+            actions:
+              won && !champion
+                ? [{ label: 'TO THE BRACKET', primary: true, onClick: () => app.show(playoffsScreen(app)) }]
+                : [
+                    { label: 'NEW RUN', primary: true, onClick: () => app.show(playoffsScreen(app)) },
+                    { label: 'MAIN MENU', onClick: () => app.show(menuScreen(app)) },
+                  ],
+          }),
+        );
       },
     }),
   );

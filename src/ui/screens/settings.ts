@@ -1,13 +1,13 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { casino, fmtCredits } from '../../app/casino.ts';
 import { store } from '../../app/store.ts';
 import { audio } from '../../engine/audio.ts';
-import { hashHex } from '../../core/rng.ts';
-import { demoFundsButton, frame } from '../common.ts';
+import { frame } from '../common.ts';
+import { platform, ROLLERZ_URL } from '../../platform/rollerz.ts';
+import { formatOdds } from '../../platform/lines.ts';
 import { menuScreen } from './menu.ts';
 
 export function settingsScreen(app: App, tab = 0): Screen {
-  const f = frame({ title: 'SETTINGS', kicker: 'GAMEPLAY · CONTROLS · OPERATOR', onBack: () => app.show(menuScreen(app)) });
+  const f = frame({ title: 'SETTINGS', kicker: 'GAMEPLAY · CONTROLS · ROUNDS', onBack: () => app.show(menuScreen(app)) });
   const s = store.data.settings;
   const toggle = <T extends string | number>(label: string, options: { v: T; l: string }[], get: () => T, set: (v: T) => void) => {
     const row = h('div', { class: 'toggle' });
@@ -33,7 +33,7 @@ export function settingsScreen(app: App, tab = 0): Screen {
     h('h3', {}, 'GAMEPLAY'),
     toggle('Quarter length', [{ v: 60, l: '1 MIN' }, { v: 120, l: '2 MIN' }, { v: 180, l: '3 MIN' }], () => s.quarterLength, (v) => (s.quarterLength = v)),
     toggle('Camera', [{ v: '2k', l: '2K CAM' }, { v: 'broadcast', l: 'BROADCAST' }], () => s.camera, (v) => (s.camera = v)),
-    toggle('Sound', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.sound ? 1 : 0), (v) => { s.sound = v === 1; audio.setEnabled(s.sound); }),
+    toggle('Sound', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.sound ? 1 : 0), (v) => { s.sound = v === 1; audio.setEnabled(s.sound && !platform.platformMuted); }),
     toggle('Touch controls', [{ v: 'auto', l: 'AUTO' }, { v: 'on', l: 'ON' }, { v: 'off', l: 'OFF' }], () => s.touch, (v) => (s.touch = v)),
   );
 
@@ -53,60 +53,64 @@ export function settingsScreen(app: App, tab = 0): Screen {
     h('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, 'Shooting: hold to start the jumper and release when the meter reaches the green band. A green release is the best shot you can take; contests, movement and distance still matter. Near the rim, shoot triggers a layup or dunk automatically. Dribble moves are read relative to the way your player faces; the ball switches hands on its own when you drive the other way, and chaining moves makes them harder to guard.'),
   );
 
-  // Operator panel.
-  const cfg = casino.config;
-  const rtpLabel = h('div', { class: 'odds' }, `${(cfg.rtp * 100).toFixed(1)}%`);
-  const rtpSlider = h('input', { type: 'range', min: '80', max: '99', step: '0.5', value: String(cfg.rtp * 100) }) as HTMLInputElement;
-  rtpSlider.oninput = () => {
-    rtpLabel.textContent = `${Number(rtpSlider.value).toFixed(1)}%`;
-  };
-  rtpSlider.onchange = () => {
-    casino.setOperator({ rtp: Number(rtpSlider.value) / 100 });
-  };
-  const seedInput = h('input', { type: 'text', value: cfg.serverSeed }) as HTMLInputElement;
-  seedInput.onchange = () => casino.setOperator({ serverSeed: seedInput.value || cfg.serverSeed });
-  const minBet = h('input', { type: 'text', value: String(cfg.minBet), inputmode: 'numeric' }) as HTMLInputElement;
-  const maxBet = h('input', { type: 'text', value: String(cfg.maxBet), inputmode: 'numeric' }) as HTMLInputElement;
-  minBet.onchange = () => casino.setOperator({ minBet: Math.max(1, Number(minBet.value) || 1) });
-  maxBet.onchange = () => casino.setOperator({ maxBet: Math.max(Number(minBet.value) || 1, Number(maxBet.value) || 100) });
-  const totals = store.data.totals;
-  const actual = totals.wagered > 0 ? ((totals.returned / totals.wagered) * 100).toFixed(1) + '%' : '—';
-  const resetBtn = h('button', { class: 'btn small ghost' }, 'RESET ALL DATA');
+  // The platform and the odds it offers.
+  const resetBtn = h('button', { class: 'btn small ghost' }, 'RESET PROGRESS');
   resetBtn.onclick = () => {
-    if (confirm('Reset balance, settings, career and ledger?')) {
+    if (confirm('Reset settings, your career and your playoff run? Your balance lives on the platform and is not touched.')) {
       store.reset();
       location.reload();
     }
   };
-  const operator = h(
+  const lines = platform.lines();
+  const session = platform.session;
+  const about = h(
     'div',
-    { class: 'panel gold fill' },
-    h('h3', {}, 'OPERATOR · RTP CONFIGURATION'),
-    h('div', { class: 'muted', style: 'font-size:13px' }, 'Every round is resolved by the deterministic outcome engine before tip-off. The bots are then steered to reproduce that result on the court. All six modes pay exactly this return-to-player in expectation.'),
-    h('div', { class: 'row' }, rtpLabel, h('div', { class: 'grow' }, rtpSlider)),
-    h('div', { class: 'kv' }, h('b', {}, 'Server seed'), seedInput, h('b', {}, 'Min bet'), minBet, h('b', {}, 'Max bet'), maxBet),
-    h('div', { class: 'kv' }, h('b', {}, 'Rounds'), h('span', {}, String(totals.rounds)), h('b', {}, 'Wagered'), h('span', {}, fmtCredits(totals.wagered)), h('b', {}, 'Returned'), h('span', {}, fmtCredits(totals.returned)), h('b', {}, 'Observed RTP'), h('span', {}, actual)),
-    h('div', { class: 'row' }, demoFundsButton(() => app.show(settingsScreen(app, 2))), resetBtn),
+    { class: 'panel gold fill scroll-y' },
+    h('h3', {}, 'HOW BETS WORK'),
+    h(
+      'div',
+      { class: 'muted', style: 'font-size:13px' },
+      'Every game you bet on is one round on the Rollerz platform (the Pick One engine). The platform decides the round before tip-off and pays it; the game then plays it out on the court: a hit is a win for your side. Underdogs get longer odds. Nothing on this device can change a result or an amount.',
+    ),
+    h(
+      'div',
+      { class: 'kv' },
+      h('b', {}, 'Platform'),
+      h('span', {}, `${ROLLERZ_URL.replace('https://', '')} · ${platform.state.toUpperCase()}`),
+      h('b', {}, 'Mode'),
+      h('span', {}, session ? (session.mode === 'real' ? 'REAL' : 'DEMO') : '—'),
+      h('b', {}, 'Currency'),
+      h('span', {}, session?.currency.code.toUpperCase() ?? '—'),
+      h('b', {}, 'Stakes'),
+      h('span', {}, platform.stakes(lines[0] ?? null).map((v) => platform.format(v)).join(' · ') || '—'),
+    ),
+    h('h4', {}, 'LINES'),
+    lines.length
+      ? h('table', { class: 'table' }, h('tr', {}, h('th', {}, 'CHANCE'), h('th', {}, 'PAYS'), h('th', {}, 'RETURN')), ...lines.map((l) => h('tr', {}, h('td', {}, `${(l.p * 100).toFixed(1)}%`), h('td', {}, formatOdds(l.odds)), h('td', {}, `${(l.p * l.odds * 100).toFixed(1)}%`))))
+      : h('div', { class: 'muted' }, 'Not connected.'),
+    h('div', { class: 'row' }, resetBtn),
   );
 
-  // Ledger with provably-fair verification.
-  const ledger = h('div', { class: 'panel fill scroll-y' }, h('h3', {}, 'ROUND LEDGER · PROVABLY FAIR'));
-  if (store.data.ledger.length === 0) ledger.append(h('div', { class: 'muted' }, 'No rounds yet.'));
-  for (const e of store.data.ledger.slice(0, 25)) {
-    const ok = hashHex(e.revealSeed) === e.fairnessHash;
-    ledger.append(
+  // The rounds played on this device.
+  const history = h('div', { class: 'panel fill scroll-y' }, h('h3', {}, 'ROUND HISTORY'));
+  const pending = store.data.pendingRound;
+  if (pending) history.append(h('div', { class: 'ledger-entry' }, h('div', {}, `${pending.label} · IN PLAY`), h('div', { class: 'hash' }, `round ${pending.roundId}`)));
+  if (!store.data.rounds.length && !pending) history.append(h('div', { class: 'muted' }, 'No rounds yet.'));
+  for (const e of store.data.rounds.slice(0, 40)) {
+    const paid = e.paid ?? 0;
+    history.append(
       h(
         'div',
         { class: 'ledger-entry' },
-        h('div', {}, `${e.mode.toUpperCase()} · ${e.summary}`),
-        h('div', { class: e.payout > 0 ? 'win' : 'lose' }, `${e.payout > 0 ? '+' : ''}${fmtCredits(e.payout - e.bet)} (${e.multiplier.toFixed(2)}x on ${fmtCredits(e.bet)})`),
-        h('div', { class: 'hash' }, `${ok ? '✔ verified' : '✘ mismatch'} · hash ${e.fairnessHash.slice(0, 20)}… · seed ${e.revealSeed}`),
+        h('div', {}, `${e.label} · ${new Date(e.settledAt ?? e.startedAt).toLocaleString()}`),
+        h('div', { class: paid > 0 ? 'win' : 'lose' }, `${paid > 0 ? `WON ${platform.format(paid)}` : 'LOST'} · ${platform.format(e.stake)} @ ${formatOdds(e.odds)}`),
+        h('div', { class: 'hash' }, `round ${e.roundId}${e.checked === false ? ' · display check failed' : ''}`),
       ),
     );
   }
   // One section at a time, picked from the tabs, so the screen never needs to scroll.
-  const panels = [gameplay, controls, operator, ledger];
-  const names = ['GAMEPLAY', 'CONTROLS', 'OPERATOR', 'LEDGER'];
+  const panels = [gameplay, controls, about, history];
+  const names = ['GAMEPLAY', 'CONTROLS', 'ODDS', 'HISTORY'];
   const tabs = h('div', { class: 'tabs' });
   const show = (i: number) => {
     tab = i;

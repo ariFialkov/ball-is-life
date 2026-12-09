@@ -2,21 +2,23 @@
   "name": "ball-is-life",
   "version": "0.1.0",
   "private": true,
-  "description": "Ball is Life - a 3D basketball betting game (PWA) with a deterministic RTP outcome engine",
+  "description": "Ball is Life - a 3D basketball betting game (PWA) on the Rollerz platform: every game is a Pick One round",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "rtp:audit": "vitest run tests/rtp.audit.test.ts",
-    "server": "node --experimental-strip-types server/server.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
+    "@rollerz/framework": "0.2.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@rollerz/ragency": "0.1.0",
+    "@rollerz/sdk": "0.2.1",
+    "@rollerz/types": "0.2.1",
     "@types/three": "^0.187.0",
     "typescript": "^5.9.0",
     "vite": "^8.3.0",

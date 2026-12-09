@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MatchScript } from '../core/casino/types.ts';
+import type { MatchScript } from '../core/script.ts';
 import { Rng, clamp, lerp } from '../core/rng.ts';
 import type { PlayerDef, TeamDef } from '../data/teams.ts';
 import { Arena } from '../engine/arena.ts';
@@ -1043,8 +1043,8 @@ export class Match {
     spread(1, oppPts);
   }
 
-  /** Career: simulate the rest of the game, overtime included, to its final score. */
-  private simToFinal() {
+  /** Simulate the rest of the game, overtime included, to its final score (career benches, or the player skips ahead). */
+  simToFinal() {
     this.subUserOut();
     this.ball.shot = null;
     this.ball.pass = null;

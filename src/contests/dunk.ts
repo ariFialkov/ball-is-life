@@ -28,7 +28,7 @@ import { CATCH_TIME, FIRST_MOVE_AT, MOVE_NAME, MOVE_TIME, SETUP_NAME, difficulty
  * dunkScore.ts).
  *
  * Bots freestyle too: each dunk is a combo chosen so the judges' score lands
- * where the outcome ticket needs it.
+ * where the platform round needs it.
  */
 const SIDE = 1 as const;
 const BOT_SPEED = 1.3;

@@ -139,6 +139,8 @@ button { font-family: inherit; color: inherit; }
 .bet-amounts { display: flex; gap: 6px; flex-wrap: wrap; }
 .bet-amounts .btn { min-width: 44px; }
 .bet-amounts .btn.active { background: #fff; color: #05060c; }
+.bet-pays { font-family: var(--font-display); font-size: var(--fs-s); letter-spacing: 0.08em; text-transform: uppercase; min-height: 1.2em; }
+.bet-pays b { color: var(--gold); font-size: 1.2em; }
 .odds { font-family: var(--font-display); font-weight: 900; font-style: italic; font-size: var(--fs-xl); color: var(--lime); line-height: 0.9; }
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
 .table th, .table td { padding: clamp(2px, 0.6vh, 6px) 6px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -561,3 +563,10 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .coop-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-family: var(--font-display); font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.06em; }
 .coop-line .ptag + span { margin-right: 8px; }
 .btn.coop-toggle.on { background: linear-gradient(120deg, #22d3ff, #ff3dbb); color: #05060c; }
+
+/* Platform: notices, and the session overlay (connecting, ended, reload). */
+.notify { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; max-width: min(92vw, 560px); padding: 10px 16px; background: rgba(8, 10, 20, 0.94); border-left: 4px solid var(--gold); font-family: var(--font-display); font-size: var(--fs-s); letter-spacing: 0.06em; text-transform: uppercase; box-shadow: 0 8px 30px rgba(0,0,0,0.5); transition: opacity 0.5s; }
+.notify.out { opacity: 0; }
+.platform-gate { position: fixed; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center; background: rgba(4, 5, 10, 0.82); backdrop-filter: blur(4px); }
+.platform-gate .panel { max-width: min(92vw, 460px); display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.platform-gate .panel p { margin: 0; }

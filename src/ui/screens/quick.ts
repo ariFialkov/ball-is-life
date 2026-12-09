@@ -1,15 +1,16 @@
 import { App, h, type Screen } from '../../app/app.ts';
-import { casino, fmtCredits } from '../../app/casino.ts';
 import { store } from '../../app/store.ts';
 import { TEAMS, teamById, type TeamDef } from '../../data/teams.ts';
-import { quickGameOdds } from '../../core/casino/paytables.ts';
-import { betPanel, frame, logoImg, teamCard } from '../common.ts';
+import { frame, logoImg, stakePanel, teamCard } from '../common.ts';
 import { gameScreen } from './game.ts';
 import { resultsScreen } from './results.ts';
 import { menuScreen } from './menu.ts';
 import { audio } from '../../engine/audio.ts';
-import type { RoundTicket } from '../../core/casino/types.ts';
 import { coopAvailable, coopDevices, devicesLabel } from '../coop.ts';
+import { platform, type Round } from '../../platform/rollerz.ts';
+import { formatOdds, matchupChance } from '../../platform/lines.ts';
+import { scriptForResult } from '../../core/script.ts';
+import { liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
 
 export function quickGameScreen(app: App): Screen {
   const f = frame({ title: 'QUICK GAME', kicker: 'MONEYLINE · ONE GAME', onBack: () => app.show(menuScreen(app)), split: true });
@@ -22,7 +23,8 @@ export function quickGameScreen(app: App): Screen {
   const stepLabel = h('div', { class: 'title mid' }, 'CHOOSE YOUR TEAM');
   const oddsEl = h('div', { class: 'odds' }, '');
   const payoutEl = h('div', { class: 'muted' }, '');
-  const bet = betPanel({ onChange: () => refreshOdds() });
+  const line = () => platform.lineFor(matchupChance(mine.ovr, opp.ovr));
+  const stake = stakePanel({ line: line(), onChange: () => refreshOdds() });
   const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'PLACE BET & TIP OFF');
   const next = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'NEXT: PICK OPPONENT ›');
   const info = h('div', { class: 'panel volt matchup' });
@@ -66,11 +68,19 @@ export function quickGameScreen(app: App): Screen {
     renderCoop();
   };
 
+  let priced = '';
   const refreshOdds = () => {
-    const f = quickGameOdds(mine.ovr, opp.ovr);
-    oddsEl.textContent = `${f.toFixed(2)} : 1`;
-    payoutEl.textContent = `Win pays ${fmtCredits(bet.bet * (1 + f))} CR on a ${fmtCredits(bet.bet)} CR stake · ${mine.abbr} (${mine.ovr}) vs ${opp.abbr} (${opp.ovr}) @ ${opp.arena.name}`;
-    (start as HTMLButtonElement).disabled = !casino.canBet(bet.bet);
+    const l = line();
+    const key = `${l?.preset}:${l?.choice}:${platform.state}:${platform.balance}`;
+    if (key !== priced) {
+      priced = key;
+      stake.setLine(l);
+    }
+    oddsEl.textContent = l ? formatOdds(l.odds) : '—';
+    payoutEl.textContent = l
+      ? `Win pays ${platform.format(platform.prize(stake.stake, l))} on a ${platform.format(stake.stake)} stake · ${mine.abbr} (${mine.ovr}) vs ${opp.abbr} (${opp.ovr}) @ ${opp.arena.name}`
+      : 'Connecting to the platform…';
+    (start as HTMLButtonElement).disabled = !platform.canPlay(stake.stake, l);
   };
   const renderGrid = () => {
     grid.innerHTML = '';
@@ -115,13 +125,12 @@ export function quickGameScreen(app: App): Screen {
     renderInfo(opp);
   };
   start.style.display = 'none';
-  start.onclick = () => {
-    audio.click();
-    if (!casino.canBet(bet.bet)) return;
-    const ticket = casino.placeBet('quick', bet.bet, { userOvr: mine.ovr, oppOvr: opp.ovr, mine: mine.id, opp: opp.id });
-    launchQuickGame(app, ticket, mine, opp, store.data.settings.coop && coopAvailable(app));
+  start.onclick = async () => {
+    const [m, o] = [mine, opp];
+    const round = await placeRound(start, { mode: 'quick', label: `Quick Game · ${m.abbr} vs ${o.abbr}`, stake: stake.stake, line: line(), context: { mine: m.id, opp: o.id } });
+    if (round) launchQuickGame(app, round, m, o, store.data.settings.coop && coopAvailable(app));
   };
-  const betBox = h('div', { class: 'panel gold' }, h('h3', {}, 'MONEYLINE'), h('div', { class: 'row nowrap' }, oddsEl, h('div', { class: 'grow muted', style: 'font-size:var(--fs-s)' }, payoutEl)), bet.el);
+  const betBox = h('div', { class: 'panel gold' }, h('h3', {}, 'MONEYLINE'), h('div', { class: 'row nowrap' }, oddsEl, h('div', { class: 'grow muted', style: 'font-size:var(--fs-s)' }, payoutEl)), stake.el);
   f.body.append(stepLabel, grid, betBox);
   f.stage.append(h('div', { class: 'grow' }), info);
   f.foot.append(coopBtn, next, start);
@@ -133,41 +142,33 @@ export function quickGameScreen(app: App): Screen {
     el: f.el,
     update() {
       renderCoop();
+      refreshOdds();
     },
   };
 }
 
-export function launchQuickGame(app: App, ticket: RoundTicket, mine: TeamDef, opp: TeamDef, coop = false) {
-  if (ticket.outcome.kind !== 'quick') throw new Error('bad ticket');
-  const f = ticket.outcome.fractionalOdds;
+export function launchQuickGame(app: App, round: Round, mine: TeamDef, opp: TeamDef, coop = false) {
   app.show(
     gameScreen(app, {
-      matchOptions: { teams: [mine, opp], script: ticket.outcome.script, quarterLength: store.data.settings.quarterLength, homeIndex: 1, seed: `quick:${ticket.id}`, coop },
-      strip: `${coop ? '2 PLAYERS · ' : ''}QUICK GAME · ${fmtCredits(ticket.bet)} CR @ ${f.toFixed(2)}:1 · WIN PAYS ${fmtCredits(ticket.bet * (1 + f))}`,
-      onFinish: (r) => {
-        // Settle on the on-court result (the director guarantees it matches the ticket).
-        const mult = r.userWon ? 1 + f : 0;
-        const entry = casino.settle(ticket, mult, `${mine.abbr} ${r.scores[0]}-${r.scores[1]} ${opp.abbr}`);
+      matchOptions: { teams: [mine, opp], script: scriptForResult(round.hit, Math.abs(mine.ovr - opp.ovr), round.id), quarterLength: store.data.settings.quarterLength, homeIndex: 1, seed: `quick:${round.id}`, coop },
+      strip: `${coop ? '2 PLAYERS · ' : ''}QUICK GAME · ${roundStrip(round)}`,
+      onTick: liveWin(round),
+      onFinish: async (r) => {
+        // Settle on the on-court result (the director plays the platform's result out).
+        const settled = await settleRound(round, r.userWon, r.scores[0]);
         app.show(
           resultsScreen(app, {
             title: r.userWon ? 'YOU WIN' : 'DEFEAT',
             teams: [mine, opp],
             scores: r.scores,
             match: r.match,
-            payout: entry.payout,
-            bet: ticket.bet,
-            multiplier: mult,
-            fairnessHash: ticket.fairnessHash,
+            round: settled,
             actions: [
               { label: 'RUN IT BACK', primary: true, onClick: () => app.show(quickGameScreen(app)) },
               { label: 'MAIN MENU', onClick: () => app.show(menuScreen(app)) },
             ],
           }),
         );
-      },
-      onQuit: () => {
-        casino.settle(ticket, 0, `Forfeit vs ${opp.abbr}`);
-        app.show(menuScreen(app));
       },
     }),
   );

@@ -1,5 +1,6 @@
 import { h } from '../app/app.ts';
-import { casino, fmtCredits } from '../app/casino.ts';
+import { platform } from '../platform/rollerz.ts';
+import { formatOdds, type Line } from '../platform/lines.ts';
 import { store } from '../app/store.ts';
 import type { TeamDef } from '../data/teams.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
@@ -10,8 +11,23 @@ export function brand(kind: 'hero' | 'mini' = 'mini'): HTMLElement {
   return h('div', { class: `brand ${kind}`, 'aria-label': 'Ball Is Life 27' }, h('div', { class: 'brand-word' }, h('span', {}, 'BALL IS'), h('span', {}, 'LIFE')), h('div', { class: 'brand-num' }, '27'));
 }
 
+/** The player's platform balance. Every one on the page follows the platform (see refreshBalances). */
 export function balanceEl(): HTMLElement {
-  return h('div', { class: 'balance' }, h('small', {}, 'BALANCE'), `${fmtCredits(casino.balance)} CR`);
+  const el = h('div', { class: 'balance', 'data-balance': '' }, h('small', {}, platform.demo ? 'DEMO BALANCE' : 'BALANCE'), h('span', {}, balanceText()));
+  return el;
+}
+
+function balanceText() {
+  return platform.session ? platform.format(platform.balance) : '—';
+}
+
+export function refreshBalances() {
+  document.querySelectorAll<HTMLElement>('[data-balance]').forEach((el) => {
+    const label = el.querySelector('small');
+    if (label) label.textContent = platform.demo ? 'DEMO BALANCE' : 'BALANCE';
+    const v = el.querySelector('span');
+    if (v) v.textContent = balanceText();
+  });
 }
 
 /** The header every screen shares: back, kicker + title, the brand, the balance. */
@@ -50,9 +66,9 @@ export function frame(o: { title: string; kicker?: string; onBack: (() => void) 
   return { el, head, body: o.split ? left : body, stage: right, foot };
 }
 
-/** A small fairness line for an action bar. */
-export function fineHash(hash: string): HTMLElement {
-  return h('div', { class: 'fine', title: hash }, `FAIRNESS HASH ${hash}`);
+/** A small round-id line for an action bar or a result. */
+export function fineRound(roundId: string): HTMLElement {
+  return h('div', { class: 'fine', title: roundId }, `ROUND ${roundId}`);
 }
 
 export function teamCard(team: TeamDef, selected = false): HTMLElement {
@@ -68,44 +84,59 @@ export function teamCard(team: TeamDef, selected = false): HTMLElement {
   return card;
 }
 
-export interface BetPanelOptions {
+export interface StakePanelOptions {
   label?: string;
-  onChange?: (bet: number) => void;
+  line: Line | null;
+  onChange?: (stake: number) => void;
 }
 
-export function betPanel(opts: BetPanelOptions = {}): { el: HTMLElement; get bet(): number; setEnabled(v: boolean): void } {
-  const cfg = casino.config;
-  const presets = [1, 5, 10, 25, 50, 100, 250].filter((v) => v >= cfg.minBet && v <= cfg.maxBet);
-  let bet = presets.includes(10) ? 10 : presets[0] ?? cfg.minBet;
+export interface StakePanel {
+  el: HTMLElement;
+  readonly stake: number;
+  /** Prices a new line (another opponent, another contest). */
+  setLine(line: Line | null): void;
+  setEnabled(v: boolean): void;
+}
+
+/**
+ * The stake picker: the session's play amounts for the line, and what a win pays at the line's
+ * odds. Amounts and odds are the platform's; the panel only chooses among them.
+ */
+export function stakePanel(opts: StakePanelOptions): StakePanel {
+  let line = opts.line;
+  let stake = platform.defaultStake(line);
   const amounts = h('div', { class: 'bet-amounts' });
-  const label = h('div', { class: 'muted' }, `${opts.label ?? 'STAKE'} · min ${cfg.minBet} · max ${cfg.maxBet}`);
+  const label = h('div', { class: 'muted' }, opts.label ?? 'STAKE');
+  const pays = h('div', { class: 'bet-pays' });
   const render = () => {
     amounts.innerHTML = '';
-    for (const v of presets) {
-      const b = h('button', { class: `btn small${v === bet ? ' active' : ''}` }, String(v));
+    const list = platform.stakes(line);
+    if (!list.includes(stake)) stake = platform.defaultStake(line);
+    for (const v of list) {
+      const b = h('button', { class: `btn small${v === stake ? ' active' : ''}` }, platform.format(v));
       b.onclick = () => {
         audio.click();
-        bet = v;
+        stake = v;
         render();
-        opts.onChange?.(bet);
+        opts.onChange?.(stake);
       };
-      if (v > casino.balance) (b as HTMLButtonElement).disabled = true;
+      if (v > platform.balance) (b as HTMLButtonElement).disabled = true;
       amounts.append(b);
     }
-    const max = h('button', { class: 'btn small' }, 'MAX');
-    max.onclick = () => {
-      bet = Math.max(cfg.minBet, Math.min(cfg.maxBet, Math.floor(casino.balance)));
-      render();
-      opts.onChange?.(bet);
-    };
-    amounts.append(max);
+    if (!list.length) amounts.append(h('div', { class: 'muted' }, platform.ready ? 'No stakes available' : 'Connecting to the platform…'));
+    pays.innerHTML = '';
+    if (line && list.length) pays.append(h('span', {}, 'WIN PAYS '), h('b', {}, platform.format(platform.prize(stake, line))), h('span', { class: 'muted' }, ` · ${formatOdds(line.odds)} · ${Math.round(line.p * 100)}% CHANCE`));
   };
   render();
-  const el = h('div', { class: 'bet-panel' }, label, amounts);
+  const el = h('div', { class: 'bet-panel' }, label, amounts, pays);
   return {
     el,
-    get bet() {
-      return bet;
+    get stake() {
+      return stake;
+    },
+    setLine(l) {
+      line = l;
+      render();
     },
     setEnabled(v: boolean) {
       el.style.opacity = v ? '1' : '0.5';
@@ -114,27 +145,13 @@ export function betPanel(opts: BetPanelOptions = {}): { el: HTMLElement; get bet
   };
 }
 
-export function fairnessBlock(hash: string): HTMLElement {
-  return h('div', { class: 'muted', style: 'font-size:11px;font-family:ui-monospace,monospace;word-break:break-all' }, `FAIRNESS HASH ${hash}`);
-}
-
 export function logoImg(team: TeamDef, size = 64): HTMLElement {
   return h('img', { src: teamLogoDataUrl(team, 128), width: String(size), height: String(size), alt: team.name });
 }
 
-export function demoFundsButton(onDone: () => void): HTMLElement {
-  const b = h('button', { class: 'btn small ghost' }, '+1000 DEMO');
-  b.onclick = () => {
-    casino.addDemoFunds(1000);
-    audio.cash();
-    onDone();
-  };
-  return b;
-}
-
 export function settingsSummary(): string {
   const s = store.data.settings;
-  return `${s.quarterLength / 60} MIN QUARTERS · ${s.camera.toUpperCase()} CAM · RTP ${(casino.rtp * 100).toFixed(1)}%`;
+  return `${s.quarterLength / 60} MIN QUARTERS · ${s.camera.toUpperCase()} CAM`;
 }
 
 /** Line-art for the main-menu tiles. */
@@ -145,3 +162,11 @@ export const ART = {
   jersey: (num: string, color: string) =>
     `<svg viewBox="0 0 100 100"><path d="M30 8l-22 12 8 22 10-4v54h48V38l10 4 8-22-22-12c-2 8-9 12-20 12S32 16 30 8z" fill="${color}" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><text x="50" y="74" text-anchor="middle" font-family="Barlow Condensed, Impact, sans-serif" font-weight="900" font-size="38" fill="#fff">${num}</text></svg>`,
 };
+
+/** A short message over everything (a refused play, a round settled after a reload). */
+export function notify(text: string, ms = 4200) {
+  const el = h('div', { class: 'notify', role: 'status' }, text);
+  document.body.append(el);
+  setTimeout(() => el.classList.add('out'), ms);
+  setTimeout(() => el.remove(), ms + 600);
+}

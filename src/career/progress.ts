@@ -1,14 +1,7 @@
 /**
- * MyCareer progression: performance grades from the real stat line, the
- * incentive bonuses they earn, playing time, and the career events that
- * reconcile what the player has earned with the predetermined payout.
- *
- * The outcome ticket fixes the total the career pays (T, in bet multiples)
- * and the maximum number of games. Everything the player sees game to game is
- * earned on the court; the ticket is honoured through what happens to the
- * career: a freak injury, a contract call that goes wrong, a locker-room
- * fallout or a trade too many when the player has banked more than T; an
- * extension, a shoe deal or a retirement tour when they have banked less.
+ * MyCareer progression: performance grades from the real stat line, and the playing time they
+ * earn. Grades decide nothing about money: every career game is its own platform round, and the
+ * team result plays that round out.
  *
  * Pure: no DOM, no three.js, so it is unit tested.
  */
@@ -133,67 +126,7 @@ export function gradeGame(g: GradeInput): GradeResult {
   return { grade, score, notes };
 }
 
-/** Incentive bonus a game earns, in bet multiples; contracts pay more as a career goes on. */
-export const GRADE_BONUS = [0, 0.04, 0.1, 0.2, 0.35, 0.55];
-export function gameBonus(grade: number, gameIndex: number): number {
-  return Math.round(GRADE_BONUS[grade] * (1 + 0.12 * gameIndex) * 1000) / 1000;
-}
-
 /** Playing time follows performance. */
 export function nextMinutes(prev: number, grade: number): number {
   return clamp(prev + [-0.08, -0.05, 0, 0.05, 0.09, 0.12][grade], 0.3, 0.9);
-}
-
-export interface CareerState {
-  /** Total the career pays (from the ticket), bet multiples. */
-  total: number;
-  maxGames: number;
-  played: number;
-  /** Earned so far (game incentives plus event money). */
-  banked: number;
-  midEventDone: boolean;
-}
-
-export type NegativeKind = 'injury' | 'contract' | 'locker' | 'waived' | 'traded';
-export type PositiveKind = 'extension' | 'endorsement' | 'retire';
-
-export type Next =
-  | { kind: 'continue' }
-  /** A mid-career boost toward the total (shoe deal / All-Star bonus); the career goes on. */
-  | { kind: 'boost'; amount: number }
-  | { kind: 'end-negative'; event: NegativeKind }
-  | { kind: 'end-positive'; event: PositiveKind };
-
-/**
- * What happens after a game. A player who has banked more than the career
- * pays sees it end within a few games (never before the third, likelier the longer it runs); one who
- * is short plays the full career and is topped up at the end, with a boost
- * midway when the gap is large.
- */
-export function afterGame(s: CareerState, rnd: () => number): Next {
-  const over = s.banked > s.total + 1e-9;
-  if (over) {
-    const endNow = s.played >= s.maxGames || (s.played >= 2 && rnd() < 0.12 + 0.12 * s.played);
-    if (endNow) {
-      const pool: NegativeKind[] = ['contract', 'locker', 'waived', 'contract'];
-      if (s.played >= 3) pool.push('traded', 'traded');
-      return { kind: 'end-negative', event: pool[Math.floor(rnd() * pool.length)] };
-    }
-    return { kind: 'continue' };
-  }
-  if (s.played >= s.maxGames) {
-    const gap = s.total - s.banked;
-    if (gap < 0.05) return { kind: 'end-positive', event: 'retire' };
-    return { kind: 'end-positive', event: rnd() < 0.55 ? 'extension' : 'endorsement' };
-  }
-  const gap = s.total - s.banked;
-  if (!s.midEventDone && s.played >= 2 && gap > 1.5 && s.maxGames - s.played >= 2 && rnd() < 0.6) {
-    return { kind: 'boost', amount: Math.round(gap * (0.25 + rnd() * 0.2) * 1000) / 1000 };
-  }
-  return { kind: 'continue' };
-}
-
-/** A freak injury mid-game: only for a player already at or over what the career pays. */
-export function injuryThisGame(s: CareerState, rnd: () => number): boolean {
-  return s.played >= 1 && s.banked >= s.total - 0.02 && rnd() < 0.3;
 }
