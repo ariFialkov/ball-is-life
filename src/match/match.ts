@@ -323,6 +323,16 @@ export class Match {
   /** Test hook: pin the next dunks' variation. */
   dunkForce: DunkContext['force'] = null;
   directorMisses = 0;
+  /**
+   * The ball handler picked up his dribble (pump fake): he holds the ball on a pivot foot until he
+   * shoots or passes it. Only meaningful while he is still the holder.
+   */
+  pickedUp: Athlete | null = null;
+
+  /** Whether the ball handler has used his dribble and must now shoot or pass. */
+  dribbleDead(a: Athlete): boolean {
+    return this.pickedUp === a && this.holder === a;
+  }
   /** Telemetry counters (event type -> count) and time spent per phase. */
   readonly counts: Record<string, number> = {};
   readonly phaseTime: Record<string, number> = {};
@@ -1264,7 +1274,8 @@ export class Match {
       this.animate(a, dt);
     }
 
-    // Ball.
+    // Ball. (A picked-up dribble ends the moment the ball leaves his hands.)
+    if (this.pickedUp && this.pickedUp !== this.holder) this.pickedUp = null;
     this.updateBall(dt, mods, this.phase === 'live');
     this.processBallEvents(mods);
 
@@ -1349,7 +1360,17 @@ export class Match {
     }
     const busy = a.action.type !== 'none' && a.action.type !== 'catch';
     const planted = a.screen?.phase === 'set';
-    if (!busy && !planted && !(a.move && !a.move.auto)) {
+    if (this.dribbleDead(a)) {
+      // Dribble picked up: plant the pivot foot. The stick turns him on it; he cannot travel.
+      a.vel.multiplyScalar(1 - Math.min(1, dt * 14));
+      a.target.copy(a.pos);
+      if (!busy && mag > 0.3) {
+        const want = Math.atan2(dir.x, dir.z);
+        let d = want - a.facing;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        a.facing += clamp(d, -dt * 7, dt * 7);
+      }
+    } else if (!busy && !planted && !(a.move && !a.move.auto)) {
       const speed = this.maxSpeed(a) * mag;
       a.target.copy(a.pos).addScaledVector(dir, 2);
       const desired = this.tmp2.copy(dir).multiplyScalar(speed);
@@ -1392,6 +1413,13 @@ export class Match {
           u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, release: null, quality: null, endedAt: -10 };
         }
       }
+      // A quick pull down and release of the skill stick: a pump fake when standing (or already
+      // holding the ball after a fake). On the move it stays a dribble move (below).
+      let stickFaked = false;
+      if (s.stickTap && !choosing && ready && a.action.type !== 'shoot' && (mag < 0.3 || this.dribbleDead(a))) {
+        this.startAction(a, 'fake');
+        stickFaked = true;
+      }
       if (a.action.type === 'shoot' && !a.action.released) {
         const letGo = u.shotBy === 'stick' ? !s.held.stick : !s.held.a;
         if (letGo && u.shotBy === 'button' && a.action.t < FAKE_WINDOW) {
@@ -1420,10 +1448,9 @@ export class Match {
       // L1 / LB / F with the ball: call a teammate over to set a screen.
       if (s.pressed.pick && !choosing) this.callScreen(a);
       // Skill stick: dribble moves read relative to the way the player faces.
-      if (s.flick && (a.action.type === 'none' || (a.action.type === 'fake' && a.action.t > FAKE_RECOVER)) && (!a.move || a.move.auto) && a.cooldown <= 0) {
+      if (s.flick && !stickFaked && !this.dribbleDead(a) && a.action.type === 'none' && (!a.move || a.move.auto) && a.cooldown <= 0) {
         const w = cam.moveToWorld(s.flick.x, s.flick.y, this.tmpA);
         if (a.move) this.endMove(a);
-        if (a.action.type === 'fake') a.action.type = 'none'; // rip out of the fake
         this.startDribbleMove(a, this.moveFromFlick(a, w), mods);
       }
     } else if (a.team === this.possession) {
@@ -1637,6 +1664,22 @@ export class Match {
     // Ball handler.
     if (a.action.type !== 'none' && a.action.type !== 'catch') return;
     if (a.move && !a.move.auto) return;
+    if (this.dribbleDead(a)) {
+      // Dribble picked up (a fake that didn't get a bite): shoot it if it is a decent look, else move it.
+      a.target.copy(a.pos);
+      a.decisionTimer -= dt;
+      if (a.decisionTimer > 0) return;
+      a.decisionTimer = this.rng.float(0.15, 0.35);
+      const dd = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
+      const open = this.nearestOpponent(a).dist;
+      if (dd < 8.5 && (open > 1.3 || this.shotClock < 4 || this.rng.chance(0.35))) this.startAction(a, 'shoot');
+      else {
+        const t = this.pickPassTarget(a, null, mods);
+        if (t) this.startPass(a, t, 'chest');
+        else this.startAction(a, 'shoot');
+      }
+      return;
+    }
     // Come off a teammate's ball screen (theirs or the user's).
     const scr = this.teammates(a).find((m) => m.screen?.phase === 'set' && hdist(m.pos, a.pos) < 4.2);
     if (scr) {
@@ -1916,6 +1959,8 @@ export class Match {
       a.vel.multiplyScalar(0.2);
       a.action.releaseAt = 0.08;
       a.char.fade = 0;
+      // Faking the shot picks up the dribble: from here it is pivot, shoot or pass.
+      if (this.holder === a) this.pickedUp = a;
     }
     if (type === 'steal') {
       a.cooldown = 1.1;
@@ -2398,7 +2443,7 @@ export class Match {
       return;
     }
     const userDriven = this.isUserDriven(a);
-    const frozen = act === 'shoot' || act === 'fake' || act === 'block' || act === 'steal' || act === 'pass';
+    const frozen = act === 'shoot' || act === 'fake' || act === 'block' || act === 'steal' || act === 'pass' || this.dribbleDead(a);
     const ib = this.inbound;
     if (ib && this.phase !== 'live' && a === ib.inbounder && this.holder === a) {
       // Throw-in: planted on the spot, facing the floor (or wherever the user aims).
@@ -2697,9 +2742,10 @@ export class Match {
         if (d < minD && d > 1e-4) {
           const nx = dx / d;
           const nz = dz / d;
-          // A planted screener (or a player in the air on a dunk) does not move; whoever runs into them takes all of it.
-          const aSet = a.screen?.phase === 'set' || a.action.type === 'dunk';
-          const bSet = b.screen?.phase === 'set' || b.action.type === 'dunk';
+          // A planted screener, a player in the air on a dunk, or a ball handler on his pivot foot (dribble
+          // picked up) does not move; whoever runs into them takes all of it.
+          const aSet = a.screen?.phase === 'set' || a.action.type === 'dunk' || this.dribbleDead(a);
+          const bSet = b.screen?.phase === 'set' || b.action.type === 'dunk' || this.dribbleDead(b);
           const wa = aSet && !bSet ? 0 : bSet && !aSet ? 1 : 0.5;
           const push = minD - d;
           a.pos.x -= nx * push * wa;
@@ -2722,7 +2768,7 @@ export class Match {
       if (this.phase === 'end') {
         // keep celebrate/dejected
       } else if (a.screen?.phase === 'set') c.setState('screen');
-      else if (this.holder === a) c.setState(live ? 'dribble' : 'idleBall');
+      else if (this.holder === a) c.setState(live && this.pickedUp !== a ? 'dribble' : 'idleBall');
       else if (a.team !== this.possession && (live || this.phase === 'inbound') && speed < 2.6 && hdist(a.pos, this.holder ? this.holder.pos : this.ball.pos) < 4) c.setState('defense');
       else if (speed > 0.6) c.setState('run');
       else c.setState('idle');
@@ -2866,8 +2912,8 @@ export class Match {
         } else {
           b.pos.set(hand.x, hand.y + 0.05, hand.z);
         }
-      } else if (this.phase !== 'live') {
-        // Holding it for the throw-in.
+      } else if (this.phase !== 'live' || this.pickedUp === a) {
+        // Holding it: for the throw-in, or in the triple threat after picking up the dribble.
         const yaw = a.char.root.rotation.y;
         b.pos.set(a.pos.x + Math.sin(yaw) * 0.34, 1.12, a.pos.z + Math.cos(yaw) * 0.34);
       } else this.dribbleBall(a, b.pos, dt, live);
