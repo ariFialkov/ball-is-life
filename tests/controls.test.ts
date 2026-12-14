@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isStickDown } from '../src/engine/input.ts';
-import { fakeBiteChance, FAKE_WINDOW, SHOT_IDEAL, ICON_BUTTONS, ICON_PASS_DELAY, jumperStyle, shotWindow } from '../src/match/match.ts';
+import { fakeBiteChance, FAKE_WINDOW, SHOT_IDEAL, ICON_BUTTONS, ICON_PASS_DELAY, jumperStyle, shotWindow, greenWindow, deepFactor, HALF_COURT_DIST, GREEN_MIN } from '../src/match/match.ts';
 
 describe('skill-stick jumper gesture', () => {
   it('reads straight down (and close to it) as the jumper', () => {
@@ -76,5 +76,30 @@ describe('jumpers on the move, edge cases', () => {
     const s = jumperStyle({ sprint: true, toward: -2.8, across: 6.3, facingDot: -0.41, dist: 8 });
     expect(s.turn).toBe(0);
     expect(s.offBalance).toBeGreaterThan(0);
+  });
+});
+
+describe('green windows and deep range', () => {
+  const open = { fade: 0, offBalance: 0, turn: 0, dist: 6, rating: 80, contest: 0, director: 1 };
+  const g = (o: Partial<typeof open>) => greenWindow({ ...open, ...o });
+  it('gets harder to green in the order fadeaway, off balance, turnaround, half court and beyond', () => {
+    const order = [g({}), g({ fade: 1 }), g({ offBalance: 1 }), g({ turn: 1 }), g({ dist: HALF_COURT_DIST }), g({ dist: HALF_COURT_DIST + 4 })];
+    for (let i = 1; i < order.length; i++) expect(order[i]).toBeLessThan(order[i - 1]);
+  });
+  it('is much tighter than the old window (±30ms) and never impossible', () => {
+    expect(g({})).toBeLessThanOrEqual(0.02);
+    expect(g({ turn: 1, dist: 20, contest: 1, director: 0.1, rating: 40 })).toBe(GREEN_MIN);
+  });
+  it('shrinks with contest and director pressure, grows a little for good shooters', () => {
+    expect(g({ contest: 1 })).toBeLessThan(g({}));
+    expect(g({ director: 0.3 })).toBeLessThan(g({}));
+    expect(g({ rating: 95 })).toBeGreaterThan(g({}));
+  });
+  it('deep jumpers fall off steeply with distance', () => {
+    expect(deepFactor(7)).toBe(1);
+    expect(deepFactor(9)).toBeLessThan(0.7);
+    expect(deepFactor(10.5)).toBeLessThan(0.2);
+    expect(deepFactor(HALF_COURT_DIST)).toBeLessThan(0.02);
+    expect(deepFactor(18)).toBeLessThan(deepFactor(HALF_COURT_DIST));
   });
 });

@@ -23,7 +23,20 @@ export class Ball {
   readonly spin = new THREE.Vector3();
   mode: BallMode = 'loose';
   /** Set when a shot is in the air: which basket (side) it is aimed at and whether it is scripted to go in. */
-  shot: { side: 1 | -1; willMake: boolean; shooterTeam: number; shooterIndex: number; value: 2 | 3; releasedAt: number; scored: boolean; touchedRim: boolean; reject?: boolean; dunk?: boolean } | null = null;
+  shot: {
+    side: 1 | -1;
+    willMake: boolean;
+    shooterTeam: number;
+    shooterIndex: number;
+    value: 2 | 3;
+    releasedAt: number;
+    scored: boolean;
+    touchedRim: boolean;
+    reject?: boolean;
+    dunk?: boolean;
+    /** A game shot decided as a miss: the rim always spits it out (it never rattles in). Contests leave it unset and let physics decide. */
+    mustMiss?: boolean;
+  } | null = null;
   pass: { fromTeam: number; fromIndex: number; toIndex: number; launchedAt: number; style?: 'chest' | 'bounce' | 'lob'; flight?: number } | null = null;
   events: BallEvent[] = [];
   lastTouchTeam = -1;
@@ -115,7 +128,15 @@ export class Ball {
       const rx = side * RIM_X;
       if (prevY >= RIM_H && p.y < RIM_H && v.y < 0) {
         const d = Math.hypot(p.x - rx, p.z);
-        if (d < RIM_R - BALL_R * 0.35) {
+        if (d < RIM_R - BALL_R * 0.35 && this.shot.mustMiss) {
+          // A decided miss that found its way over the hole: it rims out instead of dropping.
+          const ox = d > 1e-4 ? (p.x - rx) / d : -side;
+          const oz = d > 1e-4 ? p.z / d : 0;
+          p.y = RIM_H + 0.01;
+          v.set(ox * 1.8, 1.6, oz * 1.8);
+          this.shot.touchedRim = true;
+          this.events.push({ type: 'rim', side, strength: 0.7 });
+        } else if (d < RIM_R - BALL_R * 0.35) {
           this.shot.scored = true;
           this.events.push({ type: 'score', side, strength: 1 });
           // The net slows the ball down.
@@ -153,11 +174,18 @@ export class Ball {
             // If the shot is scripted to go in, soften the rim so it rattles home.
             const soft = this.shot && this.shot.willMake && !this.shot.scored ? 0.25 : 0.62;
             v.addScaledVector(n, -(1 + soft) * vn);
-            // Scripted makes get nudged toward the centre of the hoop.
+            // Scripted makes get nudged toward the centre of the hoop; decided misses away from it.
             if (this.shot && this.shot.willMake && !this.shot.scored) {
               v.x += (rx - p.x) * 1.5;
               v.z += -p.z * 1.5;
               v.y = Math.min(v.y, 0.4);
+            } else if (this.shot?.mustMiss) {
+              const ox = p.x - rx;
+              const oz = p.z;
+              const ol = Math.hypot(ox, oz) || 1;
+              v.x += (ox / ol) * 1.4;
+              v.z += (oz / ol) * 1.4;
+              v.y = Math.max(v.y, 0.8);
             }
             v.multiplyScalar(0.92);
             this.events.push({ type: 'rim', side, strength: Math.min(1, Math.abs(vn) / 6) });

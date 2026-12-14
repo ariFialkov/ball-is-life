@@ -51,6 +51,10 @@ interface Action {
   offBalance?: number;
   /** Turnaround jumper, sprinting with his back to the rim (0..1): spins in the air. The hardest jumper. */
   turn?: number;
+  /** A person's jumper: green window half-width (s), fixed when he rises up. */
+  greenW?: number;
+  /** Released inside the green window: it goes in (unless blocked). */
+  greened?: boolean;
   /** A dunk's plan (variation, path, timing). */
   dunk?: DunkPlan;
 }
@@ -197,7 +201,7 @@ export interface UserSlot {
   moveDir: THREE.Vector3;
   moveMag: number;
   /** The jumper being timed: seconds since the shot started, and the release time once let go. */
-  meter: { active: boolean; t: number; fade: number; win: number; release: number | null; quality: number | null; endedAt: number };
+  meter: { active: boolean; t: number; fade: number; win: number; greenW: number; green: boolean; release: number | null; quality: number | null; endedAt: number };
   /** What started the current jumper: the shoot button (a quick tap is a pump fake) or the skill stick. */
   shotBy: 'button' | 'stick' | null;
   /** The pass button is held with the ball: a tap passes to the best target, a hold shows receiver icons. */
@@ -231,6 +235,42 @@ export function fakeBiteChance(defRating: number, shooterRating: number): number
 
 /** The perfect jumper release (seconds after the shot starts). */
 export const SHOT_IDEAL = 0.46;
+
+/** Distance (m) where deep range starts, a step behind the arc: beyond it, jumpers fall off fast. */
+export const DEEP_RANGE = 7.6;
+/** Distance from the rim to the half-court line. */
+export const HALF_COURT_DIST = RIM_X;
+
+/**
+ * Share of a normal three's make chance left at a distance (1 inside deep range): about 60% at 9m,
+ * under 20% at 10.5m, ~3% at 12m and next to nothing from half court out.
+ */
+export function deepFactor(dist: number): number {
+  return dist <= DEEP_RANGE ? 1 : Math.exp(-Math.pow((dist - DEEP_RANGE) / 2.1, 1.7));
+}
+
+/** Green window: half-width (s) around SHOT_IDEAL for an open, average jumper from normal range. */
+export const GREEN_BASE = 0.02;
+/** Narrowest a green window gets (about a frame either side): a green is never impossible. */
+export const GREEN_MIN = 0.004;
+
+/** How far the green window shrinks with distance: 1 in normal range, 0.3 at half court, smaller beyond. */
+export function greenRange(dist: number): number {
+  if (dist <= DEEP_RANGE) return 1;
+  if (dist <= HALF_COURT_DIST) return 1 - (0.7 * (dist - DEEP_RANGE)) / (HALF_COURT_DIST - DEEP_RANGE);
+  return Math.max(0.15, 0.3 - 0.04 * (dist - HALF_COURT_DIST));
+}
+
+/**
+ * Green window half-width (s) for a person's jumper. A green always goes in (unless blocked), so it is
+ * hard to hit: harder for a fadeaway, then off balance, then a turnaround, and hardest of all from half
+ * court and beyond. Better shooters get a little more room; contests and the director's pressure less.
+ */
+export function greenWindow(o: { fade: number; offBalance: number; turn: number; dist: number; rating: number; contest: number; director: number }): number {
+  const style = (1 - 0.3 * o.fade) * (1 - 0.45 * Math.abs(o.offBalance)) * (1 - 0.6 * o.turn);
+  const w = GREEN_BASE * style * greenRange(o.dist) * clamp(o.rating / 80, 0.75, 1.15) * (1 - 0.45 * clamp(o.contest, 0, 1)) * clamp(o.director, 0.35, 1.25);
+  return Math.max(GREEN_MIN, w);
+}
 /**
  * Release error that drops a jumper's timing quality to zero. Green is within 10% of it. Harder shots
  * have tighter windows: a fadeaway, then an off-balance jumper, then (tightest) a turnaround.
@@ -373,7 +413,7 @@ export class Match {
   constructor(opts: MatchOptions) {
     this.opts = opts;
     this.coop = !!opts.coop && opts.userControlled && !opts.career;
-    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, win: shotWindow(0), release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null });
+    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, win: shotWindow(0), greenW: GREEN_BASE, green: false, release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null });
     this.users = this.coop ? [slot(0), slot(1)] : [slot(0)];
     this.rng = new Rng(opts.seed ?? `match:${Date.now()}`);
     this.clock = opts.quarterLength;
@@ -1443,14 +1483,15 @@ export class Match {
         } else {
           this.startAction(a, 'shoot');
           u.shotBy = catchAndShoot ? null : by;
-          u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, win: shotWindowOf(a.action), release: null, quality: null, endedAt: -10 };
+          a.action.greenW = this.greenWindowFor(a, mods);
+          u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, win: shotWindowOf(a.action), greenW: a.action.greenW, green: false, release: null, quality: null, endedAt: -10 };
         }
       }
       if (a.action.type === 'shoot' && !a.action.released) {
         const letGo = u.shotBy === 'stick' ? !s.held.stick : !s.held.a;
         if (letGo && u.shotBy !== null && a.action.t < FAKE_WINDOW) {
           // Let go before leaving the floor: it was a pump fake.
-          u.meter = { active: false, t: 0, fade: 0, win: shotWindow(0), release: null, quality: null, endedAt: -10 };
+          u.meter = { active: false, t: 0, fade: 0, win: shotWindow(0), greenW: GREEN_BASE, green: false, release: null, quality: null, endedAt: -10 };
           u.shotBy = null;
           this.startAction(a, 'fake');
         } else if (letGo) {
@@ -2162,11 +2203,13 @@ export class Match {
           const r = act.released ? act.releaseAt : 0.9;
           // A fadeaway's release window is tighter.
           act.quality = clamp(1 - Math.abs(r - SHOT_IDEAL) / shotWindowOf(act), 0, 1);
+          act.greened = act.released && act.greenW !== undefined && Math.abs(r - SHOT_IDEAL) <= act.greenW;
           const m = this.userOf(a)!.meter;
           if (m.active) {
             m.active = false;
             m.release = r;
             m.quality = act.quality;
+            m.green = act.greened;
             m.endedAt = this.time;
           }
         }
@@ -2204,7 +2247,8 @@ export class Match {
       base = 0.68;
       rating = r.inside;
     } else if (three) {
-      base = dist > 9 ? 0.26 : 0.4;
+      // Deep range falls off steeply: past a deep three it rarely goes in, from half court almost never.
+      base = 0.4 * deepFactor(dist);
       rating = r.three;
     } else if (dist < 4.5) {
       base = 0.52;
@@ -2214,15 +2258,7 @@ export class Match {
       rating = r.mid;
     }
     let p = base * Math.pow(rating / 78, 1.3);
-    // Contest.
-    let contest = 0;
-    for (const o of this.opponents(a)) {
-      const d = hdist(o.pos, a.pos);
-      // A defender who bit on a pump fake is still coming down: barely a contest.
-      const bit = this.time < (o.bitUntil ?? 0);
-      const c = clamp(1 - d / 2.2, 0, 1) * (bit ? 0.2 : o.action.type === 'block' ? 1.4 : 0.8);
-      contest = Math.max(contest, c);
-    }
+    let contest = this.contestOn(a);
     const fade = type === 'shoot' ? (a.action.fade ?? 0) : 0;
     const ob = type === 'shoot' ? Math.abs(a.action.offBalance ?? 0) : 0;
     const turn = type === 'shoot' ? (a.action.turn ?? 0) : 0;
@@ -2231,7 +2267,6 @@ export class Match {
     p *= 1 - 0.55 * Math.min(1, contest);
     // Timing.
     p *= 0.5 + 0.75 * quality;
-    if (quality > 0.9) p = Math.max(p, 0.92 - 0.22 * fade - 0.32 * ob - 0.42 * turn);
     // ...but shooting while falling away is harder than squaring up, off balance harder still, and a
     // turnaround hardest; other moving shots are penalised by speed.
     if (turn) p *= 1 - 0.52 * turn;
@@ -2243,12 +2278,42 @@ export class Match {
       p *= a.team === 0 ? mods.userShot : mods.oppShot;
       if (a.isUser) p *= mods.userPlayerShot;
     }
-    return { p: clamp(p, 0.02, 0.97), three, dist, contest };
+    // Deep shots stay rare whatever the director wants (it has other ways to steer the game).
+    const deep = type === 'shoot' ? deepFactor(dist) : 1;
+    if (deep < 1) p = Math.min(p, 0.6 * deep);
+    return { p: clamp(p, deep < 1 ? 0.002 : 0.02, 0.97), three, dist, contest };
+  }
+
+  /** How closely a shooter is contested right now (0 open .. ~1.4 a defender in the air on him). */
+  private contestOn(a: Athlete): number {
+    let contest = 0;
+    for (const o of this.opponents(a)) {
+      const d = hdist(o.pos, a.pos);
+      // A defender who bit on a pump fake is still coming down: barely a contest.
+      const bit = this.time < (o.bitUntil ?? 0);
+      const c = clamp(1 - d / 2.2, 0, 1) * (bit ? 0.2 : o.action.type === 'block' ? 1.4 : 0.8);
+      contest = Math.max(contest, c);
+    }
+    return contest;
+  }
+
+  /** The green window for a person's jumper as he rises up (shown on the meter). */
+  private greenWindowFor(a: Athlete, mods: Mods | null): number {
+    const basket = this.basket(a.team, this.tmp3);
+    const dist = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
+    const r = a.def.ratings;
+    const rating = this.isThree(a.team, a.pos) ? r.three : dist < 4.5 ? r.inside : r.mid;
+    const act = a.action;
+    const separation = 1 - 0.5 * (act.fade ?? 0) - 0.2 * Math.abs(act.offBalance ?? 0) - 0.15 * (act.turn ?? 0);
+    const director = mods ? (a.team === 0 ? mods.userShot : mods.oppShot) * (a.isUser ? mods.userPlayerShot : 1) : 1;
+    return greenWindow({ fade: act.fade ?? 0, offBalance: act.offBalance ?? 0, turn: act.turn ?? 0, dist, rating, contest: this.contestOn(a) * separation, director });
   }
 
   private releaseShot(a: Athlete, type: ActionType, quality: number, mods: ReturnType<Director['mods']> | null) {
     const { p, three, dist, contest } = this.shotProbability(a, type, quality, mods);
-    let willMake = this.rng.chance(p);
+    // A green release always goes in (only a block stops it).
+    const green = type === 'shoot' && !!a.action.greened;
+    let willMake = green || this.rng.chance(p);
     // Blocks: a contesting defender mid-jump can swat it.
     let blocked = false;
     let blocker: Athlete | null = null;
@@ -2256,7 +2321,7 @@ export class Match {
       if (o.action.type === 'block' && o.action.t > 0.08 && o.action.t < 0.6 && hdist(o.pos, a.pos) < 1.45 && this.time >= (o.bitUntil ?? 0)) {
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
         let pb = 0.3 * (o.def.ratings.block / 80) * disruption * (type === 'dunk' ? 0.4 : 1);
-        if (quality > 0.9) pb *= 0.3;
+        if (green) pb *= 0.3;
         if (this.rng.chance(clamp(pb, 0.02, 0.95))) {
           blocked = true;
           blocker = o;
@@ -2296,7 +2361,7 @@ export class Match {
       return;
     }
     this.ball.mode = 'shot';
-    this.ball.shot = { side, willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false };
+    this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false };
     const target = this.tmp2.set(basket.x, RIM_H + 0.02, 0);
     if (type === 'dunk') {
       const plan = a.action.dunk;
@@ -2358,9 +2423,9 @@ export class Match {
     this.ball.launchTo(target, flight);
     this.ball.spin.set(0, 0, 0);
     if (this.isCtl(a) && type === 'shoot') {
-      const label = quality > 0.9 ? 'GREEN' : quality > 0.65 ? 'GOOD' : quality > 0.4 ? 'SLIGHTLY OFF' : 'WAY OFF';
-      this.shotFeedback = { text: label, at: this.time, color: quality > 0.9 ? '#38ff7a' : quality > 0.65 ? '#ffe066' : '#ff6b6b' };
-      if (quality > 0.9) this.events.push({ type: 'green', team: 0, text: 'GREEN RELEASE' });
+      const label = green ? 'GREEN' : quality > 0.65 ? 'GOOD' : quality > 0.4 ? 'SLIGHTLY OFF' : 'WAY OFF';
+      this.shotFeedback = { text: label, at: this.time, color: green ? '#38ff7a' : quality > 0.65 ? '#ffe066' : '#ff6b6b' };
+      if (green) this.events.push({ type: 'green', team: 0, text: 'GREEN RELEASE' });
     }
     void contest;
   }

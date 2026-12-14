@@ -323,18 +323,19 @@ export class Hud {
       const w = m.win;
       const pct = (t: number) => `${(Math.min(1, Math.max(0, t / FULL)) * 100).toFixed(2)}%`;
       const st = mt.el.style;
-      st.setProperty('--g0', pct(SHOT_IDEAL - 0.1 * w));
-      st.setProperty('--g1', pct(SHOT_IDEAL + 0.1 * w));
+      // The green band is the shot's own green window (narrow, and narrower for harder shots).
+      st.setProperty('--g0', pct(SHOT_IDEAL - m.greenW));
+      st.setProperty('--g1', pct(SHOT_IDEAL + m.greenW));
       st.setProperty('--k0', pct(SHOT_IDEAL - 0.35 * w));
       st.setProperty('--k1', pct(SHOT_IDEAL + 0.35 * w));
       const r = m.release ?? (m.active ? m.t : 0.9);
       st.setProperty('--f', pct(r));
       let state: string;
-      if (m.active) state = Math.abs(r - SHOT_IDEAL) < 0.1 * w ? 'live in-green' : 'live';
+      if (m.active) state = Math.abs(r - SHOT_IDEAL) <= m.greenW ? 'live in-green' : 'live';
       else {
         const q = m.quality ?? 0;
-        state = q > 0.9 ? 'done g-green' : q > 0.65 ? 'done g-good' : 'done g-off';
-        mt.label.textContent = q > 0.9 ? 'GREEN' : q > 0.65 ? 'GOOD' : r < SHOT_IDEAL ? 'EARLY' : 'LATE';
+        state = m.green ? 'done g-green' : q > 0.65 ? 'done g-good' : 'done g-off';
+        mt.label.textContent = m.green ? 'GREEN' : q > 0.65 ? 'GOOD' : r < SHOT_IDEAL ? 'EARLY' : 'LATE';
       }
       if (state !== mt.state) {
         mt.el.classList.remove('live', 'in-green', 'done', 'g-green', 'g-good', 'g-off');

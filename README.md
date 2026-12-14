@@ -112,7 +112,11 @@ Dribble moves are read relative to the way the ball handler faces:
 
 The ball really changes hands: crossovers bounce in front, between-the-legs under the body and behind-the-back behind it, and the handler also switches hands on their own when driving to the other side. Chained moves are more likely to freeze a defender; a defender reaching from the ball side gets more steals than one reaching across the body.
 
-**Shot meter.** Holding Shoot on a jumper brings up a slim meter beside the shooter that fills while you hold. The bright band is the green window (the meter and the release use the same maths), the faint band around it is a good release; let go in the band. The meter freezes where you let go and grades the shot: a **green** release flashes the whole meter green, otherwise it reads GOOD, EARLY or LATE. A fadeaway's green band is visibly narrower. The All-Star 3-Point Contest and the Skills Challenge shots use the same meter.
+**Shot meter.** Holding Shoot on a jumper brings up a slim meter beside the shooter that fills while you hold. The bright band is that shot's green window (the meter and the release use the same maths), the faint band around it is a good release; let go in the band. The meter freezes where you let go and grades the shot: a **green** release flashes the whole meter green, otherwise it reads GOOD, EARLY or LATE. The All-Star 3-Point Contest and the Skills Challenge use the same meter with their own rules.
+
+**Greens always go in** (only a block can stop one), so they are hard to hit. An open jumper from normal range has a window of about ±20ms around the perfect release. It is fixed when you rise up and shrinks for, in order: a fadeaway, an off-balance jumper, a turnaround, and anything from half court or beyond, where it is about a frame either side. A heavy contest shrinks it too; better shooters get a little more room. Everything that isn't green is a roll on the shot's make chance, and a shot that misses always misses: it never rattles in.
+
+**Range.** Past a deep three, jumpers fall off steeply: roughly 60% of a normal three's chance at 9m, under 20% at 10.5m, a few percent at 12m and next to nothing from half court out (unless you green it).
 
 Near the rim, Shoot triggers a layup or dunk automatically.
 
