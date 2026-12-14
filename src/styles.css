@@ -560,6 +560,24 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .hud-hint .ph { display: inline-flex; align-items: center; gap: 6px; }
 .hud-hint .ph + .ph { margin-left: 16px; }
 .hud.replaying .coop-tags, .hud.opening .coop-tags { opacity: 0; }
+/* Icon passing: receiver buttons over teammates' heads while pass is held (tap or click one to pass). */
+#overlay > .pass-icons { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 7; }
+.pass-icon.edge .pi-key { box-shadow: 0 0 0 2px rgba(255,255,255,0.6), 0 6px 16px rgba(0,0,0,0.6); opacity: 0.85; }
+.pass-icon { position: absolute; left: 0; top: 0; display: none; flex-direction: column; align-items: center; gap: 3px; padding: 4px; margin: 0; border: 0; background: none; color: #fff; cursor: pointer; pointer-events: none; will-change: transform; touch-action: none; --kc: var(--gold); }
+.pass-icon.on { display: flex; pointer-events: auto; animation: piIn 0.16s ease-out both; }
+.pass-icon .pi-key { min-width: 34px; height: 34px; padding: 0 7px; display: flex; align-items: center; justify-content: center; border-radius: 17px; font-family: var(--font-display); font-weight: 900; font-size: 18px; line-height: 1; color: #05060c; background: var(--kc); box-shadow: 0 0 0 2px #fff, 0 6px 16px rgba(0,0,0,0.6); }
+.pass-icon .pi-name { font-family: var(--font-display); font-weight: 800; font-style: italic; font-size: 11px; letter-spacing: 0.06em; padding: 0 6px; background: rgba(5,6,12,0.85); transform: skew(-10deg); }
+.pass-icon.d-kb .pi-key, .pass-icon.d-touch .pi-key { font-size: 13px; letter-spacing: 0.04em; }
+.pass-icon.d-ps.b-a { --kc: #f27ec2; }
+.pass-icon.d-ps.b-x { --kc: #ff5a5a; }
+.pass-icon.d-ps.b-y { --kc: #3ee39a; }
+.pass-icon.d-xbox.b-a { --kc: #4a9bff; }
+.pass-icon.d-xbox.b-x { --kc: #ff5a5a; }
+.pass-icon.d-xbox.b-y { --kc: #ffd23f; }
+.pass-icon.b-pick { --kc: #e8ecf5; }
+.pass-icon.p2 .pi-name { box-shadow: inset 0 -2px 0 #ff3dbb; }
+.pass-icon:active .pi-key { transform: scale(0.92); }
+@keyframes piIn { from { opacity: 0; margin-top: 8px; } to { opacity: 1; margin-top: 0; } }
 .coop-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-family: var(--font-display); font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.06em; }
 .coop-line .ptag + span { margin-right: 8px; }
 .btn.coop-toggle.on { background: linear-gradient(120deg, #22d3ff, #ff3dbb); color: #05060c; }

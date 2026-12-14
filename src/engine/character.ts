@@ -13,6 +13,7 @@ export type AnimState =
   | 'dribble'
   | 'defense'
   | 'shoot'
+  | 'fake'
   | 'layup'
   | 'dunk'
   | 'pass'
@@ -144,7 +145,7 @@ export interface HandGoal {
 }
 
 /** States in which the body is on its feet and moving, so it reacts to the forces on it. */
-const GROUNDED_STATES = new Set<AnimState>(['idle', 'idleBall', 'run', 'dribble', 'defense', 'catch', 'screen']);
+const GROUNDED_STATES = new Set<AnimState>(['idle', 'idleBall', 'run', 'dribble', 'defense', 'catch', 'screen', 'fake']);
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
@@ -331,7 +332,7 @@ export class Character {
     target.hipsY += this.crouch;
     this.kineticPose(target);
     // Quick blend for transitions, snappier when entering explosive actions.
-    const rate = this.state === 'freestyle' ? 22 : this.state === 'shoot' || this.state === 'dunk' || this.state === 'layup' || this.state === 'pass' || this.state === 'block' ? 20 : 12;
+    const rate = this.state === 'freestyle' ? 22 : this.state === 'shoot' || this.state === 'fake' || this.state === 'dunk' || this.state === 'layup' || this.state === 'pass' || this.state === 'block' ? 20 : 12;
     const k = Math.min(1, dt * rate);
     for (const b of BONES) {
       const c = this.current.bones[b];
@@ -901,6 +902,28 @@ export class Character {
           b[plantHip][0] += 0.18 * f;
           p.jump *= 1 - 0.12 * this.fade;
         }
+        break;
+      }
+      case 'fake': {
+        // 0.5s pump fake: the ball snaps up toward the set point, the eyes and shoulders sell the shot,
+        // the legs stay loaded (no jump), then the ball comes back down to the triple-threat.
+        const u = Math.min(1, t / 0.5);
+        const up = smooth(clamp01(u / 0.32)) * (1 - smooth(clamp01((u - 0.45) / 0.5)));
+        p.jump = 0;
+        p.hipsY = -0.1 - 0.05 * up;
+        const kneeBend = 0.55 + 0.15 * up;
+        b.lKnee = [kneeBend, 0, 0];
+        b.rKnee = [kneeBend, 0, 0];
+        b.lHip = [-kneeBend * 0.5, 0, -0.12];
+        b.rHip = [-kneeBend * 0.5, 0, 0.12];
+        b.spine = [0.22 - 0.2 * up, 0, 0];
+        b.head = [-0.28 * up, 0, 0];
+        b[R] = [-0.9 - 1.25 * up, 0, -hand * 0.15];
+        b[RE] = [-1.75 + 0.35 * up, 0, 0];
+        b[RW] = [-0.55 - 0.35 * up, 0, 0];
+        b[L] = [-1.0 - 1.0 * up, 0, hand * 0.5];
+        b[LE] = [-1.6 + 0.2 * up, 0, 0];
+        b[LW] = [-0.3, 0, 0];
         break;
       }
       case 'layup': {

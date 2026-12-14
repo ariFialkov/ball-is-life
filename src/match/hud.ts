@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Match, MatchEvent } from './match.ts';
+import type { Athlete, IconButton, Match, MatchEvent } from './match.ts';
 import { formatClock, shotWindow, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
@@ -24,6 +24,9 @@ export class Hud {
   private meters: { el: HTMLElement; label: HTMLElement; state: string }[] = [];
   /** Co-op: the P1 / P2 tags over each player's athlete. */
   private tags: HTMLElement[] = [];
+  /** Icon passing: a badge over each teammate's head while the pass button is held (per user). */
+  private icons: { el: HTMLElement; key: HTMLElement; name: HTMLElement; athlete: Athlete | null; sig: string }[][] = [];
+  private iconsEl!: HTMLElement;
   private hintEl: HTMLElement;
   private stripEl: HTMLElement;
   private bannerEl: HTMLElement;
@@ -76,7 +79,28 @@ export class Hud {
     this.periodEl = q('.period');
     this.shotEl = q('.shot');
     this.toastEl = q('.hud-toast');
+    // Its own layer above the touch controls, so the badges can be tapped over the swipe pad.
+    this.iconsEl = document.createElement('div');
+    this.iconsEl.className = 'pass-icons';
+    root.appendChild(this.iconsEl);
     for (const u of match.users) {
+      // Receiver badges: pressing one (mouse or touch) passes to that player while pass is held.
+      const row: Hud['icons'][number] = [];
+      for (let k = 0; k < 4; k++) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `pass-icon p${u.id + 1}`;
+        el.innerHTML = `<span class="pi-key"></span><span class="pi-name"></span>`;
+        const slot = { el, key: el.querySelector('.pi-key') as HTMLElement, name: el.querySelector('.pi-name') as HTMLElement, athlete: null as Athlete | null, sig: '' };
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (slot.athlete) match.iconPass(u.id, slot.athlete);
+        });
+        this.iconsEl.append(el);
+        row.push(slot);
+      }
+      this.icons.push(row);
       const m = document.createElement('div');
       m.className = `shot-meter p${u.id + 1}${match.coop ? ' coop' : ''}`;
       m.innerHTML = `<i class="sm-tag">P${u.id + 1}</i><div class="sm-bar"><div class="sm-good"></div><div class="sm-green"></div><div class="sm-fill"></div><div class="sm-tip"></div></div><div class="sm-label"></div>`;
@@ -244,8 +268,10 @@ export class Hud {
     let hint = '';
     if (match.coop) hint = this.coopHints(match);
     else if (names && match.opts.userControlled && match.controlled) {
-      if (inbounding) hint = `<b>${names.b}</b> Inbound pass · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · aim with the stick`;
-      else if (withBall) hint = `<b>${names.a}</b> Shoot · <b>${names.b}</b> Pass · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves · <b>${names.pick}</b> Call screen · <b>${names.sprint}</b> Sprint`;
+      const choosing = !!match.users[0].passIcons;
+      if (choosing) hint = `Press a teammate's button to pass to him · let go of <b>${names.b}</b> to cancel`;
+      else if (inbounding) hint = `<b>${names.b}</b> Inbound pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · aim with the stick`;
+      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (hold ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper) · <b>${names.pick}</b> Call screen · <b>${names.sprint}</b> Sprint`;
       else if (offense) hint = `<b>${names.b}</b> Call for the ball · <b>${names.pick}</b> Set screen (stand still) · <b>${names.y}</b> Rebound · <b>${names.sprint}</b> Sprint`;
       else hint = `<b>${names.a}</b> Steal · <b>${names.y}</b> Block · <b>${names.b}</b> Switch · <b>${names.sprint}</b> Sprint`;
     }
@@ -266,6 +292,7 @@ export class Hud {
 
   destroy() {
     this.el.remove();
+    this.iconsEl.remove();
   }
 
   /** Screen position of a world point (null when it is behind the camera). */
@@ -325,6 +352,43 @@ export class Hud {
       tag.style.opacity = at ? '1' : '0';
       if (at) tag.style.transform = `translate3d(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px, 0) translate(-50%, -100%)`;
     });
+    this.updatePassIcons(match, replaying);
+  }
+
+  /** Icon passing: the receiver buttons over each teammate's head, in the device's own button names. */
+  private updatePassIcons(match: Match, replaying: boolean) {
+    match.users.forEach((u, i) => {
+      const row = this.icons[i];
+      const list = !replaying && u.passIcons ? u.passIcons : [];
+      const st = match.coop ? this.input.players[u.id] : this.input.state;
+      const names = buttonNames(st);
+      const dev = st.lastDevice === 'gamepad' ? (st.gamepadType === 'ps' ? 'ps' : 'xbox') : names ? 'kb' : 'touch';
+      row.forEach((slot, k) => {
+        const ic = list[k];
+        const a = ic?.athlete;
+        const raw = a && a.onCourt ? this.screen(a.pos.x, a.def.height + 0.38, a.pos.z) : null;
+        // Off camera: pin the badge to the nearest screen edge (it still shows who is where).
+        const at = raw && ([clamp(raw[0], 44, window.innerWidth - 44), clamp(raw[1], 84, window.innerHeight - 70)] as [number, number]);
+        if (!ic || !a || !at) {
+          if (slot.athlete) {
+            slot.el.classList.remove('on');
+            slot.athlete = null;
+          }
+          return;
+        }
+        slot.athlete = a;
+        const key = names ? names[ic.button as IconButton] : `#${a.def.number}`;
+        const sig = `${key}|${dev}|${ic.button}|${a.def.last}`;
+        if (sig !== slot.sig) {
+          slot.sig = sig;
+          slot.key.textContent = key;
+          slot.name.textContent = a.def.last.toUpperCase();
+          slot.el.className = `pass-icon p${u.id + 1} b-${ic.button} d-${dev} on`;
+        }
+        slot.el.classList.toggle('edge', !!raw && (raw[0] !== at[0] || raw[1] !== at[1]));
+        slot.el.style.transform = `translate3d(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px, 0) translate(-50%, -100%)`;
+      });
+    });
   }
 
   /** Co-op: a short context line per player, in their own device's button names. */
@@ -337,7 +401,8 @@ export class Hud {
         const ib = match.inbound;
         let line: string;
         if (ib && match.phase !== 'live' && ib.manual && a === ib.inbounder) line = `<b>${n.b}</b> Inbound · <b>${n.y}</b> Lob`;
-        else if (match.holder === a) line = `<b>${n.a}</b> Shoot · <b>${n.b}</b> Pass · <b>${n.y}</b> Lob · <b>${n.skill}</b> Moves`;
+        else if (u.passIcons) line = `Press a teammate's button · let go of <b>${n.b}</b> to cancel`;
+        else if (match.holder === a) line = `<b>${n.a}</b> Shoot (tap: fake) · <b>${n.b}</b> Pass (hold: choose) · <b>${n.y}</b> Lob · <b>${n.skill}</b> Moves`;
         else if (match.possession === 0) line = `<b>${n.b}</b> Call for it · <b>${n.pick}</b> Screen · <b>${n.sprint}</b> Sprint`;
         else line = `<b>${n.a}</b> Steal · <b>${n.y}</b> Block · <b>${n.b}</b> Switch`;
         return `<span class="ph"><i class="ptag p${u.id + 1}">P${u.id + 1}</i> ${line}</span>`;
@@ -362,4 +427,8 @@ function teamStats(match: Match) {
     const pct = (m: number, a: number) => (a ? `${Math.round((m / a) * 100)}%` : '—');
     return { fg: pct(s.fgm, s.fga), tp: pct(s.tpm, s.tpa), reb: String(s.reb), ast: String(s.ast), stl: String(s.stl) };
   });
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return Math.max(lo, Math.min(hi, v));
 }

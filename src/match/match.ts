@@ -7,7 +7,7 @@ import { Ball } from '../engine/ball.ts';
 import { CameraRig } from '../engine/camera.ts';
 import { Character } from '../engine/character.ts';
 import { APRON, BALL_R, HALF_L, HALF_W, PLAYER_RADIUS, RIM_H, RIM_R, RIM_X, SPRINT_SPEED, THREE_CORNER_Z, THREE_R, WALK_SPEED } from '../engine/constants.ts';
-import type { Input } from '../engine/input.ts';
+import type { Input, InputState } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
 import { Director } from './director.ts';
 import { cancelHang, dunkBallPos, evalDunk, newDunkFrame, planDunk, type DunkContext, type DunkFrame, type DunkPlan } from './dunk.ts';
@@ -27,7 +27,7 @@ export interface Stats {
 
 const emptyStats = (): Stats => ({ pts: 0, ast: 0, reb: 0, stl: 0, blk: 0, fga: 0, fgm: 0, tpa: 0, tpm: 0, to: 0 });
 
-type ActionType = 'none' | 'shoot' | 'layup' | 'dunk' | 'pass' | 'block' | 'steal' | 'catch';
+type ActionType = 'none' | 'shoot' | 'fake' | 'layup' | 'dunk' | 'pass' | 'block' | 'steal' | 'catch';
 export type PassStyle = 'chest' | 'bounce' | 'lob';
 export type MoveKind = 'cross' | 'legs' | 'behind' | 'spin' | 'hesi' | 'stepback';
 type Mods = ReturnType<Director['mods']>;
@@ -45,6 +45,8 @@ interface Action {
   passStyle?: PassStyle;
   /** Jump shot fading away from the basket (0..1): drifts back, separates from the defender, harder to make. */
   fade?: number;
+  /** A pump fake that got a defender off his feet. */
+  bit?: boolean;
   /** A dunk's plan (variation, path, timing). */
   dunk?: DunkPlan;
 }
@@ -128,6 +130,8 @@ export interface Athlete {
   reactAt: number;
   /** Ball screen: going to set it (spot), set until a time, or reading it afterwards. */
   screen: ScreenState | null;
+  /** Bit on a pump fake: in the air (or landing) and out of the play until this time. */
+  bitUntil?: number;
 }
 
 type ScreenRead = 'roll' | 'pop' | 'clear';
@@ -190,6 +194,35 @@ export interface UserSlot {
   moveMag: number;
   /** The jumper being timed: seconds since the shot started, and the release time once let go. */
   meter: { active: boolean; t: number; fade: number; release: number | null; quality: number | null; endedAt: number };
+  /** What started the current jumper: the shoot button (a quick tap is a pump fake) or the skill stick. */
+  shotBy: 'button' | 'stick' | null;
+  /** The pass button is held with the ball: a tap passes to the best target, a hold shows receiver icons. */
+  passHold: { at: number; icons: PassIcon[] } | null;
+  /** Receiver icons over teammates' heads while the pass button is held (null when hidden). */
+  passIcons: PassIcon[] | null;
+  /** A receiver picked by tapping or clicking their icon (consumed on the next input step). */
+  iconPick: Athlete | null;
+}
+
+/** A button that picks a receiver while the pass button is held. */
+export type IconButton = 'a' | 'x' | 'y' | 'pick';
+export interface PassIcon {
+  athlete: Athlete;
+  button: IconButton;
+}
+/** Buttons handed out to teammates, in lineup order, for icon passing. */
+export const ICON_BUTTONS: IconButton[] = ['a', 'x', 'y', 'pick'];
+/** How long the pass button is held before the receiver icons show (a quicker tap is a normal pass). */
+export const ICON_PASS_DELAY = 0.28;
+/** Let go of the shoot button within this long (before leaving the floor) and the jumper is a pump fake. */
+export const FAKE_WINDOW = 0.16;
+/** How far into a pump fake the player can go into a shot, a pass or a move. */
+const FAKE_RECOVER = 0.14;
+
+/** Chance a defender leaves his feet on a pump fake, from his defense rating and the shooter's rating from there. */
+export function fakeBiteChance(defRating: number, shooterRating: number): number {
+  const base = clamp(0.72 - (defRating - 60) / 90, 0.2, 0.7);
+  return clamp(base * clamp(shooterRating / 78, 0.7, 1.25), 0.12, 0.85);
 }
 
 /** The perfect jumper release (seconds after the shot starts). */
@@ -297,7 +330,7 @@ export class Match {
   constructor(opts: MatchOptions) {
     this.opts = opts;
     this.coop = !!opts.coop && opts.userControlled && !opts.career;
-    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, release: null, quality: null, endedAt: -10 } });
+    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null });
     this.users = this.coop ? [slot(0), slot(1)] : [slot(0)];
     this.rng = new Rng(opts.seed ?? `match:${Date.now()}`);
     this.clock = opts.quarterLength;
@@ -1296,15 +1329,23 @@ export class Match {
     u.moveMag = mag;
     a.sprint = s.sprint;
     const ib = this.inbound;
-    // Throw-in: aim with the stick, pick the pass with the pass buttons.
+    // Throw-in: aim with the stick, pick the pass with the pass buttons (hold pass to pick the receiver).
     if (this.phase === 'inbound' && ib && a === ib.inbounder && this.holder === a) {
       if (mag > 0.2) a.facing = Math.atan2(dir.x, dir.z);
-      const style: PassStyle | null = s.pressed.b ? 'chest' : s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : null;
-      if (style && a.action.type === 'none') {
-        const t = this.pickPassTarget(a, mag > 0.2 ? dir : null, mods);
-        if (t) this.startPass(a, t, style);
+      const ready = a.action.type === 'none';
+      if (!this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods)) {
+        const style: PassStyle | null = s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : null;
+        if (style && ready) {
+          const t = this.pickPassTarget(a, mag > 0.2 ? dir : null, mods);
+          if (t) this.startPass(a, t, style);
+        }
       }
       return;
+    }
+    if (this.holder !== a) {
+      u.passHold = null;
+      u.passIcons = null;
+      u.iconPick = null;
     }
     const busy = a.action.type !== 'none' && a.action.type !== 'catch';
     const planted = a.screen?.phase === 'set';
@@ -1324,9 +1365,15 @@ export class Match {
     // An armed one-touch pass only carries to a catch by the player we control.
     if (u.passArmed && this.ball.mode !== 'pass' && !hasBall) u.passArmed = null;
     if (hasBall) {
-      // Shoot: hold & release. Holding it from before the catch shoots on the catch.
+      const fakeReady = a.action.type === 'fake' && a.action.t > FAKE_RECOVER;
+      const ready = a.action.type === 'none' || a.action.type === 'catch' || fakeReady;
+      // Pass: tap for the best target, hold to pick a receiver (the other buttons pick while it is held).
+      const choosing = this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods);
+      // Shoot: hold & release the shoot button (a quick tap is a pump fake), or pull the skill stick
+      // down and hold, then flick it up (or let go) to release. Holding shoot from before the catch shoots on the catch.
       const catchAndShoot = s.held.a && u.shootArmed;
-      if ((s.pressed.a || catchAndShoot) && (a.action.type === 'none' || a.action.type === 'catch')) {
+      const by: UserSlot['shotBy'] = s.pressed.a || catchAndShoot ? 'button' : s.pressed.stick ? 'stick' : null;
+      if (!choosing && by && ready && a.action.type !== 'shoot') {
         u.shootArmed = false;
         if (catchAndShoot) this.events.push({ type: 'tip', team: a.team, text: 'CATCH & SHOOT' });
         const b = this.basket(a.team, this.tmp3);
@@ -1335,34 +1382,48 @@ export class Match {
         if (d < 2.6 && toward) {
           const dunk = a.def.ratings.dunk >= 68 && (a.vel.length() > 2.5 || a.def.ratings.dunk > 85) && d < 2.4;
           this.startAction(a, dunk ? 'dunk' : 'layup');
+        } else if (by === 'button' && !catchAndShoot && !s.held.a) {
+          // Tapped and let go between two frames: straight into the pump fake.
+          this.startAction(a, 'fake');
         } else {
           this.startAction(a, 'shoot');
+          u.shotBy = catchAndShoot ? null : by;
+          if (by === 'stick') this.events.push({ type: 'tip', team: a.team, text: 'PRO STICK JUMPER' });
           u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, release: null, quality: null, endedAt: -10 };
         }
       }
-      if (a.action.type === 'shoot' && !a.action.released && s.released.a) {
-        a.action.released = true;
-        a.action.releaseAt = a.action.t;
-        u.meter.release = a.action.t;
+      if (a.action.type === 'shoot' && !a.action.released) {
+        const letGo = u.shotBy === 'stick' ? !s.held.stick : !s.held.a;
+        if (letGo && u.shotBy === 'button' && a.action.t < FAKE_WINDOW) {
+          // Let go before leaving the floor: it was a pump fake.
+          u.meter = { active: false, t: 0, fade: 0, release: null, quality: null, endedAt: -10 };
+          u.shotBy = null;
+          this.startAction(a, 'fake');
+        } else if (letGo) {
+          a.action.released = true;
+          a.action.releaseAt = a.action.t;
+          u.meter.release = a.action.t;
+        }
       }
-      // Pass: straight out of the catch too. A pass pressed while the ball was on its way here goes on the catch.
+      // Bounce and lob passes (and a one-touch pass armed while the ball was on its way here) go straight away.
       const armed = u.passArmed && this.time - u.passArmed.at < 1.4 ? u.passArmed : null;
-      const style: PassStyle | null = s.pressed.b ? 'chest' : s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : armed ? armed.style : null;
-      if (style && (a.action.type === 'none' || a.action.type === 'catch')) {
+      const style: PassStyle | null = choosing ? null : s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : armed ? armed.style : null;
+      if (style && ready && a.action.type !== 'shoot') {
         const aim = mag > 0.2 ? dir : armed?.dir ?? null;
         const target = this.pickPassTarget(a, aim, mods);
         if (target) {
-          if (armed && !s.pressed.b && !s.pressed.x && !s.pressed.y) this.events.push({ type: 'tip', team: a.team, text: 'ONE-TOUCH PASS' });
+          if (armed && !s.pressed.x && !s.pressed.y) this.events.push({ type: 'tip', team: a.team, text: 'ONE-TOUCH PASS' });
           this.startPass(a, target, style);
         }
         u.passArmed = null;
       }
       // L1 / LB / F with the ball: call a teammate over to set a screen.
-      if (s.pressed.pick) this.callScreen(a);
+      if (s.pressed.pick && !choosing) this.callScreen(a);
       // Skill stick: dribble moves read relative to the way the player faces.
-      if (s.flick && a.action.type === 'none' && (!a.move || a.move.auto) && a.cooldown <= 0) {
+      if (s.flick && (a.action.type === 'none' || (a.action.type === 'fake' && a.action.t > FAKE_RECOVER)) && (!a.move || a.move.auto) && a.cooldown <= 0) {
         const w = cam.moveToWorld(s.flick.x, s.flick.y, this.tmpA);
         if (a.move) this.endMove(a);
+        if (a.action.type === 'fake') a.action.type = 'none'; // rip out of the fake
         this.startDribbleMove(a, this.moveFromFlick(a, w), mods);
       }
     } else if (a.team === this.possession) {
@@ -1391,6 +1452,59 @@ export class Match {
       if (s.pressed.b) this.switchControlled(u);
     }
     if (!s.held.a) u.shootArmed = false;
+  }
+
+  /**
+   * The pass button with the ball. A tap passes to the best target (aimed with the stick); holding it
+   * shows a button over each teammate's head, and pressing one (or tapping the icon) passes to him.
+   * Letting go once the icons are up without choosing cancels. Returns true while the pass button is
+   * being held, when the other buttons belong to the receivers.
+   */
+  private handlePassInput(u: UserSlot, a: Athlete, s: InputState, aim: THREE.Vector3 | null, ready: boolean, mods: Mods | null): boolean {
+    if (s.pressed.b && !u.passHold && ready) {
+      if (!s.held.b) {
+        // Tapped and let go between two frames.
+        const t = this.pickPassTarget(a, aim, mods);
+        if (t) this.startPass(a, t, 'chest');
+        return false;
+      }
+      const mates = this.teammates(a).sort((p, q) => p.slot - q.slot).slice(0, ICON_BUTTONS.length);
+      u.passHold = { at: this.time, icons: mates.map((m, i) => ({ athlete: m, button: ICON_BUTTONS[i] })) };
+      u.iconPick = null;
+    }
+    const h = u.passHold;
+    if (!h) {
+      u.passIcons = null;
+      u.iconPick = null;
+      return false;
+    }
+    const shown = this.time - h.at >= ICON_PASS_DELAY;
+    u.passIcons = shown ? h.icons : null;
+    let pick: Athlete | null = u.iconPick && h.icons.some((i) => i.athlete === u.iconPick) ? u.iconPick : null;
+    u.iconPick = null;
+    for (const ic of h.icons) if (s.pressed[ic.button]) pick = ic.athlete;
+    if (pick && pick.onCourt) {
+      if (ready) this.startPass(a, pick, 'chest');
+      u.passHold = null;
+      u.passIcons = null;
+      return true;
+    }
+    if (!s.held.b) {
+      // Let go: a quick tap is a normal pass; after the icons came up it is a change of mind.
+      if (!shown && ready) {
+        const t = this.pickPassTarget(a, aim, mods);
+        if (t) this.startPass(a, t, 'chest');
+      }
+      u.passHold = null;
+      u.passIcons = null;
+    }
+    return true;
+  }
+
+  /** A receiver icon was tapped or clicked: pass to him if that user is holding pass. */
+  iconPass(userId: 0 | 1, target: Athlete) {
+    const u = this.users[userId];
+    if (u?.passHold) u.iconPick = target;
   }
 
   get meter() {
@@ -1599,6 +1713,11 @@ export class Match {
       this.startAction(a, 'shoot');
       return;
     }
+    // 3a. Closely guarded in range: pump fake to get the defender off his feet (a bite turns into a shot).
+    if (timeHeld > 0.5 && d > 3 && d < 8.5 && openness < 1.1 && shotRating >= 66 && this.rng.chance(0.12)) {
+      this.startAction(a, 'fake');
+      return;
+    }
     // 3b. Crowded in the mid-range or the post: a skilled scorer creates space with a fadeaway.
     if (timeHeld > 0.6 && d > 2.8 && d < 7 && openness < 0.9 && shotRating >= 72 && this.rng.chance(0.1 + (this.shotClock < 8 ? 0.15 : 0))) {
       this.startAction(a, 'shoot', undefined, { fade: this.rng.float(0.5, 0.95) });
@@ -1673,13 +1792,15 @@ export class Match {
     // Contest shots and attempt steals.
     if (guardingBall && ballHandler) {
       const d = hdist(a.pos, ballHandler.pos);
-      if ((ballHandler.action.type === 'shoot' || ballHandler.action.type === 'layup') && ballHandler.action.t < 0.25 && d < 1.7 && a.action.type === 'none' && a.cooldown <= 0) {
+      // (Not in the first instant of a jumper: that could still be a pump fake, read separately.)
+      const rising = ballHandler.action.type === 'layup' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW);
+      if (rising && ballHandler.action.t < 0.32 && d < 1.7 && a.action.type === 'none' && a.cooldown <= 0) {
         if (this.rng.chance(theirForce ? 0.15 : myForce ? 0.95 : 0.6)) this.startAction(a, 'block');
       } else if (d < (myForce ? 1.6 : 1.25) && a.action.type === 'none' && a.cooldown <= 0 && ballHandler.action.type === 'none') {
         const rate = myForce ? 2.2 : theirForce ? 0.04 : 0.09 + a.def.ratings.steal / 1000;
         if (this.rng.chance(dt * rate)) this.startAction(a, 'steal');
       }
-    } else if (ballHandler && (ballHandler.action.type === 'shoot' || ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk') && hdist(a.pos, ballHandler.pos) < 1.6 && a.action.type === 'none' && ballHandler.action.t < 0.2 && a.cooldown <= 0) {
+    } else if (ballHandler && (ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW)) && hdist(a.pos, ballHandler.pos) < 1.6 && a.action.type === 'none' && ballHandler.action.t < 0.3 && a.cooldown <= 0) {
       if (this.rng.chance(myForce ? 0.9 : 0.4)) this.startAction(a, 'block');
     }
   }
@@ -1727,7 +1848,7 @@ export class Match {
   // Actions
 
   startAction(a: Athlete, type: ActionType, target?: Athlete, opts: { fade?: number } = {}) {
-    const durations: Record<ActionType, number> = { none: 0, shoot: 0.95, layup: 1.0, dunk: 1.1, pass: 0.32, block: 0.9, steal: 0.5, catch: 0.3 };
+    const durations: Record<ActionType, number> = { none: 0, shoot: 0.95, fake: 0.5, layup: 1.0, dunk: 1.1, pass: 0.32, block: 0.9, steal: 0.5, catch: 0.3 };
     if (a.move) this.endMove(a);
     a.action = { type, t: 0, dur: durations[type], releaseAt: type === 'shoot' ? 0.46 : type === 'layup' ? 0.45 : type === 'dunk' ? 0.5 : 0.08, released: !(type === 'shoot' && this.isCtl(a) && !this.autopilot), quality: 0.7, target };
     if (type === 'shoot' || type === 'layup' || type === 'dunk') {
@@ -1787,6 +1908,14 @@ export class Match {
     if (type === 'pass' && target) {
       a.facing = Math.atan2(target.pos.x - a.pos.x, target.pos.z - a.pos.z);
       a.vel.multiplyScalar(0.3);
+    }
+    if (type === 'fake') {
+      // Square up and sell it: the defense reads it at releaseAt.
+      const b = this.basket(a.team, this.tmp3);
+      a.facing = Math.atan2(b.x - a.pos.x, b.z - a.pos.z);
+      a.vel.multiplyScalar(0.2);
+      a.action.releaseAt = 0.08;
+      a.char.fade = 0;
     }
     if (type === 'steal') {
       a.cooldown = 1.1;
@@ -1950,9 +2079,16 @@ export class Match {
       this.releasePass(a, act.target, mods, act.passStyle ?? 'chest');
     }
     if (act.type === 'steal' && act.t >= 0.15 && act.t - dt < 0.15) this.resolveSteal(a, mods);
+    if (act.type === 'fake' && this.holder === a && act.t >= act.releaseAt && act.t - dt < act.releaseAt) this.resolveFake(a, mods);
     if (act.t >= act.dur) {
+      const followUp = act.type === 'fake' && act.bit && this.holder === a && (!this.isCtl(a) || this.autopilot);
       act.type = 'none';
       if (isShot) a.vel.multiplyScalar(0.3);
+      // The AI makes the defender pay for biting: rise up into the space.
+      if (followUp) {
+        const b = this.basket(a.team, this.tmp3);
+        if (Math.hypot(b.x - a.pos.x, b.z - a.pos.z) < 9) this.startAction(a, 'shoot');
+      }
     }
   }
 
@@ -1984,7 +2120,9 @@ export class Match {
     let contest = 0;
     for (const o of this.opponents(a)) {
       const d = hdist(o.pos, a.pos);
-      const c = clamp(1 - d / 2.2, 0, 1) * (o.action.type === 'block' ? 1.4 : 0.8);
+      // A defender who bit on a pump fake is still coming down: barely a contest.
+      const bit = this.time < (o.bitUntil ?? 0);
+      const c = clamp(1 - d / 2.2, 0, 1) * (bit ? 0.2 : o.action.type === 'block' ? 1.4 : 0.8);
       contest = Math.max(contest, c);
     }
     const fade = type === 'shoot' ? (a.action.fade ?? 0) : 0;
@@ -2012,7 +2150,7 @@ export class Match {
     let blocked = false;
     let blocker: Athlete | null = null;
     for (const o of this.opponents(a)) {
-      if (o.action.type === 'block' && o.action.t > 0.08 && o.action.t < 0.6 && hdist(o.pos, a.pos) < 1.45) {
+      if (o.action.type === 'block' && o.action.t > 0.08 && o.action.t < 0.6 && hdist(o.pos, a.pos) < 1.45 && this.time >= (o.bitUntil ?? 0)) {
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
         let pb = 0.3 * (o.def.ratings.block / 80) * disruption * (type === 'dunk' ? 0.4 : 1);
         if (quality > 0.9) pb *= 0.3;
@@ -2160,6 +2298,33 @@ export class Match {
     if (this.phase === 'inbound') this.phase = 'live';
   }
 
+  /**
+   * The defense reads a pump fake: the man guarding the ball (and, less often, a help defender right
+   * there) may leave his feet. Disciplined defenders bite less, good shooters draw more bites, and the
+   * director's force decides close calls the way it decides everything else.
+   */
+  private resolveFake(a: Athlete, mods: Mods | null) {
+    const basket = this.basket(a.team, this.tmp3);
+    const dist = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
+    const r = a.def.ratings;
+    const shooter = this.isThree(a.team, a.pos) ? r.three : dist < 4.5 ? r.inside : r.mid;
+    const { who } = this.nearestOpponent(a);
+    for (const o of this.opponents(a)) {
+      if (this.isUserDriven(o)) continue; // a person on defense decides for themselves
+      const d = hdist(o.pos, a.pos);
+      const primary = o === who;
+      if (d > (primary ? 2.0 : 1.6) || o.action.type !== 'none' || o.cooldown > 0) continue;
+      let p = fakeBiteChance(o.def.ratings.def, shooter) * (primary ? 1 : 0.4);
+      const force = mods && mods.force > 0 ? (mods.forceDir > 0 ? 0 : 1) : null; // the team the force favours
+      if (force !== null) p = force === o.team ? p * 0.35 : Math.min(0.9, p * 1.5);
+      if (!this.rng.chance(p)) continue;
+      this.startAction(o, 'block');
+      o.bitUntil = this.time + 1.0;
+      a.action.bit = true;
+      this.events.push({ type: 'tip', team: a.team, text: `${o.def.last.toUpperCase()} BIT ON THE FAKE` });
+    }
+  }
+
   private resolveSteal(a: Athlete, mods: ReturnType<Director['mods']> | null) {
     const h = this.holder;
     if (!h || h.team === a.team) return;
@@ -2233,7 +2398,7 @@ export class Match {
       return;
     }
     const userDriven = this.isUserDriven(a);
-    const frozen = act === 'shoot' || act === 'block' || act === 'steal' || act === 'pass';
+    const frozen = act === 'shoot' || act === 'fake' || act === 'block' || act === 'steal' || act === 'pass';
     const ib = this.inbound;
     if (ib && this.phase !== 'live' && a === ib.inbounder && this.holder === a) {
       // Throw-in: planted on the spot, facing the floor (or wherever the user aims).
@@ -2678,6 +2843,13 @@ export class Match {
       const act = a.action.type;
       if (act === 'dunk' && a.action.dunk && a.dunkFrame) {
         dunkBallPos(a.char, a.dunkFrame, a.action.dunk, b.pos, dt);
+      } else if (act === 'fake') {
+        // Pump fake: the ball snaps up toward the set point and comes back down.
+        const u = clamp(a.action.t / 0.5, 0, 1);
+        const up = Math.min(1, u / 0.32) * (1 - clamp((u - 0.45) / 0.5, 0, 1));
+        const fx = Math.sin(a.facing);
+        const fz = Math.cos(a.facing);
+        b.pos.set(a.pos.x + fx * (0.3 - up * 0.08), 1.05 + up * 0.75, a.pos.z + fz * (0.3 - up * 0.08));
       } else if (act === 'shoot' || act === 'layup' || act === 'dunk' || act === 'pass') {
         // Ball in the hands (two-hand set point).
         const hand = a.char.handWorld(this.tmp);

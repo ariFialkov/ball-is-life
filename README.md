@@ -82,18 +82,21 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 | --- | --- | --- | --- | --- |
 | Move | WASD | Left stick | Left stick | Left stick |
 | Sprint | Shift | R2 | RT | SPRINT (hold) |
-| Shoot (hold, release in the green) / Steal on D | Space / J | Square | X | SHOOT / STEAL |
-| Pass / Switch on D / Call for the ball off it | E / K | Cross | A | PASS / SWITCH / CALL |
+| Shoot (hold, release in the green; tap = pump fake) / Steal on D | Space / J | Square | X | SHOOT / STEAL |
+| Pass (hold = choose the receiver) / Switch on D / Call for the ball off it | E / K | Cross | A | PASS / SWITCH / CALL |
 | Bounce pass | Q / L | Circle | B | |
 | Lob pass / Block on D / Rebound off the ball | R / I | Triangle | Y | LOB / BLOCK / JUMP |
 | Call a screen (with the ball) / Set a screen (off it, standing still) | F | L1 | LB | SCREEN |
 | Dribble moves (skill stick) | Arrow keys | Right stick | Right stick | Swipe on the right side |
+| Skill-stick jumper (hold down, flick up to release) | Hold ↓, then ↑ (or let go) | Right stick | Right stick | Swipe down and hold, swipe up (or lift) |
 | Pause | Esc / P | Options | Menu | II |
 | Menus | Arrows, Enter, Esc | D-pad or left stick, Cross, Circle | D-pad or left stick, A, B | Tap |
 
 With a controller or the keyboard, picking a team or a contest moves the cursor on to the screen's next step (NEXT, ENTER CONTEST, PLACE BET), or to the next team to pick, never back to Back.
 
-Passes are quick (the ball is gone 0.08s after the press) and can be thrown straight out of a catch. Press a pass button while a teammate's pass is still in the air to you and it goes on the catch: a **one-touch pass** (aimed with the stick as you press, or at the catch).
+Passes are quick (the ball is gone 0.08s after the press) and can be thrown straight out of a catch.
+
+**Icon passing.** Hold Pass and a button appears over each teammate's head (Square, Circle, Triangle and L1 on PlayStation; X, B, Y and LB on Xbox; Space, Q, R and F on the keyboard). Press one while still holding Pass and the ball goes to that player, whoever the stick points at. On touch the free buttons are relabelled with the receivers' names, and the badges over their heads can be tapped (or clicked with a mouse). A quick tap of Pass is still a normal pass to the best target; letting go after the icons appear without choosing cancels. It works on inbounds too. Press a pass button while a teammate's pass is still in the air to you and it goes on the catch: a **one-touch pass** (aimed with the stick as you press, or at the catch).
 
 Dribble moves are read relative to the way the ball handler faces:
 
@@ -111,6 +114,10 @@ The ball really changes hands: crossovers bounce in front, between-the-legs unde
 **Shot meter.** Holding Shoot on a jumper brings up a slim meter beside the shooter that fills while you hold. The bright band is the green window (the meter and the release use the same maths), the faint band around it is a good release; let go in the band. The meter freezes where you let go and grades the shot: a **green** release flashes the whole meter green, otherwise it reads GOOD, EARLY or LATE. A fadeaway's green band is visibly narrower. The All-Star 3-Point Contest and the Skills Challenge shots use the same meter.
 
 Near the rim, Shoot triggers a layup or dunk automatically.
+
+**Pump fake.** Tap Shoot (let go before the shooter leaves the floor, under 0.16s) and he sells the shot without jumping. The man guarding him may bite and leave his feet: disciplined defenders bite less, good shooters from that spot draw more bites. A defender who bit is out of the play for about a second, so rise up into the space (he barely contests), drive past him, or pass. From the fake you can go straight into a shot, a pass or a dribble move. The AI pump-fakes too.
+
+**Skill-stick jumper.** Pull the skill stick straight down and hold to rise into a jumper, then flick it up (or let it go) to release, on the same shot meter. A quick down flick that isn't held is still a dribble move. Near the rim it becomes a layup or dunk, like Shoot.
 
 **Dunks.** Every in-game dunk is planned from the moment it starts, so it varies with the play:
 - **Approach:** straight down the lane, from the wing or along the baseline. From the side the dunker usually finishes with the outside hand (away from the help); down the middle, with the ball hand.
