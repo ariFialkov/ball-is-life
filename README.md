@@ -89,7 +89,7 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 | Call a screen (with the ball) / Set a screen (off it, standing still) | F | L1 | LB | SCREEN |
 | Dribble moves (skill stick) | Arrow keys | Right stick | Right stick | Swipe on the right side |
 | Skill-stick jumper (hold down, flick up to release) | Hold ↓, then ↑ (or let go) | Right stick | Right stick | Swipe down and hold, swipe up (or lift) |
-| Skill-stick pump fake (quick pull down and release, standing) | Tap ↓ | Right stick | Right stick | Quick swipe down |
+| Skill-stick pump fake (quick pull down and release) | Tap ↓ | Right stick | Right stick | Quick swipe down |
 | Pause | Esc / P | Options | Menu | II |
 | Menus | Arrows, Enter, Esc | D-pad or left stick, Cross, Circle | D-pad or left stick, A, B | Tap |
 
@@ -118,7 +118,18 @@ Near the rim, Shoot triggers a layup or dunk automatically.
 
 **Pump fake.** Tap Shoot (let go before the shooter leaves the floor, under 0.16s) and he sells the shot without jumping. The man guarding him may bite and leave his feet: disciplined defenders bite less, good shooters from that spot draw more bites. A defender who bit is out of the play for about a second, so rise up into the space (he barely contests) or pass. A pump fake **picks up your dribble**: from then on he holds the ball in the triple threat on his pivot foot (the stick turns him, he can't walk or dribble, and contact doesn't slide him) until he shoots or passes. You can fake again from there. The AI pump-fakes too, and after a fake it shoots or passes.
 
-**Skill-stick jumper.** Pull the skill stick straight down and hold to rise into a jumper, then flick it up (or let it go) to release, on the same shot meter. A slow, deliberate pull counts as well as a snap. A quick pull down and release is a pump fake when standing still; on the move (left stick pushed) it is still a dribble move. Near the rim the jumper becomes a layup or dunk, like Shoot.
+**Skill-stick jumper.** Pulling the skill stick straight down is the shoot button: pull it down and hold to rise into a jumper, then flick it up (or let it go) to release, on the same shot meter. A quick pull down and release is a pump fake. That holds whatever you are doing, standing or sprinting; straight down never makes a dribble move (the other directions still do). A slow, deliberate pull counts as well as a snap. Near the rim the jumper becomes a layup or dunk, like Shoot.
+
+**Jumpers on the move.** How he rises up depends on how he was moving when you shoot (Shoot or the skill stick):
+
+| Moving | Jumper | Difficulty |
+| --- | --- | --- |
+| Standing, or toward the rim | Squared up | Normal |
+| Drifting away from the rim | Fadeaway: drifts back, more space from the defender | Harder, narrower green window |
+| Sprinting across the rim (sideways) | Off-balance: keeps drifting sideways, legs swing out, torso counter-leans | Harder than a fadeaway |
+| Sprinting away from the rim with his back to it | Turnaround: plants and spins round in the air to face the rim | Hardest, narrowest window (rare by design) |
+
+The shot meter's green band shrinks to match, and a green release is still not a sure thing on the harder ones.
 
 **Dunks.** Every in-game dunk is planned from the moment it starts, so it varies with the play:
 - **Approach:** straight down the lane, from the wing or along the baseline. From the side the dunker usually finishes with the outside hand (away from the help); down the middle, with the ball hand.

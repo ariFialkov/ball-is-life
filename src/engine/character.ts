@@ -208,6 +208,10 @@ export class Character {
   private roll = { l: 0, r: 0 };
   /** Fadeaway amount for the 'shoot' state (0 = squared-up jumper). */
   fade = 0;
+  /** Off-balance jumper (-1..1, sign = drifting toward the r-bone side) for the 'shoot' state. */
+  offBalance = 0;
+  /** Turnaround jumper (0..1) for the 'shoot' state: the legs tuck through the spin. */
+  turn = 0;
   /** Freestyle dunk pose (dunk contest). */
   readonly fs: FreestylePose = { air: 0, gather: 0, tuck: 0, hurdle: 0, hold: 0, reach: 0, catchReach: 0, move: 'none', mu: 0, slam: 0, ikTarget: null, ikWeight: 0 };
   /** Full turns added to each arm's shoulder pitch by windmills, so the circle keeps going forward. */
@@ -901,6 +905,33 @@ export class Character {
           b[kickKnee][0] += 0.55 * f;
           b[plantHip][0] += 0.18 * f;
           p.jump *= 1 - 0.12 * this.fade;
+        }
+        if (this.offBalance) {
+          // Off balance: momentum carries the legs out with the drift (one leg kicks out that way, the
+          // other tucks) while the torso counter-leans against it and the eyes stay level on the rim;
+          // he doesn't get as high.
+          const sg = Math.sign(this.offBalance);
+          const f = Math.abs(this.offBalance) * rise;
+          b.spine[2] -= 0.36 * f * sg;
+          b.head[2] += 0.26 * f * sg;
+          const kickHip = sg > 0 ? 'lHip' : 'rHip';
+          const kickKnee = sg > 0 ? 'lKnee' : 'rKnee';
+          const tuckHip = sg > 0 ? 'rHip' : 'lHip';
+          const tuckKnee = sg > 0 ? 'rKnee' : 'lKnee';
+          b[kickHip][2] -= 0.5 * f * sg;
+          b[kickKnee][0] += 0.3 * f;
+          b[tuckHip][0] -= 0.35 * f;
+          b[tuckKnee][0] += 0.5 * f;
+          p.jump *= 1 - 0.15 * Math.abs(this.offBalance);
+        }
+        if (this.turn) {
+          // Turnaround: the knees tuck while he spins round to the rim, then open for the release.
+          const tuck = Math.sin(clamp01((u - 0.12) / 0.4) * Math.PI) * this.turn;
+          b.lKnee[0] += 0.5 * tuck;
+          b.rKnee[0] += 0.5 * tuck;
+          b.lHip[0] -= 0.32 * tuck;
+          b.rHip[0] -= 0.32 * tuck;
+          b.spine[0] += 0.08 * tuck;
         }
         break;
       }

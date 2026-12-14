@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Athlete, IconButton, Match, MatchEvent } from './match.ts';
-import { formatClock, shotWindow, SHOT_IDEAL } from './match.ts';
+import { formatClock, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
 import type { TeamDef } from '../data/teams.ts';
@@ -271,7 +271,7 @@ export class Hud {
       const choosing = !!match.users[0].passIcons;
       if (choosing) hint = `Press a teammate's button to pass to him · let go of <b>${names.b}</b> to cancel`;
       else if (inbounding) hint = `<b>${names.b}</b> Inbound pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · aim with the stick`;
-      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (${names.skill === 'ARROWS' ? '↓' : 'down'}: tap fake, hold jumper) · <b>${names.pick}</b> Call screen · <b>${names.sprint}</b> Sprint`;
+      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (pull ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper, tap: fake) · <b>${names.pick}</b> Call screen · <b>${names.sprint}</b> Sprint`;
       else if (offense) hint = `<b>${names.b}</b> Call for the ball · <b>${names.pick}</b> Set screen (stand still) · <b>${names.y}</b> Rebound · <b>${names.sprint}</b> Sprint`;
       else hint = `<b>${names.a}</b> Steal · <b>${names.y}</b> Block · <b>${names.b}</b> Switch · <b>${names.sprint}</b> Sprint`;
     }
@@ -320,7 +320,7 @@ export class Hud {
       if (!show || !a) return;
       const at = this.screen(a.pos.x, 2.0, a.pos.z);
       if (at) mt.el.style.transform = `translate3d(${(at[0] + 34).toFixed(1)}px, ${(at[1] - 52).toFixed(1)}px, 0)`;
-      const w = shotWindow(m.fade);
+      const w = m.win;
       const pct = (t: number) => `${(Math.min(1, Math.max(0, t / FULL)) * 100).toFixed(2)}%`;
       const st = mt.el.style;
       st.setProperty('--g0', pct(SHOT_IDEAL - 0.1 * w));

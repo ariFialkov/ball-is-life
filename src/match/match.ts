@@ -47,6 +47,10 @@ interface Action {
   fade?: number;
   /** A pump fake that got a defender off his feet. */
   bit?: boolean;
+  /** Off-balance jumper, sprinting across the rim (-1..1, sign = drift toward the r-bone side). Harder than a fadeaway. */
+  offBalance?: number;
+  /** Turnaround jumper, sprinting with his back to the rim (0..1): spins in the air. The hardest jumper. */
+  turn?: number;
   /** A dunk's plan (variation, path, timing). */
   dunk?: DunkPlan;
 }
@@ -193,7 +197,7 @@ export interface UserSlot {
   moveDir: THREE.Vector3;
   moveMag: number;
   /** The jumper being timed: seconds since the shot started, and the release time once let go. */
-  meter: { active: boolean; t: number; fade: number; release: number | null; quality: number | null; endedAt: number };
+  meter: { active: boolean; t: number; fade: number; win: number; release: number | null; quality: number | null; endedAt: number };
   /** What started the current jumper: the shoot button (a quick tap is a pump fake) or the skill stick. */
   shotBy: 'button' | 'stick' | null;
   /** The pass button is held with the ball: a tap passes to the best target, a hold shows receiver icons. */
@@ -227,9 +231,38 @@ export function fakeBiteChance(defRating: number, shooterRating: number): number
 
 /** The perfect jumper release (seconds after the shot starts). */
 export const SHOT_IDEAL = 0.46;
-/** Release error that drops a jumper's timing quality to zero (a fadeaway's window is tighter). Green is within 10% of it. */
-export function shotWindow(fade: number): number {
-  return fade ? 0.3 - 0.12 * fade : 0.3;
+/**
+ * Release error that drops a jumper's timing quality to zero. Green is within 10% of it. Harder shots
+ * have tighter windows: a fadeaway, then an off-balance jumper, then (tightest) a turnaround.
+ */
+export function shotWindow(fade: number, offBalance = 0, turn = 0): number {
+  return 0.3 - 0.12 * fade - 0.15 * Math.abs(offBalance) - 0.18 * turn;
+}
+
+/** The timing window of a jumper in progress. */
+export function shotWindowOf(act: { fade?: number; offBalance?: number; turn?: number }): number {
+  return shotWindow(act.fade ?? 0, act.offBalance ?? 0, act.turn ?? 0);
+}
+
+/**
+ * How a jumper taken on the move is classified (velocity and facing relative to the basket, m/s).
+ * Sprinting with his back to the rim is a turnaround; sprinting across it is off balance; drifting
+ * away from it is a fadeaway. Returns the amount of each (0 when it is not that kind of shot).
+ */
+export function jumperStyle(m: { sprint: boolean; toward: number; across: number; facingDot: number; dist: number }): { fade: number; offBalance: number; turn: number } {
+  const none = { fade: 0, offBalance: 0, turn: 0 };
+  if (m.dist <= 2.6) return none;
+  const speed = Math.hypot(m.toward, m.across);
+  if (m.sprint && speed > 0.55 * SPRINT_SPEED && m.facingDot < -0.7) {
+    return { ...none, turn: clamp((speed - 0.5 * SPRINT_SPEED) / (0.35 * SPRINT_SPEED), 0.5, 1) };
+  }
+  const lat = Math.abs(m.across);
+  if (m.sprint && lat > 0.5 * SPRINT_SPEED && lat > Math.abs(m.toward) * 1.2) {
+    return { ...none, offBalance: Math.sign(m.across) * clamp((lat - 0.4 * SPRINT_SPEED) / (0.4 * SPRINT_SPEED), 0.4, 1) };
+  }
+  const away = -m.toward;
+  if (away > 1.1) return { ...none, fade: clamp((away - 0.5) / 3, 0.35, 1) };
+  return none;
 }
 
 /** Co-op player colours (the ring under their player and their name tag). */
@@ -340,7 +373,7 @@ export class Match {
   constructor(opts: MatchOptions) {
     this.opts = opts;
     this.coop = !!opts.coop && opts.userControlled && !opts.career;
-    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null });
+    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, win: shotWindow(0), release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null });
     this.users = this.coop ? [slot(0), slot(1)] : [slot(0)];
     this.rng = new Rng(opts.seed ?? `match:${Date.now()}`);
     this.clock = opts.quarterLength;
@@ -1390,8 +1423,9 @@ export class Match {
       const ready = a.action.type === 'none' || a.action.type === 'catch' || fakeReady;
       // Pass: tap for the best target, hold to pick a receiver (the other buttons pick while it is held).
       const choosing = this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods);
-      // Shoot: hold & release the shoot button (a quick tap is a pump fake), or pull the skill stick
-      // down and hold, then flick it up (or let go) to release. Holding shoot from before the catch shoots on the catch.
+      // Shoot: hold & release the shoot button, or pull the skill stick down and hold, then flick it up
+      // (or let go) to release; with either, a quick tap is a pump fake. Holding shoot from before the
+      // catch shoots on the catch.
       const catchAndShoot = s.held.a && u.shootArmed;
       const by: UserSlot['shotBy'] = s.pressed.a || catchAndShoot ? 'button' : s.pressed.stick ? 'stick' : null;
       if (!choosing && by && ready && a.action.type !== 'shoot') {
@@ -1403,28 +1437,20 @@ export class Match {
         if (d < 2.6 && toward) {
           const dunk = a.def.ratings.dunk >= 68 && (a.vel.length() > 2.5 || a.def.ratings.dunk > 85) && d < 2.4;
           this.startAction(a, dunk ? 'dunk' : 'layup');
-        } else if (by === 'button' && !catchAndShoot && !s.held.a) {
+        } else if (!catchAndShoot && !(by === 'stick' ? s.held.stick : s.held.a)) {
           // Tapped and let go between two frames: straight into the pump fake.
           this.startAction(a, 'fake');
         } else {
           this.startAction(a, 'shoot');
           u.shotBy = catchAndShoot ? null : by;
-          if (by === 'stick') this.events.push({ type: 'tip', team: a.team, text: 'PRO STICK JUMPER' });
-          u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, release: null, quality: null, endedAt: -10 };
+          u.meter = { active: true, t: 0, fade: a.action.fade ?? 0, win: shotWindowOf(a.action), release: null, quality: null, endedAt: -10 };
         }
-      }
-      // A quick pull down and release of the skill stick: a pump fake when standing (or already
-      // holding the ball after a fake). On the move it stays a dribble move (below).
-      let stickFaked = false;
-      if (s.stickTap && !choosing && ready && a.action.type !== 'shoot' && (mag < 0.3 || this.dribbleDead(a))) {
-        this.startAction(a, 'fake');
-        stickFaked = true;
       }
       if (a.action.type === 'shoot' && !a.action.released) {
         const letGo = u.shotBy === 'stick' ? !s.held.stick : !s.held.a;
-        if (letGo && u.shotBy === 'button' && a.action.t < FAKE_WINDOW) {
+        if (letGo && u.shotBy !== null && a.action.t < FAKE_WINDOW) {
           // Let go before leaving the floor: it was a pump fake.
-          u.meter = { active: false, t: 0, fade: 0, release: null, quality: null, endedAt: -10 };
+          u.meter = { active: false, t: 0, fade: 0, win: shotWindow(0), release: null, quality: null, endedAt: -10 };
           u.shotBy = null;
           this.startAction(a, 'fake');
         } else if (letGo) {
@@ -1448,7 +1474,7 @@ export class Match {
       // L1 / LB / F with the ball: call a teammate over to set a screen.
       if (s.pressed.pick && !choosing) this.callScreen(a);
       // Skill stick: dribble moves read relative to the way the player faces.
-      if (s.flick && !stickFaked && !this.dribbleDead(a) && a.action.type === 'none' && (!a.move || a.move.auto) && a.cooldown <= 0) {
+      if (s.flick && !this.dribbleDead(a) && a.action.type === 'none' && (!a.move || a.move.auto) && a.cooldown <= 0) {
         const w = cam.moveToWorld(s.flick.x, s.flick.y, this.tmpA);
         if (a.move) this.endMove(a);
         this.startDribbleMove(a, this.moveFromFlick(a, w), mods);
@@ -1896,23 +1922,48 @@ export class Match {
     a.action = { type, t: 0, dur: durations[type], releaseAt: type === 'shoot' ? 0.46 : type === 'layup' ? 0.45 : type === 'dunk' ? 0.5 : 0.08, released: !(type === 'shoot' && this.isCtl(a) && !this.autopilot), quality: 0.7, target };
     if (type === 'shoot' || type === 'layup' || type === 'dunk') {
       const b = this.basket(a.team, this.tmp3);
+      const prevFacing = a.facing;
       a.facing = Math.atan2(b.x - a.pos.x, b.z - a.pos.z);
       if (type === 'shoot') {
-        // Rising up while moving away from the basket is a fadeaway (or the AI chooses one when crowded).
+        // How he rises up depends on how he was moving: drifting away is a fadeaway (or the AI chooses
+        // one when crowded); a person sprinting across the rim is off balance; sprinting with his back
+        // to it is a turnaround.
         const dx = b.x - a.pos.x;
         const dz = b.z - a.pos.z;
         const len = Math.hypot(dx, dz) || 1;
-        const away = -(a.vel.x * dx + a.vel.z * dz) / len;
-        let fade = opts.fade ?? 0;
-        if (!fade && away > 1.1 && len > 2.6) fade = clamp((away - 0.5) / 3, 0.35, 1);
-        if (fade > 0) {
+        const ux = dx / len;
+        const uz = dz / len;
+        const toward = a.vel.x * ux + a.vel.z * uz;
+        const side = this.handSide(a.facing, this.tmpA); // r-bone side once squared up
+        const across = a.vel.x * side.x + a.vel.z * side.z;
+        const facingDot = Math.sin(prevFacing) * ux + Math.cos(prevFacing) * uz;
+        const person = this.isCtl(a) && !this.autopilot;
+        const style = opts.fade ? { fade: opts.fade, offBalance: 0, turn: 0 } : jumperStyle({ sprint: person && a.sprint, toward, across, facingDot, dist: len });
+        // Only a person's jumpers come off balance or turn around (the AI squares up or fades).
+        const { fade, offBalance, turn } = person || opts.fade ? style : { ...style, offBalance: 0, turn: 0 };
+        if (turn > 0) {
+          a.action.turn = turn;
+          a.action.releaseAt = 0.52;
+          // Plant and spin: a little drift away from the rim carries through the shot.
+          a.vel.set(-ux * 1.1 * turn, 0, -uz * 1.1 * turn);
+          a.yaw = prevFacing;
+          this.events.push({ type: 'tip', team: a.team, text: 'TURNAROUND' });
+        } else if (offBalance) {
+          a.action.offBalance = offBalance;
+          a.action.releaseAt = 0.48;
+          // Keep a good part of the sideways momentum: he drifts across through the shot.
+          a.vel.set(side.x * across * 0.45, 0, side.z * across * 0.45);
+          this.events.push({ type: 'tip', team: a.team, text: 'OFF-BALANCE' });
+        } else if (fade > 0) {
           a.action.fade = fade;
           a.action.releaseAt = 0.5;
           // Push off backwards; the drift decays through the shot.
-          a.vel.set((-dx / len) * (1.3 + 1.1 * fade), 0, (-dz / len) * (1.3 + 1.1 * fade));
+          a.vel.set(-ux * (1.3 + 1.1 * fade), 0, -uz * (1.3 + 1.1 * fade));
           if (this.isCtl(a)) this.events.push({ type: 'tip', team: a.team, text: 'FADEAWAY' });
         } else a.vel.multiplyScalar(0.2);
         a.char.fade = fade;
+        a.char.offBalance = offBalance;
+        a.char.turn = turn;
       } else if (type === 'dunk') {
         // Plan the whole dunk from the approach: side and angle, speed, ball hand, a defender in the way.
         const { who } = this.nearestOpponent(a);
@@ -1959,6 +2010,8 @@ export class Match {
       a.vel.multiplyScalar(0.2);
       a.action.releaseAt = 0.08;
       a.char.fade = 0;
+      a.char.offBalance = 0;
+      a.char.turn = 0;
       // Faking the shot picks up the dribble: from here it is pivot, shoot or pass.
       if (this.holder === a) this.pickedUp = a;
     }
@@ -2108,7 +2161,7 @@ export class Match {
         if (act.type === 'shoot' && this.isCtl(a)) {
           const r = act.released ? act.releaseAt : 0.9;
           // A fadeaway's release window is tighter.
-          act.quality = clamp(1 - Math.abs(r - SHOT_IDEAL) / shotWindow(act.fade ?? 0), 0, 1);
+          act.quality = clamp(1 - Math.abs(r - SHOT_IDEAL) / shotWindowOf(act), 0, 1);
           const m = this.userOf(a)!.meter;
           if (m.active) {
             m.active = false;
@@ -2171,14 +2224,19 @@ export class Match {
       contest = Math.max(contest, c);
     }
     const fade = type === 'shoot' ? (a.action.fade ?? 0) : 0;
-    // A fadeaway buys separation from the closest defender...
-    contest *= 1 - 0.5 * fade;
+    const ob = type === 'shoot' ? Math.abs(a.action.offBalance ?? 0) : 0;
+    const turn = type === 'shoot' ? (a.action.turn ?? 0) : 0;
+    // A fadeaway buys separation from the closest defender (drifting across or spinning off him, a little)...
+    contest *= 1 - 0.5 * fade - 0.2 * ob - 0.15 * turn;
     p *= 1 - 0.55 * Math.min(1, contest);
     // Timing.
     p *= 0.5 + 0.75 * quality;
-    if (quality > 0.9) p = Math.max(p, 0.92 - 0.22 * fade);
-    // ...but shooting while falling away is harder than squaring up; other moving shots are penalised by speed.
-    if (fade) p *= 1 - 0.3 * fade;
+    if (quality > 0.9) p = Math.max(p, 0.92 - 0.22 * fade - 0.32 * ob - 0.42 * turn);
+    // ...but shooting while falling away is harder than squaring up, off balance harder still, and a
+    // turnaround hardest; other moving shots are penalised by speed.
+    if (turn) p *= 1 - 0.52 * turn;
+    else if (ob) p *= 1 - 0.42 * ob;
+    else if (fade) p *= 1 - 0.3 * fade;
     else if (type === 'shoot') p *= 1 - 0.25 * clamp(a.vel.length() / SPRINT_SPEED, 0, 1);
     // Director.
     if (mods) {
@@ -2484,7 +2542,7 @@ export class Match {
       } else a.facing = Math.atan2(ballRef.x - a.pos.x, ballRef.z - a.pos.z);
     } else if (frozen) {
       // A fadeaway keeps drifting back through the shot; everything else stops dead.
-      if (act === 'shoot' && a.action.fade) a.vel.multiplyScalar(1 - Math.min(1, dt * 1.8));
+      if (act === 'shoot' && (a.action.fade || a.action.offBalance || a.action.turn)) a.vel.multiplyScalar(1 - Math.min(1, dt * 1.8));
       else a.vel.multiplyScalar(1 - Math.min(1, dt * 12));
     } else if (act === 'layup' || act === 'dunk') {
       if (a.action.t > 0.55) a.vel.multiplyScalar(1 - Math.min(1, dt * 6));
@@ -2822,7 +2880,9 @@ export class Match {
     }
     let diff = a.facing - a.yaw;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    a.yaw += diff * Math.min(1, dt * 12);
+    // A turnaround spins round to the rim through the rise (slower than a normal turn), then squares up.
+    const turning = act === 'shoot' && a.action.turn && a.action.t < 0.45;
+    a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : diff * Math.min(1, dt * 12);
     c.root.rotation.y = a.yaw + spinOffset;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
     c.dribbling = this.holder === a && live && act === 'none' && !(m && m.from !== m.to);
@@ -2899,14 +2959,23 @@ export class Match {
       } else if (act === 'shoot' || act === 'layup' || act === 'dunk' || act === 'pass') {
         // Ball in the hands (two-hand set point).
         const hand = a.char.handWorld(this.tmp);
-        const fx = Math.sin(a.facing);
-        const fz = Math.cos(a.facing);
+        // A jumper follows the body (a turnaround's body is still spinning round to the rim).
+        const yaw = act === 'shoot' ? a.yaw : a.facing;
+        const fx = Math.sin(yaw);
+        const fz = Math.cos(yaw);
         const u = a.action.t / Math.max(0.01, a.action.releaseAt);
         if (act === 'shoot') {
           const rise = clamp((u - 0.3) / 0.7, 0, 1);
-          // A fadeaway's set point goes back over the head with the lean.
+          // A fadeaway's set point goes back over the head with the lean; off balance, it goes with
+          // the torso's counter-lean (against the drift).
           const back = (a.action.fade ?? 0) * rise * 0.38;
-          b.pos.set(a.pos.x + fx * (0.25 - rise * 0.1 - back), 1.1 + rise * (0.9 + 0.4) + a.char.airHeight - back * 0.25, a.pos.z + fz * (0.25 - rise * 0.1 - back));
+          const lean = -(a.action.offBalance ?? 0) * rise * 0.22;
+          const side = this.handSide(yaw, this.tmp2); // the r-bone side
+          b.pos.set(
+            a.pos.x + fx * (0.25 - rise * 0.1 - back) + side.x * lean,
+            1.1 + rise * (0.9 + 0.4) + a.char.airHeight - back * 0.25 - Math.abs(lean) * 0.2,
+            a.pos.z + fz * (0.25 - rise * 0.1 - back) + side.z * lean,
+          );
         } else if (act === 'pass') {
           b.pos.set(a.pos.x + fx * 0.35, 1.25, a.pos.z + fz * 0.35);
         } else {

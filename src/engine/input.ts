@@ -16,10 +16,10 @@
  * the arrow keys on a keyboard, and a swipe on the right side of a touch screen.
  * All three produce the same `flick` event (a screen-space direction).
  *
- * The skill stick also shoots, 2K style: pull it straight down and hold to rise
- * into a jumper (the `stick` action is held), then flick it up or let go to
- * release. A quick pull down and release sets `stickTap` alongside the down
- * flick: a pump fake when standing, a dribble move on the move.
+ * The skill stick also shoots, 2K style: pulling it straight down is the shoot
+ * button (the `stick` action is held while it stays down). Pull down and hold
+ * to rise into a jumper, then flick it up or let go to release; a quick pull
+ * and release is a pump fake. Straight down never makes a dribble move.
  *
  * Menus read `nav` (D-pad / left stick / arrow keys, Cross or A or Enter to
  * select, Circle or B or Escape to go back), with auto-repeat on directions.
@@ -45,8 +45,6 @@ export interface InputState {
   released: Record<Action, boolean>;
   /** Skill-stick flick this frame (screen-space unit vector), from the right stick, arrow keys or a swipe. */
   flick: { x: number; y: number } | null;
-  /** This frame's flick is a quick pull down and release of the skill stick (a pump fake when standing). */
-  stickTap: boolean;
   /** Menu navigation events this frame (directions auto-repeat while held). */
   nav: NavState;
   gamepadConnected: boolean;
@@ -68,7 +66,6 @@ interface Raw {
   held: Record<Action, boolean>;
   tapped: Set<Action>;
   flick: { x: number; y: number } | null;
-  stickTap: boolean;
   navDir: Dir | null;
   confirm: boolean;
   back: boolean;
@@ -80,17 +77,11 @@ interface PadMem {
   prev: boolean[];
   rightPrev: number;
   flickCd: number;
-  /** Seconds the right stick has been held straight down (-1 when it is not down). */
-  downT: number;
-  downDir: { x: number; y: number } | null;
-  /** The stick came from rest (or only ever pointed down) since it was last pushed another way. */
+  /** The stick came back to rest (or only ever pointed down) since it was last pushed another way. */
   armed: boolean;
-  /** The stick is down long enough to be a skill-stick jumper. */
+  /** The stick is pulled down: the skill-stick jumper button is held. */
   shot: boolean;
 }
-
-/** How long the skill stick must be held down before it becomes a jumper instead of a dribble move. */
-export const STICK_SHOT_HOLD = 0.13;
 
 /** Whether a screen-space skill-stick direction is "straight down" (the jumper gesture). */
 export function isStickDown(x: number, y: number): boolean {
@@ -104,7 +95,7 @@ function padType(id: string): InputState['gamepadType'] {
 }
 
 function blankState(): InputState {
-  return { move: { x: 0, y: 0 }, sprint: false, held: emptyActions(), pressed: emptyActions(), released: emptyActions(), flick: null, stickTap: false, nav: emptyNav(), gamepadConnected: false, gamepadType: null, usingTouch: false, lastDevice: 'keyboard' };
+  return { move: { x: 0, y: 0 }, sprint: false, held: emptyActions(), pressed: emptyActions(), released: emptyActions(), flick: null, nav: emptyNav(), gamepadConnected: false, gamepadType: null, usingTouch: false, lastDevice: 'keyboard' };
 }
 
 const KEYMAP: Record<string, Action | Dir> = {
@@ -153,7 +144,6 @@ export class Input {
     pressed: emptyActions(),
     released: emptyActions(),
     flick: null,
-    stickTap: false,
     nav: emptyNav(),
     gamepadConnected: false,
     gamepadType: null,
@@ -167,15 +157,16 @@ export class Input {
   /** Arrows pressed during the current flick window (so a tap shorter than the window still counts). */
   private arrowWindow: string[] = [];
   private arrowFlickAt = 0;
-  /** Keyboard skill-stick jumper: ArrowDown alone, pending until held long enough, then a shot until released. */
-  private kbStick: 'idle' | 'pending' | 'shot' = 'idle';
-  private kbStickAt = 0;
+  /** Keyboard skill-stick jumper: ArrowDown alone is the shoot button until it (or ArrowUp) lets go. */
+  private kbStick: 'idle' | 'shot' = 'idle';
+  /** ArrowDown alone was tapped and let go within the flick window: a pump fake. */
+  private kbStickTap = false;
+  /** Touch buttons pressed since the last poll (so a tap shorter than a frame still counts). */
+  private touchTapped = new Set<Action>();
   private prevHeld = emptyActions();
   private touchMove = { x: 0, y: 0 };
   private touchHeld = emptyActions();
   private touchFlick: { x: number; y: number } | null = null;
-  private pendingKbFlick: { x: number; y: number } | null = null;
-  private touchTap = false;
   private padMem = new Map<number, PadMem>();
   /** Connected controllers (Gamepad.index), in the browser's order. */
   pads: number[] = [];
@@ -213,13 +204,6 @@ export class Input {
           if (e.code === 'ArrowUp') this.kbStick = 'idle';
           return;
         }
-        if (this.kbStick === 'pending') {
-          // Another arrow while down is pending: read it as one diagonal flick right away.
-          this.kbStick = 'idle';
-          this.arrowWindow = ['ArrowDown', e.code];
-          this.arrowFlickAt = performance.now();
-          return;
-        }
         if (!this.arrowWindow.includes(e.code)) this.arrowWindow.push(e.code);
         // Wait a beat so two arrows pressed together read as one diagonal flick.
         if (!this.arrowFlickAt) this.arrowFlickAt = performance.now() + 45;
@@ -230,8 +214,6 @@ export class Input {
       if (e.code in ARROWS) this.arrowOrder = this.arrowOrder.filter((c) => c !== e.code);
       if (e.code === 'ArrowDown') {
         // A down tap that was never held long enough is a dribble move after all.
-        if (this.kbStick === 'pending') this.pendingKbFlick = { x: 0, y: -1 };
-        // (pendingKbFlick is always a quick down tap: see readKeyboard.)
         this.kbStick = 'idle';
       }
     });
@@ -264,13 +246,13 @@ export class Input {
   }
 
   setTouchButton(action: Action, down: boolean) {
+    if (down) this.touchTapped.add(action);
     this.touchHeld[action] = down;
     this.state.usingTouch = true;
   }
 
-  setTouchFlick(x: number, y: number, tap = false) {
+  setTouchFlick(x: number, y: number) {
     this.touchFlick = { x, y };
-    this.touchTap = tap;
     this.state.usingTouch = true;
   }
 
@@ -306,13 +288,12 @@ export class Input {
     }
     for (const a of ACTIONS) if (this.touchHeld[a]) held[a] = true;
     let flick = kb.flick;
-    let stickTap = kb.stickTap;
     if (this.touchFlick) {
       flick = this.touchFlick;
-      stickTap = this.touchTap;
       this.touchFlick = null;
-      this.touchTap = false;
     }
+    const tapped = new Set([...kb.tapped, ...this.touchTapped]);
+    this.touchTapped.clear();
     let navDir = kb.navDir;
     const nav = emptyNav();
     nav.confirm = kb.confirm;
@@ -324,10 +305,7 @@ export class Input {
         mx = r.mx;
         my = r.my;
       }
-      if (r.flick) {
-        flick = r.flick;
-        stickTap = r.stickTap;
-      }
+      if (r.flick) flick = r.flick;
       if (r.navDir) navDir = r.navDir;
       if (r.confirm) nav.confirm = true;
       if (r.back) nav.back = true;
@@ -354,7 +332,7 @@ export class Input {
     }
     this.navDirPrev = navDir;
     s.nav = nav;
-    this.finish(s, this.prevHeld, mx, my, held, flick, stickTap, kb.tapped);
+    this.finish(s, this.prevHeld, mx, my, held, flick, tapped);
 
     // Co-op: each player reads only their own devices.
     if (this.coop) {
@@ -364,7 +342,6 @@ export class Input {
         let py = 0;
         const ph = emptyActions();
         let pf: { x: number; y: number } | null = null;
-        let ptap = false;
         let tapped = new Set<Action>();
         let usedPad: number | null = null;
         for (const src of this.coop[i]) {
@@ -375,10 +352,7 @@ export class Input {
             px = r.mx;
             py = r.my;
           }
-          if (r.flick) {
-            pf = r.flick;
-            ptap = r.stickTap;
-          }
+          if (r.flick) pf = r.flick;
           if (src === 'kb') {
             tapped = kb.tapped;
             if (kb.active) ps.lastDevice = 'keyboard';
@@ -391,7 +365,7 @@ export class Input {
         ps.gamepadType = usedPad !== null ? types.get(usedPad) ?? null : null;
         if (usedPad === null) ps.lastDevice = 'keyboard';
         else if (!this.coop[i].includes('kb')) ps.lastDevice = 'gamepad';
-        this.finish(ps, this.playerPrev[i], px, py, ph, pf, ptap, tapped);
+        this.finish(ps, this.playerPrev[i], px, py, ph, pf, tapped);
       }
     }
     this.keysDown.clear();
@@ -404,7 +378,7 @@ export class Input {
   }
 
   /** Movement, held/pressed/released edges and the flick for one output state. */
-  private finish(st: InputState, prev: Record<Action, boolean>, mx: number, my: number, held: Record<Action, boolean>, flick: { x: number; y: number } | null, stickTap: boolean, tapped: Set<Action>) {
+  private finish(st: InputState, prev: Record<Action, boolean>, mx: number, my: number, held: Record<Action, boolean>, flick: { x: number; y: number } | null, tapped: Set<Action>) {
     const len = Math.hypot(mx, my);
     if (len > 1) {
       mx /= len;
@@ -422,7 +396,6 @@ export class Input {
     }
     st.sprint = st.held.sprint;
     st.flick = this.enabled ? flick : null;
-    st.stickTap = !!st.flick && stickTap;
   }
 
   private readKeyboard(typing: boolean): Raw {
@@ -441,7 +414,6 @@ export class Input {
     }
     // Skill stick: the arrow keys.
     let flick: { x: number; y: number } | null = null;
-    let stickTap = false;
     const now = performance.now();
     if (this.arrowFlickAt && now >= this.arrowFlickAt) {
       let fx = 0;
@@ -453,26 +425,15 @@ export class Input {
       const len = Math.hypot(fx, fy);
       const downHeld = this.keys.has('ArrowDown');
       if (len > 0 && !typing) {
-        // ArrowDown alone and still held: wait to see whether it is a jumper (held) or a dribble move (tapped).
-        if (fx === 0 && fy < 0 && downHeld) {
-          this.kbStick = 'pending';
-          this.kbStickAt = now;
-        } else {
-          flick = { x: fx / len, y: fy / len };
-          stickTap = fx === 0 && fy < 0; // ArrowDown alone, already let go
-        }
+        // ArrowDown alone is the skill-stick shoot button: held (a jumper) or already let go (a pump fake).
+        if (fx === 0 && fy < 0) {
+          if (downHeld) this.kbStick = 'shot';
+          else this.kbStickTap = true;
+        } else flick = { x: fx / len, y: fy / len };
       }
       this.arrowFlickAt = 0;
       this.arrowWindow = [];
     }
-    if (this.pendingKbFlick) {
-      if (!typing) {
-        flick = this.pendingKbFlick;
-        stickTap = true;
-      }
-      this.pendingKbFlick = null;
-    }
-    if (this.kbStick === 'pending' && now - this.kbStickAt >= STICK_SHOT_HOLD * 1000) this.kbStick = 'shot';
     if (this.kbStick === 'shot' && !typing) held.stick = true;
     let navDir: Dir | null = null;
     if (!typing && this.arrowOrder.length) {
@@ -481,6 +442,8 @@ export class Input {
     }
     const tapped = new Set<Action>();
     if (!typing) for (const c of this.keysDown) if (KEYMAP[c] && (ACTIONS as string[]).includes(KEYMAP[c])) tapped.add(KEYMAP[c] as Action);
+    if (this.kbStickTap && !typing) tapped.add('stick');
+    this.kbStickTap = false;
     return {
       mx,
       my,
@@ -488,7 +451,6 @@ export class Input {
       held,
       tapped,
       flick,
-      stickTap,
       navDir,
       confirm: this.keysDown.has('Enter'),
       back: this.keysDown.has('Escape') || (!typing && this.keysDown.has('Backspace')),
@@ -498,7 +460,7 @@ export class Input {
 
   private readPad(pad: Gamepad, dt: number): Raw {
     let mem = this.padMem.get(pad.index);
-    if (!mem) this.padMem.set(pad.index, (mem = { prev: [], rightPrev: 0, flickCd: 0, downT: -1, downDir: null, armed: true, shot: false }));
+    if (!mem) this.padMem.set(pad.index, (mem = { prev: [], rightPrev: 0, flickCd: 0, armed: true, shot: false }));
     mem.flickCd = Math.max(0, mem.flickCd - dt);
     const held = emptyActions();
     const b = (i: number) => !!pad.buttons[i]?.pressed;
@@ -545,37 +507,20 @@ export class Input {
     const ry = pad.axes[3] ?? 0;
     const rmag = Math.hypot(rx, ry);
     const sy = rmag > 0 ? -ry / rmag : 0;
-    let stickTap = false;
-    // Pulled straight down, however quickly it got there (a slow, deliberate pull counts too).
+    // Pulled straight down (snapped or eased there) is the skill-stick shoot button, held while it stays
+    // down: let go or flick up to release; a quick pull and release is a pump fake. Never a dribble move.
     const down = rmag > 0.45 && isStickDown(rx, -ry);
     if (rmag < 0.35) mem.armed = true;
-    else if (!down) mem.armed = false;
+    else if (!down && !mem.shot) mem.armed = false;
     if (mem.shot) {
-      // Skill-stick jumper: held while the stick stays down; flicking it up or letting go releases.
       if (rmag < 0.3 || sy > 0.3) {
         mem.shot = false;
         mem.flickCd = 0.3; // the flick up that released the shot is not also a hesitation
       } else held.stick = true;
     } else if (down && mem.armed) {
-      if (mem.downT < 0) {
-        mem.downT = 0;
-        mem.downDir = { x: rx / rmag, y: sy };
-      } else mem.downT += dt;
-      if (mem.downT >= STICK_SHOT_HOLD) {
-        mem.shot = true;
-        mem.downT = -1;
-        held.stick = true;
-      }
-    } else if (mem.downT >= 0) {
-      // Out of the down position before the hold. Let go back toward the middle: a quick pull down
-      // (pump fake when standing, a dribble move on the move). Swept round to another side: nothing.
-      if (rmag < 0.45) {
-        flick = mem.downDir;
-        stickTap = true;
-      }
-      mem.downT = -1;
-      mem.flickCd = 0.15;
-    } else if (rmag > 0.7 && mem.rightPrev < 0.35 && mem.flickCd <= 0) {
+      mem.shot = true;
+      held.stick = true;
+    } else if (!down && rmag > 0.7 && mem.rightPrev < 0.35 && mem.flickCd <= 0) {
       flick = { x: rx / rmag, y: sy };
       mem.flickCd = 0.15;
     }
@@ -585,7 +530,7 @@ export class Input {
       mem.prev[i] = !!pad.buttons[i]?.pressed;
     }
     if (rmag > 0.5) active = true;
-    return { mx, my, moving, held, tapped: new Set(), flick, stickTap, navDir, confirm, back, active };
+    return { mx, my, moving, held, tapped: new Set(), flick, navDir, confirm, back, active };
   }
 
   consume(action: Action) {
@@ -596,7 +541,6 @@ export class Input {
   consumeAll() {
     for (const a of ACTIONS) this.state.pressed[a] = false;
     this.state.flick = null;
-    this.state.stickTap = false;
   }
 }
 
@@ -667,24 +611,23 @@ export class TouchControls {
     this.stick.addEventListener('pointermove', onMove);
     this.stick.addEventListener('pointerup', end);
     this.stick.addEventListener('pointercancel', end);
-    // Swipe pad: a quick swipe is a skill-stick flick in that direction. Swiping down and keeping the
-    // finger down is a skill-stick jumper: swipe back up (or lift) to release it.
-    type Swipe = { x: number; y: number; t: number; fired: boolean; phase: 'none' | 'pending' | 'shot'; lowY: number; timer: number };
+    // Swipe pad: a quick swipe is a skill-stick flick in that direction. A swipe straight down is the
+    // skill-stick shoot button, held while the finger stays down: swipe back up (or lift) to release,
+    // or swipe down and lift quickly for a pump fake.
+    type Swipe = { x: number; y: number; t: number; fired: boolean; shot: boolean; lowY: number };
     const swipes = new Map<number, Swipe>();
     const endShot = (st: Swipe) => {
-      if (st.phase === 'shot') input.setTouchButton('stick', false);
-      if (st.phase === 'pending') input.setTouchFlick(0, -1, true);
-      clearTimeout(st.timer);
-      st.phase = 'none';
+      if (st.shot) input.setTouchButton('stick', false);
+      st.shot = false;
     };
     this.swipe.addEventListener('pointerdown', (e) => {
-      swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), fired: false, phase: 'none', lowY: e.clientY, timer: 0 });
+      swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), fired: false, shot: false, lowY: e.clientY });
       this.swipe.setPointerCapture(e.pointerId);
     });
     const swipeMove = (e: PointerEvent) => {
       const st = swipes.get(e.pointerId);
       if (!st) return;
-      if (st.phase === 'shot') {
+      if (st.shot) {
         st.lowY = Math.max(st.lowY, e.clientY);
         if (e.clientY < st.lowY - 28) endShot(st);
         return;
@@ -697,13 +640,9 @@ export class TouchControls {
         st.fired = true;
         this.swipe.classList.add('used');
         if (isStickDown(dx, -dy)) {
-          st.phase = 'pending';
+          st.shot = true;
           st.lowY = e.clientY;
-          st.timer = window.setTimeout(() => {
-            if (st.phase !== 'pending' || swipes.get(e.pointerId) !== st) return;
-            st.phase = 'shot';
-            input.setTouchButton('stick', true);
-          }, STICK_SHOT_HOLD * 1000);
+          input.setTouchButton('stick', true);
         } else input.setTouchFlick(dx / len, -dy / len);
       }
     };
@@ -712,7 +651,6 @@ export class TouchControls {
       const st = swipes.get(e.pointerId);
       if (!st) return;
       if (e.type === 'pointerup') swipeMove(e);
-      else if (st.phase === 'pending') st.phase = 'none';
       endShot(st);
       swipes.delete(e.pointerId);
     };

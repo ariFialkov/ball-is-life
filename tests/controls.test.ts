@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isStickDown } from '../src/engine/input.ts';
-import { fakeBiteChance, FAKE_WINDOW, SHOT_IDEAL, ICON_BUTTONS, ICON_PASS_DELAY } from '../src/match/match.ts';
+import { fakeBiteChance, FAKE_WINDOW, SHOT_IDEAL, ICON_BUTTONS, ICON_PASS_DELAY, jumperStyle, shotWindow } from '../src/match/match.ts';
 
 describe('skill-stick jumper gesture', () => {
   it('reads straight down (and close to it) as the jumper', () => {
@@ -42,5 +42,39 @@ describe('icon passing', () => {
   it('shows the icons only after a deliberate hold', () => {
     expect(ICON_PASS_DELAY).toBeGreaterThan(0.15);
     expect(ICON_PASS_DELAY).toBeLessThan(0.5);
+  });
+});
+
+describe('jumpers on the move', () => {
+  const base = { sprint: true, toward: 0, across: 0, facingDot: 1, dist: 7 };
+  it('squares up when standing or walking toward the rim', () => {
+    expect(jumperStyle({ ...base, sprint: false })).toEqual({ fade: 0, offBalance: 0, turn: 0 });
+    expect(jumperStyle({ ...base, toward: 6 })).toEqual({ fade: 0, offBalance: 0, turn: 0 });
+  });
+  it('fades when drifting away while still facing the rim', () => {
+    expect(jumperStyle({ ...base, sprint: false, toward: -3, facingDot: 0.9 }).fade).toBeGreaterThan(0);
+  });
+  it('is off balance when sprinting across the rim, signed by the drift', () => {
+    expect(jumperStyle({ ...base, across: 6, facingDot: 0 }).offBalance).toBeGreaterThan(0);
+    expect(jumperStyle({ ...base, across: -6, facingDot: 0 }).offBalance).toBeLessThan(0);
+    expect(jumperStyle({ ...base, sprint: false, across: 4, facingDot: 0 }).offBalance).toBe(0);
+  });
+  it('turns around when sprinting with his back to the rim', () => {
+    const s = jumperStyle({ ...base, toward: -6, facingDot: -0.9 });
+    expect(s.turn).toBeGreaterThan(0);
+    expect(s.fade).toBe(0);
+  });
+  it('gets harder: fadeaway, then off balance, then turnaround', () => {
+    expect(shotWindow(1)).toBeGreaterThan(shotWindow(0, 1));
+    expect(shotWindow(0, 1)).toBeGreaterThan(shotWindow(0, 0, 1));
+    expect(shotWindow(0, 0, 1)).toBeGreaterThan(0.05);
+  });
+});
+
+describe('jumpers on the move, edge cases', () => {
+  it('a sideways sprint that has drifted past the rim is off balance, not a turnaround', () => {
+    const s = jumperStyle({ sprint: true, toward: -2.8, across: 6.3, facingDot: -0.41, dist: 8 });
+    expect(s.turn).toBe(0);
+    expect(s.offBalance).toBeGreaterThan(0);
   });
 });
