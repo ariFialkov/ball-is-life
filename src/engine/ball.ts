@@ -38,8 +38,14 @@ export class Ball {
     dunk?: boolean;
     /** A game shot decided as a miss: the rim always spits it out (it never rattles in). Contests leave it unset and let physics decide. */
     mustMiss?: boolean;
+    /** Finished off an alley-oop. */
+    oop?: boolean;
   } | null = null;
-  pass: { fromTeam: number; fromIndex: number; toIndex: number; launchedAt: number; style?: 'chest' | 'bounce' | 'lob'; flight?: number } | null = null;
+  /**
+   * A pass in the air. It flies a plain ballistic arc to `to` (where the receiver is meant to meet it)
+   * arriving at `arrive` (match time); `oop` marks a lob thrown to be caught above the rim.
+   */
+  pass: { fromTeam: number; fromIndex: number; toIndex: number; launchedAt: number; style?: 'chest' | 'bounce' | 'lob'; flight?: number; to?: THREE.Vector3; arrive?: number; oop?: boolean } | null = null;
   events: BallEvent[] = [];
   lastTouchTeam = -1;
   private shadow: THREE.Mesh;

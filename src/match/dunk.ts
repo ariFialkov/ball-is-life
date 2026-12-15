@@ -79,6 +79,9 @@ export interface DunkPlan {
   tLand: number;
   tEnd: number;
   v0: number;
+  /** Alley-oop: the dunker leaves the floor without the ball and catches it this far into the rise (0..1), at `tCatch`. */
+  oopU?: number;
+  tCatch?: number;
 }
 
 export interface DunkContext {
@@ -98,6 +101,8 @@ export interface DunkContext {
   seed: number;
   /** Test hook: pin parts of the variation. */
   force?: Partial<Pick<DunkPlan, 'style' | 'oneFoot' | 'two' | 'hangHands' | 'hand'>> | null;
+  /** An alley-oop: no ball yet, it is caught in the air on the way up. */
+  oop?: boolean;
 }
 
 /** What the body, the hands and the ball do at one instant. */
@@ -111,7 +116,12 @@ export interface DunkFrame {
   ball: 'two' | 'one' | 'free';
   /** 0..1 how far the ball has come from its dribble spot into the hands (gather). */
   ballIn: number;
+  /** Where the ball is meant to be in the hands (world), up to the release (an alley-oop is caught here). */
+  ballPt: THREE.Vector3;
 }
+
+/** How far into the rise an alley-oop is caught: high, in front of the face, before the slam. */
+export const OOP_CATCH_U = 0.62;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const clamp01 = (v: number) => clamp(v, 0, 1);
@@ -158,6 +168,8 @@ export function planDunk(c: DunkContext): DunkPlan {
   // A defender in the path is a posterizer most of the time (more for the best dunkers); otherwise
   // it's a regular finish through the traffic.
   if (contact && rnd(7) > 0.35 + 0.3 * clamp((c.rating - 70) / 25, 0, 1)) contact = false;
+  // An alley-oop goes up for the ball, not through a defender.
+  if (c.oop) contact = false;
   if (F.style === 'poster') contact = true;
   const oneFoot = F.oneFoot ?? (contact ? speed > 4 && rnd(0) < 0.5 : speed > 3.3 ? rnd(0) < 0.85 : speed > 2.1 && rnd(0) < 0.3);
   let style: DunkStyle;
@@ -166,6 +178,8 @@ export function planDunk(c: DunkContext): DunkPlan {
   else if (oneFoot && c.rating >= 82 && speed > 3.8 && rnd(2) < 0.45) style = 'tomahawk';
   else if (!oneFoot && c.rating >= 80 && rnd(2) < 0.4) style = 'hammer';
   else style = oneFoot ? 'stuff' : 'power';
+  // Catching a lob: a one-hand stuff or a two-hand slam (nothing cocked behind the head or turned away).
+  if (c.oop) style = oneFoot ? 'stuff' : 'power';
   if (F.style) style = F.style;
   const two = F.two ?? (style === 'power' || style === 'hammer' || (style === 'reverse' && rnd(3) < 0.6) || (style === 'poster' && !oneFoot));
   // From the side, finish with the outside hand (away from the help); down the middle, the ball hand.
@@ -315,6 +329,8 @@ export function planDunk(c: DunkContext): DunkPlan {
     tLand,
     tEnd: tLand + 0.34,
     v0,
+    oopU: c.oop ? OOP_CATCH_U : undefined,
+    tCatch: c.oop ? tTake + OOP_CATCH_U * tUp : undefined,
   };
 }
 
@@ -326,6 +342,7 @@ export function newDunkFrame(): DunkFrame {
     hands: { l: null, r: null },
     ball: 'free',
     ballIn: 0,
+    ballPt: new THREE.Vector3(),
   };
 }
 
@@ -496,7 +513,8 @@ export function evalDunk(p: DunkPlan, t: number, out: DunkFrame): DunkFrame {
       if (p.two) twoHands(B, 0.15 * u);
       else {
         // One hand: both hands carry it up, then the off hand peels away and the ball rides the palm.
-        const split = s === 'tomahawk' ? 0.3 : 0.42;
+        // (An alley-oop is caught in both hands; the off hand comes away after.)
+        const split = Math.max(s === 'tomahawk' ? 0.3 : 0.42, p.oopU !== undefined ? p.oopU + 0.12 : 0);
         if (u < split) {
           twoHands(B, 0);
           out.ball = 'two';
@@ -522,6 +540,7 @@ export function evalDunk(p: DunkPlan, t: number, out: DunkFrame): DunkFrame {
         body.freeUp = 1;
       }
     }
+    out.ballPt.copy(B);
   } else {
     // After the release: hands to the rim (out over the front edge first, never back through the
     // ring) for the hang, or a follow-through down in front of the rim.

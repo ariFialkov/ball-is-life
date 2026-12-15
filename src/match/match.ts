@@ -63,6 +63,21 @@ interface Action {
   dunk?: DunkPlan;
   /** A free throw (a jumper with no jump, uncontested, worth one). */
   ft?: boolean;
+  /** An alley-oop dunk: he went up without the ball, to catch a lob on the way up. */
+  oop?: boolean;
+  /** The lob never got to his hands: he comes straight down. */
+  oopMissed?: boolean;
+}
+
+/** A lob thrown for an alley-oop: where and when the receiver leaves the floor, and where he catches it. */
+interface OopPlan {
+  plan: DunkPlan;
+  /** Takeoff run ends here (ground), at `startAt`; the ball meets his hands at `catchPt` at `arriveAt`. */
+  start: THREE.Vector3;
+  startAt: number;
+  catchPt: THREE.Vector3;
+  arriveAt: number;
+  flight: number;
 }
 
 /**
@@ -109,6 +124,10 @@ export interface InboundState {
 export interface Athlete {
   /** This frame's dunk evaluation (while dunking). */
   dunkFrame?: DunkFrame;
+  /** Where his hands met the ball on the catch (offset from his feet, world axes), pulled in to the chest from there. */
+  catchFrom?: { x: number; y: number; z: number };
+  /** Running to take off for an alley-oop lob that is in the air. */
+  oop?: OopPlan | null;
   team: 0 | 1;
   slot: number;
   def: PlayerDef;
@@ -415,6 +434,39 @@ export function reachContact(o: ReachInput): { kind: 'ball' | 'body' | 'miss'; c
 }
 
 /** Co-op player colours (the ring under their player and their name tag). */
+/**
+ * Catch reach: a sphere about the shoulders that both hands can get to (lowered and pushed forward
+ * when he bends down for a low ball). A pass or a loose ball is caught when it gets inside it, in
+ * front of the body: the hands are on it there, so it never jumps across to them.
+ */
+export function catchCentre(pos: P3, yaw: number, h: number, air: number, stoop: number, out: THREE.Vector3): THREE.Vector3 {
+  const f = (0.04 + 0.24 * stoop) * h;
+  return out.set(pos.x + Math.sin(yaw) * f, (J_SHOULDER - 0.36 * stoop) * h + air, pos.z + Math.cos(yaw) * f);
+}
+const J_SHOULDER = 0.825;
+export function catchRadius(h: number): number {
+  return 0.38 * h * 0.95 + BALL_R * 0.8;
+}
+const _cc = new THREE.Vector3();
+export function inCatchReach(pos: P3, yaw: number, h: number, air: number, stoop: number, ball: P3, slack = 0, vel?: P3): boolean {
+  const c = catchCentre(pos, yaw, h, air, stoop, _cc);
+  const dx = ball.x - c.x;
+  const dy = ball.y - c.y;
+  const dz = ball.z - c.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const R = catchRadius(h) + slack;
+  if (dist > R) return false;
+  // A ball still coming in is taken a little inside full stretch (the hands meet it out front and
+  // give with it); one that is only grazing the reach, or going away, is taken where it is.
+  if (vel && dist > 0.74 * R && -(vel.x * dx + vel.y * dy + vel.z * dz) / Math.max(dist, 1e-3) > 0.4) return false;
+  // Not behind his back.
+  return (ball.x - pos.x) * Math.sin(yaw) + (ball.z - pos.z) * Math.cos(yaw) > -0.12;
+}
+/** How far to bend down (0..1) to get the hands to a ball at height `y`. */
+export function stoopFor(h: number, y: number): number {
+  return clamp((0.6 * h - y) / (0.48 * h), 0, 1);
+}
+
 export const USER_COLORS = [0x22d3ff, 0xff3dbb] as const;
 
 export type Phase = 'live' | 'dead' | 'inbound' | 'period' | 'end' | 'intro' | 'freethrow';
@@ -483,6 +535,8 @@ export class Match {
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
+  private readonly tmpR = new THREE.Vector3();
+  private readonly tmpM = new THREE.Vector3();
   readonly tmp = new THREE.Vector3();
   readonly tmp2 = new THREE.Vector3();
   readonly tmp3 = new THREE.Vector3();
@@ -510,6 +564,8 @@ export class Match {
    * shoots or passes it. Only meaningful while he is still the holder.
    */
   pickedUp: Athlete | null = null;
+  /** Caught it and hasn't put it on the floor yet (triple threat): the first move starts the dribble. */
+  gathered: Athlete | null = null;
 
   /** Whether the ball handler has used his dribble and must now shoot or pass. */
   dribbleDead(a: Athlete): boolean {
@@ -768,7 +824,13 @@ export class Match {
     a.lastCatch = this.time;
     a.driving = false;
     a.move = null;
+    a.oop = null;
     a.handSwitchCd = 0.4;
+    // In his hands where he got it: pulled in to the chest (see holdPoint), and held there until his
+    // first move puts it on the floor. (An alley-oop catch goes straight into the dunk.)
+    a.catchFrom = { x: this.ball.pos.x - a.pos.x, y: this.ball.pos.y, z: this.ball.pos.z - a.pos.z };
+    this.gathered = a.action.type === 'dunk' ? null : a;
+    this.pickedUp = null;
     a.decisionTimer = this.rng.float(0.3, 0.8);
     this.opts.camera.attackDir = this.attackDir(a.team);
     if (this.opts.userControlled && a.team === 0) {
@@ -971,6 +1033,7 @@ export class Match {
       a.move = null;
       a.breakout = false;
       a.oobPush = 0;
+      a.oop = null;
       // (A dunker finishes the dunk: the hang on the rim and the landing play out through the dead ball.)
       if (a.action.type !== 'none' && a.action.type !== 'catch' && a.action.type !== 'dunk') a.action.type = 'none';
       a.reactAt = this.time + this.rng.float(0.05, 0.45);
@@ -1470,6 +1533,11 @@ export class Match {
       if (!airborne && (Math.abs(h.pos.x) > HALF_L - 0.03 || Math.abs(h.pos.z) > HALF_W - 0.03)) this.holderOutOfBounds(h);
     }
 
+    // A caught ball goes on the floor with the first move (until then he holds it: triple threat).
+    const g = this.gathered;
+    if (g && g !== this.holder) this.gathered = null;
+    else if (g && this.phase === 'live' && g.action.type === 'none' && this.wantsToMove(g)) this.gathered = null;
+
     // Characters.
     for (const a of this.athletes) {
       if (!a.onCourt) continue;
@@ -1490,6 +1558,13 @@ export class Match {
     this.crowdLevel += (0.2 - this.crowdLevel) * dt * 0.5;
     audio.crowd(this.crowdLevel);
     if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4)) this.drawBoard();
+  }
+
+  /** A player holding a caught ball who is setting off (stick pushed, or the AI heading somewhere). */
+  private wantsToMove(a: Athlete): boolean {
+    if (a.move) return true;
+    if (this.isUserDriven(a)) return (this.userOf(a)?.moveMag ?? 0) > 0.3;
+    return a.vel.length() > 1.1 || hdist(a.pos, a.target) > 0.9;
   }
 
   /** Whether the user's input (rather than the AI) moves this player this frame. */
@@ -1554,7 +1629,7 @@ export class Match {
       if (!this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods)) {
         const style: PassStyle | null = s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : null;
         if (style && ready) {
-          const t = this.pickPassTarget(a, mag > 0.2 ? dir : null, mods);
+          const t = this.pickPassTarget(a, mag > 0.2 ? dir : null, mods, style === 'lob');
           if (t) this.startPass(a, t, style);
         }
       }
@@ -1578,6 +1653,15 @@ export class Match {
         d = Math.atan2(Math.sin(d), Math.cos(d));
         a.facing += clamp(d, -dt * 7, dt * 7);
       }
+    } else if (!busy && !planted && mag < 0.3 && this.holder !== a && this.ball.mode === 'pass' && this.ball.pass?.fromTeam === a.team && this.athleteIndex(a.team, this.ball.pass.toIndex) === this.athletes.indexOf(a) && !a.oop) {
+      // Catch assist: a pass coming to him and the stick left alone: he steps to meet it.
+      const meet = this.passMeet(a, this.tmpM);
+      const dx = meet.x - a.pos.x;
+      const dz = meet.z - a.pos.z;
+      const d = Math.hypot(dx, dz);
+      const v = d > 0.05 ? Math.min(this.maxSpeed(a), d * 4) : 0;
+      a.vel.lerp(this.tmp2.set(d > 0.05 ? (dx / d) * v : 0, 0, d > 0.05 ? (dz / d) * v : 0), Math.min(1, dt * 11));
+      a.target.copy(meet);
     } else if (!busy && !planted && !(a.move && !a.move.auto)) {
       const speed = this.maxSpeed(a) * mag;
       a.target.copy(a.pos).addScaledVector(dir, 2);
@@ -1642,7 +1726,7 @@ export class Match {
       const style: PassStyle | null = choosing ? null : s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : armed ? armed.style : null;
       if (style && ready && a.action.type !== 'shoot') {
         const aim = mag > 0.2 ? dir : armed?.dir ?? null;
-        const target = this.pickPassTarget(a, aim, mods);
+        const target = this.pickPassTarget(a, aim, mods, style === 'lob');
         if (target) {
           if (armed && !s.pressed.x && !s.pressed.y) this.events.push({ type: 'tip', team: a.team, text: 'ONE-TOUCH PASS' });
           this.startPass(a, target, style);
@@ -1854,8 +1938,13 @@ export class Match {
       const chasers = this.athletes.filter((x) => x.onCourt && x.team === a.team).sort((x, y) => hdist(x.pos, landing) - hdist(y.pos, landing));
       const rank = chasers.indexOf(a);
       if (rank < (d < 6 ? 3 : 2)) {
-        a.target.set(landing.x, 0, landing.z);
-        a.sprint = true;
+        // Run to it, not onto it: stop a step short so it is in front of him to pick up.
+        const lx = landing.x - a.pos.x;
+        const lz = landing.z - a.pos.z;
+        const ll = Math.hypot(lx, lz);
+        const short = ll > 0.5 ? 0.5 / ll : 1;
+        a.target.set(landing.x - lx * short, 0, landing.z - lz * short);
+        a.sprint = ll > 2;
       } else {
         this.homeSpot(a);
       }
@@ -1865,10 +1954,9 @@ export class Match {
       const p = this.ball.pass;
       const receiver = this.athletes[this.athleteIndex(p.fromTeam as 0 | 1, p.toIndex)];
       if (a === receiver) {
-        // Meet the ball.
-        a.target.set(this.ball.pos.x + this.ball.vel.x * 0.2, 0, this.ball.pos.z + this.ball.vel.z * 0.2);
-        a.target.x = clamp(a.target.x, -HALF_L + 0.3, HALF_L - 0.3);
-        a.target.z = clamp(a.target.z, -HALF_W + 0.3, HALF_W - 0.3);
+        // Meet the ball (an alley-oop's takeoff run is planned: see oopRun).
+        if (!a.oop) this.passMeet(a, a.target);
+        a.sprint = hdist(a.pos, a.target) > 2.5;
         return;
       }
       if (!offense && theirForce) {
@@ -1880,6 +1968,24 @@ export class Match {
     }
     if (offense) this.aiOffense(a, dt, mods, myForce, theirForce);
     else this.aiDefense(a, dt, mods, myForce, theirForce);
+  }
+
+  /**
+   * Where the receiver goes to meet a pass in the air: the spot it was thrown to, a step short of it
+   * so it comes into his hands in front of him (or, if it is already past there, where it is going).
+   */
+  private passMeet(a: Athlete, out: THREE.Vector3): THREE.Vector3 {
+    const b = this.ball;
+    const p = b.pass;
+    if (p?.to && p.arrive !== undefined && this.time < p.arrive + 0.05) {
+      const bx = b.pos.x - p.to.x;
+      const bz = b.pos.z - p.to.z;
+      const l = Math.hypot(bx, bz) || 1;
+      out.set(p.to.x + (bx / l) * 0.35, 0, p.to.z + (bz / l) * 0.35);
+    } else out.set(b.pos.x + b.vel.x * 0.3, 0, b.pos.z + b.vel.z * 0.3);
+    out.x = clamp(out.x, -HALF_L + 0.3, HALF_L - 0.3);
+    out.z = clamp(out.z, -HALF_W + 0.3, HALF_W - 0.3);
+    return out;
   }
 
   private athleteIndex(team: 0 | 1, slot: number) {
@@ -1959,6 +2065,15 @@ export class Match {
     const mustStall = theirForce; // our team should not score (but can't just hold: shot clock + steals handle it)
     void mustStall;
     a.decisionTimer -= dt;
+    // Alley-oop: a teammate going hard at the rim (a cutter, the roll man) with nobody sitting on the catch.
+    if (a.cooldown <= 0 && this.time - a.lastCatch > 0.25 && this.rng.chance(dt * 0.13 * (a.def.ratings.pass / 80) * (needScore ? 1.8 : theirForce ? 0.3 : 1))) {
+      const m = this.oopTarget(a);
+      if (m) {
+        this.startPass(a, m, 'lob');
+        a.driving = false;
+        return;
+      }
+    }
     if (a.driving) {
       a.target.set(basket.x - this.attackDir(a.team) * 0.6, 0, basket.z + (a.pos.z > 0 ? 0.5 : -0.5));
       a.sprint = true;
@@ -2055,6 +2170,18 @@ export class Match {
     }
   }
 
+  /** A teammate a lob would be an alley-oop for, with no defender at the catch or the takeoff. */
+  private oopTarget(a: Athlete): Athlete | null {
+    const hand = this.tmpR.set(a.pos.x, 1.6, a.pos.z);
+    for (const m of this.teammates(a)) {
+      const o = this.planOop(a, m, hand, true);
+      if (!o) continue;
+      if (this.opponents(a).some((x) => hdist(x.pos, o.catchPt) < 1.0 || hdist(x.pos, o.start) < 0.7)) continue;
+      return m;
+    }
+    return null;
+  }
+
   private laneOpen(a: Athlete, basket: THREE.Vector3): boolean {
     const dx = basket.x - a.pos.x;
     const dz = basket.z - a.pos.z;
@@ -2110,8 +2237,9 @@ export class Match {
     }
   }
 
-  private pickPassTarget(a: Athlete, stickDir: THREE.Vector3 | null, mods: ReturnType<Director['mods']> | null): Athlete | null {
+  private pickPassTarget(a: Athlete, stickDir: THREE.Vector3 | null, mods: ReturnType<Director['mods']> | null, lob = false): Athlete | null {
     const basket = this.basket(a.team, this.tmp3);
+    const hand = this.tmpR.set(a.pos.x, 1.6, a.pos.z);
     let best: Athlete | null = null;
     let bestScore = -Infinity;
     for (const m of this.teammates(a)) {
@@ -2125,6 +2253,8 @@ export class Match {
       let score = open * 0.6 - toBasket * 0.08 - d * 0.05 + this.rng.next() * 0.6;
       if (m.cutting) score += 0.8;
       if (m.screen?.phase === 'read' && m.screen.read !== 'clear') score += 1.3;
+      // A lob goes to the man it can be an alley-oop for.
+      if (lob && this.planOop(a, m, hand)) score += 3.5;
       if (stickDir) {
         const vx = (m.pos.x - a.pos.x) / d;
         const vz = (m.pos.z - a.pos.z) / d;
@@ -2417,6 +2547,12 @@ export class Match {
     }
     if (act.type === 'steal' && act.t >= 0.15 && act.t - dt < 0.15) this.resolveSteal(a, mods);
     if (act.type === 'fake' && this.holder === a && act.t >= act.releaseAt && act.t - dt < act.releaseAt) this.resolveFake(a, mods);
+    if (act.type === 'dunk' && act.oop && !act.oopMissed && act.dunk && this.holder !== a && act.t > (act.dunk.tCatch ?? 0) + 0.12) {
+      // The lob never got to him: no slam, no hang, straight back down.
+      act.oopMissed = true;
+      cancelHang(act.dunk);
+      act.dur = act.dunk.tEnd;
+    }
     if (act.t >= act.dur) {
       const followUp = act.type === 'fake' && act.bit && this.holder === a && (!this.isCtl(a) || this.autopilot);
       act.type = 'none';
@@ -2566,6 +2702,7 @@ export class Match {
     if (type === 'dunk') {
       const plan = a.action.dunk;
       this.ball.shot.dunk = true;
+      this.ball.shot.oop = !!a.action.oop;
       if (plan) {
         // Slam: thrown straight down from the hand, through the middle of the rim. A miss is
         // hammered onto the front of the rim and kicks out.
@@ -2634,36 +2771,189 @@ export class Match {
     this.holder = null;
     const hand = a.char.handWorld(this.tmp);
     this.ball.pos.set(hand.x, Math.max(1.2, hand.y), hand.z);
-    const d = hdist(a.pos, target.pos);
-    // Lead the receiver: solve where they will be when a pass thrown at this speed gets there.
-    const speed = style === 'lob' ? 9 : style === 'bounce' ? 10.5 : 13;
-    const meet = interceptTime(this.ball.pos, target.pos, target.vel, speed);
-    const flight = style === 'lob' ? clamp(0.6 + (meet * speed) / 15, 0.75, 1.5) : clamp(meet, 0.25, 1.3);
-    const lead = this.tmp2.copy(target.pos).addScaledVector(target.vel, flight);
-    lead.x = clamp(lead.x, -HALF_L + 0.3, HALF_L - 0.3);
-    lead.z = clamp(lead.z, -HALF_W + 0.3, HALF_W - 0.3);
-    lead.y = style === 'lob' ? 2.1 : 1.35;
     // Bad pass chance.
     const disruption = mods ? (a.team === 0 ? mods.oppSteal : mods.userSteal) : 1;
     const pBad = clamp(0.025 * (80 / a.def.ratings.pass) * disruption, 0.005, 0.6);
-    if (this.rng.chance(pBad)) {
-      lead.x += this.rng.float(-2.5, 2.5);
-      lead.z += this.rng.float(-2.5, 2.5);
+    // A lob to a man going to the rim: an alley-oop, thrown up to where he will catch it above the iron.
+    const oop = style === 'lob' ? this.planOop(a, target, this.ball.pos) : null;
+    let to: THREE.Vector3;
+    let flight: number;
+    if (oop) {
+      to = oop.catchPt.clone();
+      flight = oop.flight;
+      if (this.rng.chance(pBad * 1.8)) {
+        // Overthrown or short: he goes up for it all the same.
+        to.x += this.rng.float(-1.2, 1.2);
+        to.z += this.rng.float(-1.2, 1.2);
+        to.y += this.rng.float(-0.2, 0.7);
+      }
+      target.oop = oop;
+      this.ball.launchTo(to, flight);
+    } else {
+      // Lead the receiver: solve where he will be when a pass thrown at this speed gets there.
+      const speed = style === 'lob' ? 9 : style === 'bounce' ? 10.5 : 13;
+      const meet = interceptTime(this.ball.pos, target.pos, target.vel, speed);
+      flight = style === 'lob' ? clamp(0.6 + (meet * speed) / 15, 0.75, 1.5) : clamp(meet, 0.25, 1.3);
+      to = target.pos.clone().addScaledVector(target.vel, flight);
+      to.x = clamp(to.x, -HALF_L + 0.3, HALF_L - 0.3);
+      to.z = clamp(to.z, -HALF_W + 0.3, HALF_W - 0.3);
+      // Chest high; a lob comes down to his raised hands.
+      to.y = style === 'lob' ? Math.min(2.1, J_SHOULDER * target.def.height + 0.45) : 1.35;
+      if (this.rng.chance(pBad)) {
+        to.x += this.rng.float(-2.5, 2.5);
+        to.z += this.rng.float(-2.5, 2.5);
+      }
+      if (style === 'bounce') {
+        // Aim at the floor a little past halfway; the bounce carries it up into the receiver's hands.
+        const fp = this.tmp3.copy(this.ball.pos).lerp(to, 0.58);
+        fp.y = BALL_R;
+        this.ball.launchTo(fp, flight * 0.56);
+      } else this.ball.launchTo(to, flight);
     }
-    if (style === 'bounce') {
-      // Aim at the floor a little past halfway; the bounce carries it up into the receiver's hands.
-      const fp = this.tmp3.copy(this.ball.pos).lerp(lead, 0.58);
-      fp.y = BALL_R;
-      this.ball.launchTo(fp, flight * 0.56);
-    } else this.ball.launchTo(lead, flight);
     this.ball.mode = 'pass';
     this.touch(a);
-    this.ball.pass = { fromTeam: a.team, fromIndex: a.slot, toIndex: target.slot, launchedAt: this.time, style, flight };
+    this.ball.pass = { fromTeam: a.team, fromIndex: a.slot, toIndex: target.slot, launchedAt: this.time, style, flight, to, arrive: this.time + flight, oop: !!oop };
     this.lastPasser = a;
     this.lastPassTime = this.time;
     this.possession = a.team;
     // The throw-in is away: play is live, the clocks start when it is touched.
     if (this.phase === 'inbound') this.phase = 'live';
+  }
+
+  /**
+   * Can a lob to `m` be an alley-oop? He has to be going to the rim (cutting, rolling, or already
+   * under it), able to dunk, and able to get to a takeoff spot in time for a lob that still looks
+   * like one. Then: plan the dunk from that spot, find where his hands will be on the way up, and
+   * time the lob to get there exactly then. Null when it can't be done (thrown too early, he is
+   * standing out on the floor, he can't dunk): a plain lob.
+   */
+  private planOop(passer: Athlete, m: Athlete, from: THREE.Vector3, strict = false): OopPlan | null {
+    if (this.phase !== 'live' && this.phase !== 'inbound') return null;
+    if (!m.onCourt || m.team !== passer.team || m.def.ratings.dunk < 62 || m.screen?.phase === 'set') return null;
+    if (m.action.type !== 'none' && m.action.type !== 'catch') return null;
+    const rim = this.basket(m.team, this.tmpM);
+    const dx = rim.x - m.pos.x;
+    const dz = rim.z - m.pos.z;
+    const dR = Math.hypot(dx, dz);
+    // In front of the rim (not under or behind the board), and within a few strides of it.
+    if (dR < 1.1 || dR > 9 || this.attackDir(m.team) * dx < 0.5) return null;
+    const ux = dx / dR;
+    const uz = dz / dR;
+    const toward = m.vel.x * ux + m.vel.z * uz;
+    const near = dR < 3.3;
+    if (!near && toward < 1.8 && !m.cutting) return null;
+    // (The AI only throws it to a man actually running at the rim.)
+    if (strict && (toward < 2.6 || dR < 2.6)) return null;
+    const vTop = SPRINT_SPEED * (0.8 + (m.def.ratings.speed / 100) * 0.35);
+    const vRun = clamp(Math.max(toward, 0.85 * vTop), 3.5, vTop);
+    const d0 = clamp(1.55 + 0.1 * vRun, 1.7, 2.3);
+    const run = Math.max(0, dR - d0);
+    const start = new THREE.Vector3(m.pos.x + ux * run, 0, m.pos.z + uz * run);
+    const seed = (Math.sin(this.time * 77.31 + m.slot * 9.7 + m.team * 3.1) * 43758.5453) % 1;
+    const plan = (v: number) =>
+      planDunk({
+        pos: start,
+        vel: new THREE.Vector3(ux * v, 0, uz * v),
+        yaw: Math.atan2(ux, uz),
+        h: m.def.height,
+        ballHand: m.ballHand,
+        rating: m.def.ratings.dunk,
+        rim: new THREE.Vector3(rim.x, RIM_H, rim.z),
+        attack: this.attackDir(m.team),
+        defender: null,
+        ball: start,
+        seed: Math.abs(seed),
+        force: this.dunkForce,
+        oop: true,
+      });
+    let p = plan(run > 0.3 ? vRun : 0.5);
+    const tRun = run / vRun;
+    const L = Math.hypot(p.bPre.x - from.x, p.bPre.z - from.z);
+    // A lob has to hang a little; much over 1.45 s and he has to wait for it (the passer threw it early).
+    const fMin = clamp(0.55 + L * 0.05, 0.7, 1.05);
+    const fMax = 1.45;
+    let flight = tRun + p.tCatch!;
+    if (flight > fMax) return null;
+    if (flight < fMin) {
+      // He is there early: he eases up on the run (or waits under it) and goes when it's time.
+      flight = fMin;
+      const v = run > 0.3 ? run / Math.max(0.15, flight - p.tCatch!) : 0.5;
+      p = plan(clamp(v, 0.5, vRun));
+    }
+    const f = evalDunk(p, p.tCatch!, newDunkFrame());
+    return { plan: p, start, startAt: this.time + flight - p.tCatch!, catchPt: f.ballPt.clone(), arriveAt: this.time + flight, flight };
+  }
+
+  /**
+   * The alley-oop run: get to the takeoff spot right on time (easing up if early), then go up. False
+   * once he has left the floor (the dunk drives him from there) or the lob is gone.
+   */
+  private oopRun(a: Athlete, dt: number): boolean {
+    const o = a.oop!;
+    const b = this.ball;
+    if (!(b.mode === 'pass' && b.pass?.oop && b.pass.fromTeam === a.team && b.pass.toIndex === a.slot) || (this.phase !== 'live' && this.phase !== 'inbound')) {
+      a.oop = null;
+      return false;
+    }
+    if (this.time >= o.startAt) {
+      this.startOop(a, o);
+      return false;
+    }
+    const rem = o.startAt - this.time;
+    const dx = o.start.x - a.pos.x;
+    const dz = o.start.z - a.pos.z;
+    const d = Math.hypot(dx, dz);
+    const v = d > 0.03 ? Math.min(d / Math.max(rem, dt), SPRINT_SPEED * 1.1) : 0;
+    const want = this.tmpM.set(d > 0.03 ? (dx / d) * v : 0, 0, d > 0.03 ? (dz / d) * v : 0);
+    a.vel.lerp(want, Math.min(1, dt * 12));
+    const rim = this.basket(a.team, this.tmpR);
+    a.facing = d > 0.25 && v > 0.8 ? Math.atan2(a.vel.x, a.vel.z) : Math.atan2(rim.x - a.pos.x, rim.z - a.pos.z);
+    a.sprint = true;
+    a.target.copy(o.start);
+    return true;
+  }
+
+  /** Off the floor for the lob (no ball yet: it is caught on the way up, see updateBall). */
+  private startOop(a: Athlete, o: OopPlan) {
+    let plan = o.plan;
+    if (hdist(a.pos, plan.start) > 0.6) {
+      // Knocked off his line on the way: go up from where he is (the lob may well sail past).
+      const b = this.basket(a.team, this.tmpM);
+      plan = planDunk({
+        pos: a.pos,
+        vel: a.vel,
+        yaw: a.yaw,
+        h: a.def.height,
+        ballHand: a.ballHand,
+        rating: a.def.ratings.dunk,
+        rim: new THREE.Vector3(b.x, RIM_H, b.z),
+        attack: this.attackDir(a.team),
+        defender: null,
+        ball: a.pos,
+        seed: 0.37,
+        force: this.dunkForce,
+        oop: true,
+      });
+    } else {
+      plan.start.set(a.pos.x, 0, a.pos.z);
+      plan.yaw0 = a.yaw;
+    }
+    if (a.move) this.endMove(a);
+    a.oop = null;
+    a.screen = null;
+    a.action = { type: 'dunk', t: Math.max(0, this.time - o.startAt), dur: plan.tEnd, releaseAt: plan.tRel, released: true, quality: this.isCtl(a) && !this.autopilot ? 0.7 : clamp(0.7 + this.rng.gauss() * 0.15, 0.2, 1), dunk: plan, oop: true };
+    a.dunkFrame = a.dunkFrame ?? newDunkFrame();
+    a.char.setState('dunk');
+    a.facing = a.yaw;
+  }
+
+  /** The lob is in his hands in the air: the dunk carries on with the ball. */
+  private catchOop(a: Athlete) {
+    this.giveBall(a);
+    this.lastPassTime = this.time;
+    this.events.push({ type: 'tip', team: a.team, text: 'ALLEY-OOP!' });
+    this.crowdLevel = Math.max(this.crowdLevel, 0.7);
+    this.pickControlled();
   }
 
   /**
@@ -2720,7 +3010,7 @@ export class Match {
       disruption,
       noise: () => this.rng.gauss(),
     });
-    const held = this.dribbleDead(h) || h.action.type === 'catch' || h.action.type === 'fake';
+    const held = this.dribbleDead(h) || this.gathered === h || h.action.type === 'catch' || h.action.type === 'fake';
     const inHand = held || h.char.ballInHand;
     let result: 'steal' | 'poke' | 'foul' | 'miss' | 'nothing' = 'miss';
     if (c.kind === 'body') {
@@ -2754,7 +3044,8 @@ export class Match {
       this.events.push({ type: 'steal', team: a.team, text: `${a.def.last.toUpperCase()} PICKS THE POCKET!`, athlete: a });
       h.char.setState('idle');
       this.giveBall(a);
-      a.action.type = 'none';
+      a.action = { type: 'catch', t: 0, dur: 0.3, releaseAt: 0, released: true, quality: 0 };
+      a.char.setState('catch');
       this.shotClock = 24;
       this.defenseTouch(a);
       this.crowdLevel = 0.7;
@@ -2825,6 +3116,7 @@ export class Match {
       a.move = null;
       a.breakout = false;
       a.oobPush = 0;
+      a.oop = null;
       if (a.action.type !== 'none' && a.action.type !== 'dunk') a.action.type = 'none';
       a.reactAt = this.time + this.rng.float(0.1, 0.5);
     }
@@ -3089,6 +3381,19 @@ export class Match {
       a.pos.set(f.root.x, 0, f.root.z);
       a.facing = a.yaw = f.yaw;
       return;
+    }
+    if (a.oop) {
+      // Alley-oop run-up: on rails to the takeoff spot, on time.
+      if (this.oopRun(a, dt)) {
+        a.pos.addScaledVector(a.vel, dt);
+        this.clampInside(a);
+        a.pos.y = 0;
+        return;
+      }
+      if (a.action.type === 'dunk') {
+        this.moveAthlete(a, dt);
+        return;
+      }
     }
     const userDriven = this.isUserDriven(a);
     const frozen = act === 'shoot' || act === 'fake' || act === 'block' || act === 'steal' || act === 'pass' || this.dribbleDead(a);
@@ -3422,7 +3727,7 @@ export class Match {
       if (this.phase === 'end') {
         // keep celebrate/dejected
       } else if (a.screen?.phase === 'set') c.setState('screen');
-      else if (this.holder === a) c.setState(live && this.pickedUp !== a ? 'dribble' : 'idleBall');
+      else if (this.holder === a) c.setState(live && this.pickedUp !== a && this.gathered !== a ? 'dribble' : 'idleBall');
       else if (a.team !== this.possession && (live || this.phase === 'inbound') && speed < 2.6 && hdist(a.pos, this.holder ? this.holder.pos : this.ball.pos) < 4) c.setState('defense');
       else if (speed > 0.6) c.setState('run');
       else c.setState('idle');
@@ -3475,6 +3780,9 @@ export class Match {
       c.update(dt, 0);
       return;
     }
+    // A ball coming to him: turn to it, bend down for a low one, and get the hands out to it.
+    c.stoop = 0;
+    const recv = this.holder !== a && this.receiveTarget(a, c.holdBall);
     let diff = a.facing - a.yaw;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // A turnaround spins round to the rim through the rise (slower than a normal turn), then squares up.
@@ -3482,11 +3790,58 @@ export class Match {
     a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : diff * Math.min(1, dt * 12);
     c.root.rotation.y = a.yaw + spinOffset;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
-    c.dribbling = this.holder === a && live && act === 'none' && !(m && m.from !== m.to);
+    c.dribbling = this.holder === a && live && act === 'none' && this.gathered !== a && !(m && m.from !== m.to);
     // Ball held in both hands: put it where it belongs for the pose; the palms go onto it.
     const grip = this.holder === a ? this.holdPoint(a, c.holdBall) : null;
-    c.hold = grip === null ? null : { ball: c.holdBall, shoot: grip };
+    c.hold = grip !== null ? { ball: c.holdBall, shoot: grip } : recv ? { ball: c.holdBall, shoot: 0 } : null;
     c.update(dt, speed01);
+  }
+
+  /**
+   * Hands out for a ball on its way to him (a pass, or a loose ball he is on): turns him to it, bends
+   * him down for a low one, and puts in `out` where the hands go: on the ball once it is in reach,
+   * else as far toward it as they get. False when he isn't about to receive it.
+   */
+  private receiveTarget(a: Athlete, out: THREE.Vector3): boolean {
+    const b = this.ball;
+    if (this.holder || !a.onCourt) return false;
+    const act = a.action.type;
+    if (act !== 'none' && act !== 'catch' && act !== 'block' && act !== 'steal') return false;
+    if (b.mode === 'pass' && b.pass) {
+      const receiver = this.athletes[this.athleteIndex(b.pass.fromTeam as 0 | 1, b.pass.toIndex)];
+      if (a.oop) return false;
+      if (receiver !== a && hdist(a.pos, b.pos) > 1.4) return false;
+    } else if (b.mode === 'loose' && this.phase === 'live') {
+      if (hdist(a.pos, b.pos) > 1.9) return false;
+    } else return false;
+    const h = a.def.height;
+    const c = catchCentre(a.pos, a.yaw, h, a.char.airHeight, a.char.stoopNow, this.tmpR);
+    const R = catchRadius(h);
+    const dx = b.pos.x - c.x;
+    const dy = b.pos.y - c.y;
+    const dz = b.pos.z - c.z;
+    const dist = Math.max(1e-3, Math.hypot(dx, dy, dz));
+    const closing = -(b.vel.x * dx + b.vel.y * dy + b.vel.z * dz) / dist;
+    const tIn = closing > 0.5 ? (dist - R) / closing : dist < R + 0.6 ? 0 : 9;
+    if (tIn > 0.32) return false;
+    // Square up to it.
+    a.facing = Math.atan2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
+    if (hdist(a.pos, b.pos) < 1.7) a.char.stoop = stoopFor(h, b.pos.y);
+    // Not until it is in front of him (he is still turning).
+    if (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw) < 0) return false;
+    // Hands ready out in front toward it first, reaching out to it in the last instant.
+    const ext = clamp(1 - (tIn - 0.06) / 0.22, 0.6, 1);
+    const k = Math.min(1, ((R - 0.03) * ext) / dist);
+    out.set(c.x + dx * k, c.y + dy * k, c.z + dz * k);
+    return true;
+  }
+
+  /** The ball is in his hands' reach (see inCatchReach), and he is free to take it. */
+  private canCatch(a: Athlete, slack: number): boolean {
+    const act = a.action.type;
+    if (act !== 'none' && act !== 'catch' && act !== 'block' && act !== 'steal') return false;
+    if (a.oop) return false;
+    return inCatchReach(a.pos, a.yaw, a.def.height, a.char.airHeight, a.char.stoopNow, this.ball.pos, slack, this.ball.vel);
   }
 
   /**
@@ -3525,7 +3880,16 @@ export class Match {
       put(0.4 + 0.2 * push, 0, 0.64 * H);
       return 0;
     }
-    if ((act === 'none' || act === 'catch') && (this.phase !== 'live' || this.pickedUp === a)) {
+    if (act === 'catch' && a.catchFrom) {
+      // Just caught: from where the hands met it, pulled in to the chest.
+      const u = clamp(a.action.t / Math.max(0.01, a.action.dur), 0, 1);
+      const k = u * u * (3 - 2 * u);
+      const cf = a.catchFrom;
+      put(0.4, a.ballHand * 0.07, 0.56 * H);
+      out.set(lerp(a.pos.x + cf.x, out.x, k), lerp(cf.y, out.y, k), lerp(a.pos.z + cf.z, out.z, k));
+      return 0;
+    }
+    if ((act === 'none' || act === 'catch') && (this.phase !== 'live' || this.pickedUp === a || this.gathered === a)) {
       // Holding it (throw-in, free throw, a picked-up dribble): triple threat, at the stomach on the ball side.
       put(0.4, a.ballHand * 0.07, 0.56 * H);
       return 0;
@@ -3592,7 +3956,11 @@ export class Match {
       const a = this.holder;
       const act = a.action.type;
       if (act === 'dunk' && a.action.dunk && a.dunkFrame) {
+        // (An alley-oop: from where it met his hands, settled into them over a few frames.)
+        const from = this.tmpM.copy(b.pos);
         dunkBallPos(a.char, a.dunkFrame, a.action.dunk, b.pos, dt);
+        const k = (this.time - a.lastCatch) / 0.1;
+        if (a.action.oop && k < 1) b.pos.lerp(from, 1 - Math.max(0, k));
       } else if (a.char.hold) {
         // In both hands (pump fake, jumper, pass, triple threat, throw-in): the palms are on it.
         b.pos.copy(a.char.hold.ball);
@@ -3609,59 +3977,56 @@ export class Match {
     if (!live && this.phase !== 'end' && this.phase !== 'freethrow') return;
     // Catch / intercept / rebound.
     if (b.mode === 'pass' && b.pass) {
-      const receiver = this.athletes[this.athleteIndex(b.pass.fromTeam as 0 | 1, b.pass.toIndex)];
+      const pass = b.pass;
+      const receiver = this.athletes[this.athleteIndex(pass.fromTeam as 0 | 1, pass.toIndex)];
+      const since = this.time - pass.launchedAt;
+      // Alley-oop: it meets his hands in the air on the way up.
+      const ra = receiver?.action;
+      if (receiver && ra?.type === 'dunk' && ra.oop && ra.dunk && receiver.dunkFrame && ra.t < ra.dunk.tRel - 0.03 && b.pos.distanceTo(receiver.dunkFrame.ballPt) < 0.42) {
+        this.catchOop(receiver);
+        return;
+      }
       for (const o of this.athletes) {
-        if (!o.onCourt || o.team === b.pass.fromTeam) continue;
-        const d = hdist(o.pos, b.pos);
-        if (d < 0.85 && b.pos.y < 2.3 && this.time - b.pass.launchedAt > 0.08) {
-          const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
-          const styleK = b.pass.style === 'bounce' ? 0.55 : b.pass.style === 'lob' ? 0.6 : 1;
-          const rate = 0.55 * (o.def.ratings.steal / 80) * disruption * styleK * (o.action.type === 'steal' ? 3 : 1);
-          if (d < 0.6 && this.rng.chance(1 - Math.exp(-rate * 1.4 * dt))) {
-            // Tipped, not caught: the pass is deflected and now belongs to nobody.
-            b.vel.set(b.vel.x * -0.25 + this.rng.float(-2.5, 2.5), Math.abs(b.vel.y) * 0.4 + 1.2, b.vel.z * -0.25 + this.rng.float(-2.5, 2.5));
-            b.mode = 'loose';
-            b.pass = null;
-            this.defenseTouch(o);
-            this.events.push({ type: 'tip', team: o.team, text: `DEFLECTED BY ${o.def.last.toUpperCase()}` });
-            return;
-          }
-          if (this.rng.chance(1 - Math.exp(-rate * dt))) {
-            o.stats.stl++;
-            if (this.lastPasser) this.lastPasser.stats.to++;
-            this.events.push({ type: 'steal', team: o.team, text: `${o.def.last.toUpperCase()} JUMPS THE LANE!`, athlete: o });
-            this.giveBall(o);
-            this.shotClock = 24;
-            this.crowdLevel = 0.7;
-            audio.cheer(0.5);
-            this.pickControlled();
-            return;
-          }
+        if (!o.onCourt || o.team === pass.fromTeam || since < 0.08) continue;
+        // Only a pass that comes through his hands' reach (a defender in the air for it has more).
+        if (!this.canCatch(o, o.action.type === 'block' ? 0.15 : 0.05)) continue;
+        const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
+        const styleK = pass.style === 'bounce' ? 0.55 : pass.style === 'lob' ? 0.6 : 1;
+        const rate = 0.55 * (o.def.ratings.steal / 80) * disruption * styleK * (o.action.type === 'steal' || o.action.type === 'block' ? 3 : 1);
+        if (this.rng.chance(1 - Math.exp(-rate * 1.4 * dt))) {
+          // Tipped, not caught: the pass is deflected and now belongs to nobody.
+          b.vel.set(b.vel.x * -0.25 + this.rng.float(-2.5, 2.5), Math.abs(b.vel.y) * 0.4 + 1.2, b.vel.z * -0.25 + this.rng.float(-2.5, 2.5));
+          b.mode = 'loose';
+          b.pass = null;
+          this.defenseTouch(o);
+          this.events.push({ type: 'tip', team: o.team, text: `DEFLECTED BY ${o.def.last.toUpperCase()}` });
+          return;
+        }
+        if (this.rng.chance(1 - Math.exp(-rate * dt))) {
+          o.stats.stl++;
+          if (this.lastPasser) this.lastPasser.stats.to++;
+          this.events.push({ type: 'steal', team: o.team, text: `${o.def.last.toUpperCase()} JUMPS THE LANE!`, athlete: o });
+          this.catchBall(o);
+          this.shotClock = 24;
+          this.crowdLevel = 0.7;
+          audio.cheer(0.5);
+          return;
         }
       }
-      // A good pass keeps leading the receiver as they move (a gentle correction, never a curveball).
-      if (receiver && b.pass.style !== 'bounce') {
-        const left = Math.max(0.1, (b.pass.flight ?? 0.6) - (this.time - b.pass.launchedAt));
-        const wantX = (receiver.pos.x + receiver.vel.x * left - b.pos.x) / left;
-        const wantZ = (receiver.pos.z + receiver.vel.z * left - b.pos.z) / left;
-        const maxDv = 7 * dt;
-        b.vel.x += clamp(wantX - b.vel.x, -maxDv, maxDv);
-        b.vel.z += clamp(wantZ - b.vel.z, -maxDv, maxDv);
-      }
-      // The user's player gets 2K-style catch assist: a little more reach on passes meant for them.
-      const reach = receiver && this.userOf(receiver) ? 1.45 : 1.0;
-      if (receiver && hdist(receiver.pos, b.pos) < reach && b.pos.y < (reach > 1 ? 2.8 : 2.5) && this.time - b.pass.launchedAt > 0.1) {
+      // (No steering: a pass flies its arc. The receiver moves to meet it and catches it where his
+      // hands can get to it; the user's player gets a little extra reach.)
+      if (receiver && since > 0.1 && this.canCatch(receiver, this.userOf(receiver) ? 0.2 : 0.06)) {
         this.catchBall(receiver);
         return;
       }
       // Any teammate can also catch a stray pass.
-      for (const m of this.onCourt(b.pass.fromTeam as 0 | 1)) {
-        if (m !== receiver && m.slot !== b.pass.fromIndex && hdist(m.pos, b.pos) < 0.8 && b.pos.y < 2.3 && this.time - b.pass.launchedAt > 0.25) {
+      for (const m of this.onCourt(pass.fromTeam as 0 | 1)) {
+        if (m !== receiver && m.slot !== pass.fromIndex && since > 0.25 && this.canCatch(m, 0)) {
           this.catchBall(m);
           return;
         }
       }
-      if (b.pos.y <= BALL_R + 0.02 && this.time - b.pass.launchedAt > 1.2) {
+      if (b.pos.y <= BALL_R + 0.02 && since > 1.2) {
         b.mode = 'loose';
         b.pass = null;
       }
@@ -3688,14 +4053,12 @@ export class Match {
         this.outOfBounds();
         return;
       }
-      // Grab.
-      // Reach depends on size and on jumping for it; the user's player gets a little catch assist.
+      // Grab: the ball has to come into his hands' reach (bent down for a low one, up in the air for a
+      // high one); the user's player gets a little catch assist.
       const userList = this.opts.userControlled && !this.autopilot ? this.users.map((u) => u.athlete).filter((x): x is Athlete => !!x) : [];
       const isU = (x: Athlete) => userList.includes(x);
-      const reachOf = (x: Athlete) => 0.72 + Math.max(0, x.def.height - 1.9) * 0.9 + (x.action.type === 'block' ? 0.3 : 0) + (isU(x) ? 0.35 : 0);
-      const topOf = (x: Athlete) => 2.35 + (x.def.height - 2.0) * 0.6 + (x.action.type === 'block' ? 0.55 : 0) + (isU(x) ? 0.15 : 0);
       // (A player still in the air or hanging on the rim after a dunk can't take it.)
-      const list = this.athletes.filter((x) => x.onCourt && x.action.type !== 'dunk' && hdist(x.pos, b.pos) < reachOf(x) && b.pos.y < topOf(x));
+      const list = this.athletes.filter((x) => x.onCourt && x.action.type !== 'dunk' && this.canCatch(x, isU(x) ? 0.22 : 0.05));
       // The user's player gets first claim when the ball is in reach; then nearest first.
       list.sort((x, y) => (isU(x) !== isU(y) ? (isU(x) ? -1 : 1) : hdist(x.pos, b.pos) - hdist(y.pos, b.pos)));
       for (const x of list) {
@@ -3791,7 +4154,7 @@ export class Match {
       this.lastPasser.stats.ast++;
       this.events.push({ type: 'assist', team, text: `${this.lastPasser.def.last.toUpperCase()} WITH THE DIME`, athlete: this.lastPasser });
     }
-    const tag = s.dunk ? 'SLAMS IT HOME' : s.value === 3 ? 'FROM DOWNTOWN!' : s.touchedRim ? 'GETS THE ROLL' : 'SWISH';
+    const tag = s.oop ? 'ALLEY-OOP SLAM!' : s.dunk ? 'SLAMS IT HOME' : s.value === 3 ? 'FROM DOWNTOWN!' : s.touchedRim ? 'GETS THE ROLL' : 'SWISH';
     this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} ${tag}`, points: s.value, athlete: shooter });
     this.crowdLevel = team === this.opts.homeIndex ? 0.9 : 0.5;
     audio.cheer(team === this.opts.homeIndex ? 0.9 : 0.4);

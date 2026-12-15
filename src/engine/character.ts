@@ -202,6 +202,16 @@ export class Character {
   twist = 0;
   /** Extra hip drop in metres (negative = lower). */
   crouch = 0;
+  /**
+   * 0..1 bending down for a low ball (set by the match each frame): knees and waist bend so the hands
+   * get to a ball at the knees or on the floor. Eased in and out here.
+   */
+  stoop = 0;
+  private stoopCur = 0;
+  /** How far down the body is bent right now (see `stoop`). */
+  get stoopNow() {
+    return this.stoopCur;
+  }
   /** -1 runs the stride cycle backwards, for backpedalling. */
   strideDir: 1 | -1 = 1;
   /** In-game dunk pose channels and hand goals (the match sets these each frame while dunking). */
@@ -364,6 +374,19 @@ export class Character {
     target.bones.spine[2] -= this.lean * 0.3;
     target.bones.chest[1] += this.twist;
     target.hipsY += this.crouch;
+    this.stoopCur += (this.stoop - this.stoopCur) * Math.min(1, dt * 8);
+    const st = this.stoopCur;
+    if (st > 0.001) {
+      // Get down to it: sit into the knees and fold at the waist, eyes on the ball.
+      const tb = target.bones;
+      tb.spine[0] += 1.15 * st;
+      tb.head[0] -= 0.55 * st;
+      tb.lHip[0] -= 1.2 * st;
+      tb.rHip[0] -= 1.2 * st;
+      tb.lKnee[0] += 1.9 * st;
+      tb.rKnee[0] += 1.9 * st;
+      target.hipsY -= 0.19 * this.h * st;
+    }
     this.kineticPose(target);
     // Quick blend for transitions, snappier when entering explosive actions.
     const rate = this.state === 'freestyle' ? 22 : this.state === 'shoot' || this.state === 'fake' || this.state === 'dunk' || this.state === 'layup' || this.state === 'pass' || this.state === 'block' ? 20 : 12;
