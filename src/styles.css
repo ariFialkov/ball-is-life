@@ -263,6 +263,8 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .hud-team.away .score { margin-left: 0; margin-right: auto; text-align: left; }
 .hud-team .poss { position: absolute; bottom: -7px; left: 50%; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 7px solid var(--gold); opacity: 0; transition: opacity 0.2s; }
 .hud-team .poss.on { opacity: 1; }
+.hud-team .bonus { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); padding: 1px 5px; border-radius: 2px; font-style: normal; font-weight: 900; font-size: 9px; letter-spacing: 0.1em; line-height: 1.2; color: #05060c; background: var(--gold); box-shadow: 0 2px 6px rgba(0,0,0,0.5); opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.hud-team .bonus.on { opacity: 1; }
 .hud-clock { display: grid; grid-template-columns: auto auto; grid-template-rows: 1fr 1fr; align-items: center; column-gap: 8px; padding: 0 12px; background: #05060c; transform: none; }
 .hud-clock .clock { grid-row: 1 / 3; grid-column: 2; font-weight: 900; font-style: italic; font-size: clamp(20px, 3.8vh, 32px); line-height: 1; color: #fff; }
 .hud-clock .period { grid-column: 1; font-weight: 900; font-size: clamp(11px, 1.8vh, 14px); letter-spacing: 0.1em; color: var(--gold); align-self: end; }
@@ -574,6 +576,8 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .pass-icon.d-xbox.b-a { --kc: #4a9bff; }
 .pass-icon.d-xbox.b-x { --kc: #ff5a5a; }
 .pass-icon.d-xbox.b-y { --kc: #ffd23f; }
+.pass-icon.d-ps.b-b { --kc: #7fa8ff; }
+.pass-icon.d-xbox.b-b { --kc: #3ee35a; }
 .pass-icon.b-pick { --kc: #e8ecf5; }
 .pass-icon.p2 .pi-name { box-shadow: inset 0 -2px 0 #ff3dbb; }
 .pass-icon:active .pi-key { transform: scale(0.92); }

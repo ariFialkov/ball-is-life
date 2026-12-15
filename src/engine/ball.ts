@@ -28,7 +28,9 @@ export class Ball {
     willMake: boolean;
     shooterTeam: number;
     shooterIndex: number;
-    value: 2 | 3;
+    value: 1 | 2 | 3;
+    /** A free throw. */
+    ft?: boolean;
     releasedAt: number;
     scored: boolean;
     touchedRim: boolean;

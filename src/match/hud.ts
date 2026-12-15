@@ -38,6 +38,7 @@ export class Hud {
   private replayEl: HTMLElement;
   private poss0: HTMLElement;
   private poss1: HTMLElement;
+  private bonus: HTMLElement[] = [];
   private toastTimer = 0;
   private bannerTimer = 0;
   private chyronTimer = 0;
@@ -55,9 +56,9 @@ export class Hud {
     this.el.innerHTML = `
       <div class="hud-bug">
         <div class="bug-net"><span>BIL</span><b>27</b></div>
-        <div class="hud-team" style="--c:${t0.colors.primary};--c2:${t0.colors.secondary}">${logo(t0)}<span class="abbr">${t0.abbr}</span><span class="score s0">0</span><i class="poss p0"></i></div>
+        <div class="hud-team" style="--c:${t0.colors.primary};--c2:${t0.colors.secondary}">${logo(t0)}<span class="abbr">${t0.abbr}</span><span class="score s0">0</span><i class="poss p0"></i><i class="bonus b0">BONUS</i></div>
         <div class="hud-clock"><span class="period">Q1</span><span class="clock">12:00</span><span class="shot">24</span></div>
-        <div class="hud-team away" style="--c:${t1.colors.primary};--c2:${t1.colors.secondary}"><i class="poss p1"></i><span class="score s1">0</span><span class="abbr">${t1.abbr}</span>${logo(t1)}</div>
+        <div class="hud-team away" style="--c:${t1.colors.primary};--c2:${t1.colors.secondary}"><i class="poss p1"></i><i class="bonus b1">BONUS</i><span class="score s1">0</span><span class="abbr">${t1.abbr}</span>${logo(t1)}</div>
       </div>
       <div class="hud-strip"></div>
       <button class="hud-pause" aria-label="Pause">II</button>
@@ -125,6 +126,7 @@ export class Hud {
     this.replayEl = q('.hud-replay');
     this.poss0 = q('.p0');
     this.poss1 = q('.p1');
+    this.bonus = [q('.b0'), q('.b1')];
     this.pauseBtn.addEventListener('click', () => this.onPause?.());
     this.stripEl.textContent = ctx.strip;
     this.debugEl.style.display = match.debug ? '' : 'none';
@@ -217,13 +219,16 @@ export class Hud {
     const live = match.phase === 'live' || match.phase === 'inbound';
     this.poss0.classList.toggle('on', live && match.possession === 0);
     this.poss1.classList.toggle('on', live && match.possession === 1);
+    // In the bonus: the other team has used up its fouls this period (every foul is two shots now).
+    this.bonus[0].classList.toggle('on', match.teamFouls[1] >= match.bonusAt);
+    this.bonus[1].classList.toggle('on', match.teamFouls[0] >= match.bonusAt);
     for (const e of events) {
       const t0 = match.opts.teams[0];
       const t1 = match.opts.teams[1];
       const team = e.team === 0 ? t0 : t1;
       const color = team.colors.primary;
-      if (e.type === 'score' || e.type === 'steal' || e.type === 'block' || e.type === 'dunk' || e.type === 'assist' || e.type === 'shotclock' || e.type === 'oob' || e.type === 'tip' || e.type === 'sub' || e.type === 'turnover') {
-        if (e.text) this.toast(e.text, e.type === 'score' || e.type === 'dunk' || e.type === 'steal' || e.type === 'block' ? color : '#fff');
+      if (e.type === 'score' || e.type === 'steal' || e.type === 'block' || e.type === 'dunk' || e.type === 'assist' || e.type === 'shotclock' || e.type === 'oob' || e.type === 'tip' || e.type === 'sub' || e.type === 'turnover' || e.type === 'foul' || e.type === 'ft') {
+        if (e.text) this.toast(e.text, e.type === 'score' || e.type === 'dunk' || e.type === 'steal' || e.type === 'block' ? color : e.type === 'foul' ? '#ffd23f' : '#fff');
       }
       // Lower thirds: the scorer's line, scoring runs, defensive plays.
       if (e.type === 'score' && e.athlete) {
@@ -235,7 +240,7 @@ export class Hud {
           this.run.shown = this.run.pts;
           this.chyron(team, `${team.abbr} ON A ${this.run.pts}-0 RUN`, `${team.city.toUpperCase()} ${team.name.toUpperCase()} · ${match.scores[e.team]}-${match.scores[1 - e.team]}`);
         } else {
-          this.chyron(team, `#${a.def.number} ${a.def.name.toUpperCase()}`, `${st.pts} PTS · ${st.fgm}/${st.fga} FG${st.tpa ? ` · ${st.tpm}/${st.tpa} 3PT` : ''}${st.ast ? ` · ${st.ast} AST` : ''}`);
+          this.chyron(team, `#${a.def.number} ${a.def.name.toUpperCase()}`, `${st.pts} PTS · ${st.fgm}/${st.fga} FG${st.tpa ? ` · ${st.tpm}/${st.tpa} 3PT` : ''}${st.fta ? ` · ${st.ftm}/${st.fta} FT` : ''}${st.ast ? ` · ${st.ast} AST` : ''}`);
         }
       }
       if ((e.type === 'steal' || e.type === 'block') && e.athlete) {
@@ -265,13 +270,19 @@ export class Hud {
     const withBall = match.phase === 'live' && !!match.holder && match.holder === match.controlled;
     const offense = match.possession === 0;
     const names = buttonNames(s);
+    const ft = match.ft;
+    const atLine = !!ft && ft.shooter === match.controlled;
     let hint = '';
     if (match.coop) hint = this.coopHints(match);
     else if (names && match.opts.userControlled && match.controlled) {
       const choosing = !!match.users[0].passIcons;
-      if (choosing) hint = `Press a teammate's button to pass to him · let go of <b>${names.b}</b> to cancel`;
+      const picking = choosing && match.users[0].iconKind === 'pick';
+      if (atLine && ft) hint = `Free throw ${ft.index + 1} of ${ft.total} · hold <b>${names.a}</b> (or pull <b>${names.skill}</b> ${names.skill === 'ARROWS' ? '↓' : 'down'}) and let go at the top`;
+      else if (ft) hint = `Free throws · ${ft.shooter.def.last.toUpperCase()} ${ft.index + 1} of ${ft.total}`;
+      else if (picking) hint = `Press a teammate's button to call him for the screen · let go of <b>${names.pick}</b> to cancel`;
+      else if (choosing) hint = `Press a teammate's button to pass to him · let go of <b>${names.b}</b> to cancel`;
       else if (inbounding) hint = `<b>${names.b}</b> Inbound pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · aim with the stick`;
-      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (pull ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper, tap: fake) · <b>${names.pick}</b> Call screen · <b>${names.sprint}</b> Sprint`;
+      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (pull ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper, tap: fake) · <b>${names.pick}</b> Call screen (hold: choose who) · <b>${names.sprint}</b> Sprint`;
       else if (offense) hint = `<b>${names.b}</b> Call for the ball · <b>${names.pick}</b> Set screen (stand still) · <b>${names.y}</b> Rebound · <b>${names.sprint}</b> Sprint`;
       else hint = `<b>${names.a}</b> Steal · <b>${names.y}</b> Block · <b>${names.b}</b> Switch · <b>${names.sprint}</b> Sprint`;
     }
@@ -296,6 +307,14 @@ export class Hud {
   }
 
   /** Screen position of a world point (null when it is behind the camera). */
+  /** Like `screen`, but a point behind the camera lands on the bottom edge, on its side of the screen. */
+  private screenOrBehind(x: number, y: number, z: number): [number, number] {
+    const p = this.tmp.set(x, y, z).project(this.camera);
+    if (p.z <= 1) return [(p.x * 0.5 + 0.5) * window.innerWidth, (-p.y * 0.5 + 0.5) * window.innerHeight];
+    // Behind: the projection comes out mirrored through the centre.
+    return [(-p.x * 0.5 + 0.5) * window.innerWidth, window.innerHeight * 2];
+  }
+
   private screen(x: number, y: number, z: number): [number, number] | null {
     const p = this.tmp.set(x, y, z).project(this.camera);
     if (p.z > 1) return null;
@@ -364,12 +383,33 @@ export class Hud {
       const st = match.coop ? this.input.players[u.id] : this.input.state;
       const names = buttonNames(st);
       const dev = st.lastDevice === 'gamepad' ? (st.gamepadType === 'ps' ? 'ps' : 'xbox') : names ? 'kb' : 'touch';
+      // Where each badge goes. Off camera it is pinned to the nearest screen edge (it still shows who
+      // is where); badges pinned to the same stretch of edge are spread out so none hides another.
+      const raws = row.map((_, k) => {
+        const a = list[k]?.athlete;
+        return a && a.onCourt ? this.screenOrBehind(a.pos.x, a.def.height + 0.38, a.pos.z) : null;
+      });
+      const spots = raws.map((r) => (r ? ([clamp(r[0], 44, window.innerWidth - 44), clamp(r[1], 84, window.innerHeight - 70)] as [number, number]) : null));
+      const pinned = spots.map((p, k) => ({ p, k })).filter((e) => e.p && (e.p[0] !== raws[e.k]![0] || e.p[1] !== raws[e.k]![1])) as { p: [number, number]; k: number }[];
+      pinned.sort((x, y) => x.p[0] - y.p[0] || x.p[1] - y.p[1]);
+      for (let j = 1; j < pinned.length; j++) {
+        const prev = pinned[j - 1].p;
+        const cur = pinned[j].p;
+        if (Math.abs(cur[1] - prev[1]) < 44 && cur[0] - prev[0] < 70) cur[0] = prev[0] + 70;
+      }
+      // Pushed off the right side: slide that run back left.
+      let maxX = window.innerWidth - 44;
+      for (let j = pinned.length - 1; j >= 0; j--) {
+        const cur = pinned[j].p;
+        if (j < pinned.length - 1 && Math.abs(cur[1] - pinned[j + 1].p[1]) >= 44) maxX = window.innerWidth - 44;
+        if (cur[0] > maxX) cur[0] = maxX;
+        maxX = cur[0] - 70;
+      }
       row.forEach((slot, k) => {
         const ic = list[k];
         const a = ic?.athlete;
-        const raw = a && a.onCourt ? this.screen(a.pos.x, a.def.height + 0.38, a.pos.z) : null;
-        // Off camera: pin the badge to the nearest screen edge (it still shows who is where).
-        const at = raw && ([clamp(raw[0], 44, window.innerWidth - 44), clamp(raw[1], 84, window.innerHeight - 70)] as [number, number]);
+        const raw = raws[k];
+        const at = spots[k];
         if (!ic || !a || !at) {
           if (slot.athlete) {
             slot.el.classList.remove('on');
@@ -403,8 +443,9 @@ export class Hud {
         if (!n || !a) return '';
         const ib = match.inbound;
         let line: string;
-        if (ib && match.phase !== 'live' && ib.manual && a === ib.inbounder) line = `<b>${n.b}</b> Inbound · <b>${n.y}</b> Lob`;
-        else if (u.passIcons) line = `Press a teammate's button · let go of <b>${n.b}</b> to cancel`;
+        if (match.ft && match.ft.shooter === a) line = `Free throw ${match.ft.index + 1} of ${match.ft.total} · hold <b>${n.a}</b>, let go at the top`;
+        else if (ib && match.phase !== 'live' && ib.manual && a === ib.inbounder) line = `<b>${n.b}</b> Inbound · <b>${n.y}</b> Lob`;
+        else if (u.passIcons) line = `Press a teammate's button · let go of <b>${u.iconKind === 'pick' ? n.pick : n.b}</b> to cancel`;
         else if (match.holder === a) line = `<b>${n.a}</b> Shoot (tap: fake) · <b>${n.b}</b> Pass (hold: choose) · <b>${n.y}</b> Lob · <b>${n.skill}</b> Moves`;
         else if (match.possession === 0) line = `<b>${n.b}</b> Call for it · <b>${n.pick}</b> Screen · <b>${n.sprint}</b> Sprint`;
         else line = `<b>${n.a}</b> Steal · <b>${n.y}</b> Block · <b>${n.b}</b> Switch`;

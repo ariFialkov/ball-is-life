@@ -82,11 +82,11 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 | --- | --- | --- | --- | --- |
 | Move | WASD | Left stick | Left stick | Left stick |
 | Sprint | Shift | R2 | RT | SPRINT (hold) |
-| Shoot (hold, release in the green; tap = pump fake) / Steal on D | Space / J | Square | X | SHOOT / STEAL |
+| Shoot (hold, release in the green; tap = pump fake) / Reach for a steal on D | Space / J | Square | X | SHOOT / STEAL |
 | Pass (hold = choose the receiver) / Switch on D / Call for the ball off it | E / K | Cross | A | PASS / SWITCH / CALL |
 | Bounce pass | Q / L | Circle | B | |
 | Lob pass / Block on D / Rebound off the ball | R / I | Triangle | Y | LOB / BLOCK / JUMP |
-| Call a screen (with the ball) / Set a screen (off it, standing still) | F | L1 | LB | SCREEN |
+| Call a screen (with the ball; hold = choose the screener) / Set a screen (off it, standing still) | F | L1 | LB | SCREEN |
 | Dribble moves (skill stick) | Arrow keys | Right stick | Right stick | Swipe on the right side |
 | Skill-stick jumper (hold down, flick up to release) | Hold ↓, then ↑ (or let go) | Right stick | Right stick | Swipe down and hold, swipe up (or lift) |
 | Skill-stick pump fake (quick pull down and release) | Tap ↓ | Right stick | Right stick | Quick swipe down |
@@ -110,7 +110,16 @@ Dribble moves are read relative to the way the ball handler faces:
 | Back-diagonal, toward the ball | Behind the back |
 | Straight back | Step-back |
 
-The ball really changes hands: crossovers bounce in front, between-the-legs under the body and behind-the-back behind it, and the handler also switches hands on their own when driving to the other side. Chained moves are more likely to freeze a defender; a defender reaching from the ball side gets more steals than one reaching across the body.
+The ball really changes hands: crossovers bounce in front, between-the-legs under the body and behind-the-back behind it, and the handler also switches hands on their own when driving to the other side. Chained moves are more likely to freeze a defender.
+
+**Steals and reach-in fouls.** A steal is a reach: the defender's hand goes for where the ball is, and what it meets first decides it.
+- **The ball**: a steal or a poke loose, if the handler doesn't keep it. Best when the ball is out on your side of him, on a crossover or hesitation in front, or on its way to or from the floor.
+- **His body or arm** on the way (the ball on his far side, shielded behind him, reaching from behind, or slapping at it while it is still in his hand or held in both hands): a **reach-in foul**.
+- **Nothing** (out of reach, or a quick handler moved it): you lunge at air and are a step behind for a beat.
+
+The aim gets worse against a handler at full speed, for a poor thief, and with every reach in quick succession; a defender hacking away also starts drawing whistles even on the ones that get ball. So mashing steal mostly gives up fouls and blow-bys; a well-timed reach when the ball is exposed wins it about half the time. The AI reads the dribble and reaches when the ball is there to take.
+
+**Fouls and free throws.** A reach-in is the only foul in the game. Each one counts as a team foul for the period; until the bonus, the fouled team takes it out of bounds from the side (the shot clock goes back up to 14 if it was lower). From the bonus (the 3rd team foul in a period with 2- or 3-minute quarters, the 2nd with 1-minute quarters, the 5th in long ones) every foul is **two free throws**, and the scorebug shows BONUS by the team shooting them. At the line everyone lines up on the lane and behind the arc, the shooter gets the ball, and you shoot it like a jumper on the shot meter: hold Shoot (or pull the skill stick down) and let go at the top. A green always goes in; otherwise the make chance is the shooter's own number (around 70% for a 60 shooter, into the 90s for the best) scaled by your timing. After a made last free throw the other team inbounds; a miss is a live rebound. The AI shoots its own free throws.
 
 **Shot meter.** Holding Shoot on a jumper brings up a slim meter beside the shooter that fills while you hold. The bright band is that shot's green window (the meter and the release use the same maths), the faint band around it is a good release; let go in the band. The meter freezes where you let go and grades the shot: a **green** release flashes the whole meter green, otherwise it reads GOOD, EARLY or LATE. The All-Star 3-Point Contest and the Skills Challenge use the same meter with their own rules.
 
@@ -143,7 +152,7 @@ The shot meter's green band shrinks to match, and a green release is still not a
 
 The whole body is driven kinematically (gather, a ballistic flight timed so the hand arrives over the rim, the slam, the hang, the landing), the arms by IK with the forearm rolled so the palm faces the ball, and the ball is held in the palm(s) the whole way and thrown down from the real hand position (no floating or teleporting). The geometry is built backwards from the release so the arm comes over the front of the rim, never through it; a probe measures every arm segment, the ball and the head against the rim tube on every frame. A missed dunk is hammered off the front iron and kicks out. The Skills Challenge dunk station uses the same dunks. Shooting while moving away from the basket is a **fadeaway**: the shooter leans back and drifts away, which buys separation from a close defender, but it is harder to make and the green window is narrower (skilled AI scorers use it when crowded in the mid-range). On offense the controlled player follows the ball; on defense it auto-switches to the man guarding the ball and can be switched manually.
 
-**Pick and roll.** With the ball, L1 / LB / F calls the nearest big up to set a ball screen on your defender; come off their shoulder and they read it: roll to the rim, pop out for a jumper, or clear the lane (bigs who can finish roll more, shooters pop, a hedge or a switch opens the roll, a crowded paint says pop). Off the ball, standing still, the same button sets a screen yourself; an AI ball handler will use it. Screeners are planted: a defender who runs into one gets hung up, and defenses sometimes switch. AI teams run their own pick and rolls.
+**Pick and roll.** With the ball, tap L1 / LB / F to call the nearest big up to set a ball screen on your defender, or hold it and a button appears over each teammate's head (Square, Circle, Triangle and Cross on PlayStation; X, B, Y and A on Xbox; Space, Q, R and E on the keyboard; on touch the buttons are relabelled with their names and the badges can be tapped): press one to call that player for the screen. Letting go after the badges appear without choosing cancels, and choosing someone else calls off a screen that was already coming. Once the screen is set, come off their shoulder and they read it: roll to the rim, pop out for a jumper, or clear the lane (bigs who can finish roll more, shooters pop, a hedge or a switch opens the roll, a crowded paint says pop). Off the ball, standing still, the same button sets a screen yourself; an AI ball handler will use it. Screeners are planted: a defender who runs into one gets hung up, and defenses sometimes switch. AI teams run their own pick and rolls.
 
 **Passing and rebounding.** Passes lead the receiver: they are aimed where the receiver will be, and keep leading them in flight. Your player gets a little extra reach on passes thrown to them and on rebounds (2K-style catch assist); rebounding reach also grows with height and with Triangle to jump, and a bot you have sealed behind you rarely beats you to the ball.
 
@@ -184,4 +193,4 @@ Bot turns can be watched at speed or skipped (Cross / A / Enter, or the SKIP but
 
 ### Not implemented (yet)
 
-Fouls and free throws, substitutions/fatigue outside career moments, and online multiplayer.
+Fouls other than reach-ins (shooting fouls, blocking/charging, and-ones), fouling out, substitutions/fatigue outside career moments, and online multiplayer.

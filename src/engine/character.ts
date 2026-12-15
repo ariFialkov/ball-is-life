@@ -3,7 +3,7 @@ import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
 import { buildBody, type BuiltBody, type SkeletonBone } from './body.ts';
 import { J } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
-import { dribbleAt, dribbleTiming, type DribbleParams } from './dribble.ts';
+import { dribbleAt, dribbleTiming, type DribbleParams, type DribbleTiming } from './dribble.ts';
 import { kitFontPromise } from './jersey.ts';
 
 export type AnimState =
@@ -150,6 +150,9 @@ const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _g1 = new THREE.Vector3();
+const _g2 = new THREE.Vector3();
+const _g3 = new THREE.Vector3();
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Rotation conventions (model faces +Z): a limb hanging down (-Y) swings
@@ -204,6 +207,16 @@ export class Character {
   /** In-game dunk pose channels and hand goals (the match sets these each frame while dunking). */
   readonly dk: DunkBody = { air: 0, gather: 0, oneFoot: true, lead: 1, knee: 0, tuck: 0, kick: 0, split: 0, arch: 0, fold: 0, hang: 0, swing: 0, land: 0, twist: 0, free: 0, freeUp: 0, look: 0, armsUp: 1 };
   dkHands: { l: HandGoal | null; r: HandGoal | null } = { l: null, r: null };
+  /**
+   * Holding the ball in both hands (triple threat, throw-in, pump fake, jumper set point, pass): the
+   * match puts the ball at `ball` (world) and both palms go onto it. `shoot` (0..1) turns the ball
+   * hand's grip from the side of the ball to under and behind it; at 1 (a jumper) the shooting arm
+   * keeps its own motion, `ball` is moved onto that palm, and only the guide hand goes to it.
+   */
+  hold: { ball: THREE.Vector3; shoot: number } | null = null;
+  readonly holdBall = new THREE.Vector3();
+  private holdW = 0;
+  private readonly holdGoal: HandGoal = { target: new THREE.Vector3(), normal: new THREE.Vector3(), flex: 0, w: 0 };
   /** Forearm roll per hand (radians about the hand's long axis), carried between frames. */
   private roll = { l: 0, r: 0 };
   /** Fadeaway amount for the 'shoot' state (0 = squared-up jumper). */
@@ -212,6 +225,8 @@ export class Character {
   offBalance = 0;
   /** Turnaround jumper (0..1) for the 'shoot' state: the legs tuck through the spin. */
   turn = 0;
+  /** A free throw for the 'shoot' state: up on the toes, no jump. */
+  ft = false;
   /** Freestyle dunk pose (dunk contest). */
   readonly fs: FreestylePose = { air: 0, gather: 0, tuck: 0, hurdle: 0, hold: 0, reach: 0, catchReach: 0, move: 'none', mu: 0, slam: 0, ikTarget: null, ikWeight: 0 };
   /** Full turns added to each arm's shoulder pitch by windmills, so the circle keeps going forward. */
@@ -259,6 +274,21 @@ export class Character {
   private dribLag = new THREE.Vector3();
   private dribRelVel = new THREE.Vector3();
   private dribInFlight = false;
+
+  /** Dribbling with the ball in the hand right now (not on its way to or from the floor). */
+  get ballInHand(): boolean {
+    return this.dribbling && this.dribbleWeight > 0.5 && !this.dribInFlight;
+  }
+
+  private dribParams: DribbleParams | null = null;
+  private dribTiming: DribbleTiming | null = null;
+
+  /** Whether the dribble will have the ball in the hand `ahead` seconds from now (a defender timing a reach reads this). */
+  ballInHandIn(ahead: number): boolean {
+    if (!this.dribbling || this.dribbleWeight <= 0.5 || !this.dribParams || !this.dribTiming) return this.ballInHand;
+    const u = (this.dribbleU + ahead / this.dribTiming.period) % 1;
+    return dribbleAt(this.dribParams, this.dribTiming, u).contact;
+  }
 
   constructor(def: PlayerDef, kit: Kit, opts: { lowDetail?: boolean } = {}) {
     this.def = def;
@@ -359,12 +389,50 @@ export class Character {
         else this.roll[side] *= 0.8;
       }
     }
+    this.gripBall(dt);
     // Freestyle: the ball hand reaches its target (the rim for the slam, the ball on a lob).
     const fs = this.fs;
     if (this.state === 'freestyle' && fs.ikTarget && fs.ikWeight > 0.001) {
       this.root.updateMatrixWorld(true);
       const side = (fs.hold ? fs.hold : this.handedness) > 0 ? 'r' : 'l';
       this.reachArm(side, fs.ikTarget, -0.35 + 1.3 * fs.slam, Math.min(1, fs.ikWeight));
+    }
+  }
+
+  /** Both palms onto a ball held in two hands (see `hold`), eased in so a pick-up never snaps. */
+  private gripBall(dt: number) {
+    const hd = this.state === 'dunk' || this.state === 'freestyle' ? null : this.hold;
+    this.holdW = hd ? Math.min(1, this.holdW + dt * 9) : 0;
+    if (!hd || this.holdW < 0.001) return;
+    this.root.updateMatrixWorld(true);
+    const yaw = this.root.rotation.y;
+    const F = _g1.set(Math.sin(yaw), 0, Math.cos(yaw));
+    const S = _g2.set(Math.cos(yaw), 0, -Math.sin(yaw)); // the r-bone side
+    const ballSide = this.handedness > 0 ? 'r' : 'l';
+    const g = this.holdGoal;
+    // A jumper keeps its authored shooting arm: the ball sits on that palm and only the guide hand moves.
+    const pocket = hd.shoot >= 0.999;
+    if (pocket) this.palmBall(ballSide, BALL_R * 0.97, hd.ball);
+    for (const side of ['l', 'r'] as const) {
+      if (pocket && side === ballSide) continue;
+      const sx = side === 'r' ? 1 : -1;
+      // Side grip: the palm faces the ball from its own side, a little behind its middle.
+      g.normal.copy(S).multiplyScalar(-sx).addScaledVector(F, 0.4).normalize();
+      let flex = 0.15;
+      if (side === ballSide && hd.shoot > 0) {
+        // Shooting pocket: palm under and behind the ball, wrist cocked back.
+        _g3.copy(F).multiplyScalar(0.5).y = 0.86;
+        g.normal.lerp(_g3.normalize(), hd.shoot).normalize();
+        flex = 0.15 - 0.75 * hd.shoot;
+      } else if (hd.shoot > 0) {
+        // Guide hand on the side, a touch higher.
+        g.normal.y -= 0.15 * hd.shoot;
+        g.normal.normalize();
+      }
+      g.target.copy(hd.ball).addScaledVector(g.normal, -BALL_R * 0.98);
+      g.flex = flex;
+      g.w = this.holdW;
+      this.solveHand(side, g);
     }
   }
 
@@ -568,6 +636,8 @@ export class Character {
       cushion: 0.095 - 0.015 * m,
     };
     const tm = dribbleTiming(params);
+    this.dribParams = params;
+    this.dribTiming = tm;
     const u0 = this.dribbleU;
     let u1 = u0 + dt / tm.period;
     if (u0 < tm.bounceAt && u1 >= tm.bounceAt) this.dribbleBounce = true;
@@ -923,6 +993,11 @@ export class Character {
           b[tuckHip][0] -= 0.35 * f;
           b[tuckKnee][0] += 0.5 * f;
           p.jump *= 1 - 0.15 * Math.abs(this.offBalance);
+        }
+        if (this.ft) {
+          // Free throw: the knees dip and he rises onto his toes; the feet barely leave the floor.
+          p.jump *= 0.12;
+          b.rHip[0] += 0.3 * rise;
         }
         if (this.turn) {
           // Turnaround: the knees tuck while he spins round to the rim, then open for the release.

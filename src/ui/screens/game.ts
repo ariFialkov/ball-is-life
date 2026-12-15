@@ -243,14 +243,18 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         const inbounding = !!ib && match.phase !== 'live' && ib.manual && match.controlled === ib.inbounder;
         const withBall = match.phase === 'live' && !!match.holder && match.holder === match.controlled;
         const icons = match.users[0].passIcons;
-        const iconName = (k: 'a' | 'y' | 'pick') => icons?.find((i) => i.button === k)?.athlete.def.last.toUpperCase() ?? '';
-        // Holding pass: the free buttons become the receivers (the icons over their heads can be tapped too).
-        if (icons) app.touch.setLabels({ a: iconName('a'), b: 'PASS', x: 'SPRINT', y: iconName('y'), pick: iconName('pick') });
+        const iconName = (k: 'a' | 'b' | 'y' | 'pick') => icons?.find((i) => i.button === k)?.athlete.def.last.toUpperCase() ?? '';
+        // Holding pass (or screen): the free buttons become the receivers (screeners); the icons over
+        // their heads can be tapped too.
+        const atLine = !!match.ft && match.ft.shooter === match.controlled;
+        if (atLine) app.touch.setLabels({ a: 'SHOOT', b: '', x: '', y: '' });
+        else if (icons && match.users[0].iconKind === 'pick') app.touch.setLabels({ a: iconName('a'), b: iconName('b'), x: 'SPRINT', y: iconName('y'), pick: 'SCREEN' });
+        else if (icons) app.touch.setLabels({ a: iconName('a'), b: 'PASS', x: 'SPRINT', y: iconName('y'), pick: iconName('pick') });
         else if (inbounding) app.touch.setLabels({ a: '', b: 'INBOUND', x: 'SPRINT', y: 'LOB' });
         else if (withBall) app.touch.setLabels({ a: 'SHOOT', b: 'PASS', x: 'SPRINT', y: 'LOB', pick: 'SCREEN' });
         else if (match.possession === 0) app.touch.setLabels({ a: '', b: 'CALL', x: 'SPRINT', y: 'JUMP', pick: 'SCREEN' });
         else app.touch.setLabels({ a: 'STEAL', b: 'SWITCH', x: 'SPRINT', y: 'BLOCK' });
-        app.touch.setSwipe(withBall);
+        app.touch.setSwipe(withBall || atLine);
       }
       for (let i = 0; i < app.timeScale; i++) match.update(Math.min(dt, 1 / 30));
       opts.onTick?.(match);

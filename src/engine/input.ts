@@ -91,7 +91,8 @@ export function isStickDown(x: number, y: number): boolean {
 
 function padType(id: string): InputState['gamepadType'] {
   const l = id.toLowerCase();
-  return /054c|dualsense|dualshock|playstation|wireless controller/.test(l) ? 'ps' : /xbox|045e|xinput/.test(l) ? 'xbox' : 'generic';
+  // (Check Xbox first: an Xbox Series pad over Bluetooth reports itself as "Xbox Wireless Controller".)
+  return /xbox|045e|xinput/.test(l) ? 'xbox' : /054c|dualsense|dualshock|playstation|wireless controller/.test(l) ? 'ps' : 'generic';
 }
 
 function blankState(): InputState {
