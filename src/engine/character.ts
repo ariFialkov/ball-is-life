@@ -153,12 +153,63 @@ const _q = new THREE.Quaternion();
 const _g1 = new THREE.Vector3();
 const _g2 = new THREE.Vector3();
 const _g3 = new THREE.Vector3();
+const _g4 = new THREE.Vector3();
+const _g5 = new THREE.Vector3();
 // Arm/torso clearance scratch.
 const _qS = new THREE.Quaternion();
 const _qE = new THREE.Quaternion();
 const _qW = new THREE.Quaternion();
 const _qT = new THREE.Quaternion();
 const _eu = new THREE.Euler();
+const _dn = new THREE.Vector3();
+const _lh0 = new THREE.Vector3();
+const _rh0 = new THREE.Vector3();
+const _lh1 = new THREE.Vector3();
+const _rh1 = new THREE.Vector3();
+type ArmBone = 'lShoulder' | 'lElbow' | 'lWrist' | 'rShoulder' | 'rElbow' | 'rWrist';
+/**
+ * Fastest each arm joint turns (rad/s) in ordinary play, and how quickly it can change speed
+ * (rad/s²): quick, but never a snap or a shake. (A stride's arm swing or a dribble's pump needs
+ * about a fifth of that.)
+ */
+const ARM_RATE: [ArmBone, number, number][] = [
+  ['lShoulder', 11, 260],
+  ['rShoulder', 11, 260],
+  ['lElbow', 14, 320],
+  ['rElbow', 14, 320],
+  ['lWrist', 14, 320],
+  ['rWrist', 14, 320],
+];
+const _tv1 = new THREE.Vector3();
+const _tv2 = new THREE.Vector3();
+const _tv3 = new THREE.Vector3();
+const _t3 = new THREE.Vector3();
+/**
+ * Move `p` (with velocity `v`) toward `target`: no faster than `V`, changing speed no faster than
+ * `A`, braking so as to arrive rather than overshoot.
+ */
+function track3(p: THREE.Vector3, v: THREE.Vector3, target: THREE.Vector3, V: number, A: number, dt: number) {
+  _t3.subVectors(target, p);
+  const e = _t3.length();
+  const sp = Math.min(V, Math.sqrt(2 * A * e), e / Math.max(1e-4, dt));
+  _t3.multiplyScalar(e > 1e-9 ? sp / e : 0).sub(v);
+  if (_t3.length() > A * dt) _t3.setLength(A * dt);
+  v.add(_t3);
+  p.addScaledVector(v, dt);
+}
+/** A rotation as a rotation vector (axis × angle, the short way round). */
+function rotVec(out: THREE.Vector3, q: THREE.Quaternion): THREE.Vector3 {
+  const w = Math.max(-1, Math.min(1, q.w));
+  const sgn = w < 0 ? -1 : 1;
+  const s = Math.sqrt(Math.max(0, 1 - w * w));
+  if (s < 1e-8) return out.set(0, 0, 0);
+  const ang = 2 * Math.acos(Math.abs(w));
+  return out.set((q.x * sgn) / s, (q.y * sgn) / s, (q.z * sgn) / s).multiplyScalar(ang);
+}
+const _pH = new THREE.Vector3();
+const _pP = new THREE.Vector3();
+const _pO = new THREE.Vector3();
+const _pX = new THREE.Vector3();
 const _ax = new THREE.Vector3();
 const _pE = new THREE.Vector3();
 const _pW = new THREE.Vector3();
@@ -178,6 +229,24 @@ function nearEuler(x: number, y: number, z: number, ref: [number, number, number
   const b: [number, number, number] = [near(x + Math.PI, ref[0]), near(Math.PI - y, ref[1]), near(z + Math.PI, ref[2])];
   const d = (v: [number, number, number]) => Math.abs(v[0] - ref[0]) + Math.abs(v[1] - ref[1]) + Math.abs(v[2] - ref[2]);
   return d(a) <= d(b) ? a : b;
+}
+
+const _qB = new THREE.Quaternion();
+const _qB1 = new THREE.Quaternion();
+const _euB = new THREE.Euler();
+/**
+ * Turn a shoulder's angles `c` part of the way (`w`) toward the rotation `q`, the short way round,
+ * and write them back as the angles nearest the old ones. (Blending the three angles one by one
+ * can swing the arm through somewhere else entirely: one way of a pose in angles can lie far from
+ * another way of the same pose, and halfway between them is a third.)
+ */
+function slerpEuler(c: [number, number, number], q: THREE.Quaternion, w: number, order: THREE.EulerOrder) {
+  _qB.setFromEuler(_euB.set(c[0], c[1], c[2], order)).slerp(q, Math.min(1, Math.max(0, w)));
+  _euB.setFromQuaternion(_qB, order);
+  const r = nearEuler(_euB.x, _euB.y, _euB.z, c);
+  c[0] = r[0];
+  c[1] = r[1];
+  c[2] = r[2];
 }
 
 /** Arm-mesh thickness (height-normalised, before limb bulk) along the upper arm and the forearm. */
@@ -266,8 +335,9 @@ export class Character {
    * match puts the ball at `ball` (world) and both palms go onto it. `shoot` (0..1) turns the ball
    * hand's grip from the side of the ball to under and behind it; at 1 (a jumper) the shooting arm
    * keeps its own motion, `ball` is moved onto that palm, and only the guide hand goes to it.
+   * `reach`: not his ball yet (hands out to one coming to him), so it stays where it is.
    */
-  hold: { ball: THREE.Vector3; shoot: number } | null = null;
+  hold: { ball: THREE.Vector3; shoot: number; reach?: boolean } | null = null;
   readonly holdBall = new THREE.Vector3();
   private holdW = 0;
   /** How far a jumper's ball has gone over onto the authored shooting palm (eased, so it never pops). */
@@ -279,6 +349,26 @@ export class Character {
   private readonly holdGoal: HandGoal = { target: new THREE.Vector3(), normal: new THREE.Vector3(), flex: 0, w: 0 };
   /** Forearm roll per hand (radians about the hand's long axis), carried between frames. */
   private roll = { l: 0, r: 0 };
+  /** This frame's time step (for rate limits inside the solvers). */
+  private dtNow = 1 / 60;
+  /** Frames advanced (for state that lapses when not used every frame). */
+  private tick = 0;
+  /** The IK's swing of each elbow out round the shoulder→hand line, and the frame it was last used. */
+  private readonly swiv = { l: 0, r: 0 };
+  private readonly swivAt = { l: -9, r: -9 };
+  /** Each hand's way out to a ball coming to him (body frame) and its speed (see gripBall). */
+  private reachOn = false;
+  private reachP = { l: new THREE.Vector3(), r: new THREE.Vector3() };
+  private reachV = { l: new THREE.Vector3(), r: new THREE.Vector3() };
+  /** How far the palms were from a ball held in both hands, last frame (m; 1 when not holding one). */
+  private gripGap = 1;
+  /** The arm joints as drawn last frame (see limitArms). */
+  private armOut: Record<ArmBone, THREE.Quaternion> | null = null;
+  private armOutE = {} as Record<ArmBone, [number, number, number]>;
+  /** Where the pose and solvers wanted each joint last frame, and how fast each is turning (see limitArms). */
+  private armTgt = {} as Record<ArmBone, THREE.Quaternion>;
+  private armTgtE = {} as Record<ArmBone, [number, number, number]>;
+  private armVel = {} as Record<ArmBone, [number, number, number]>;
   /** Fadeaway amount for the 'shoot' state (0 = squared-up jumper). */
   fade = 0;
   /** Off-balance jumper (-1..1, sign = drifting toward the r-bone side) for the 'shoot' state. */
@@ -405,6 +495,8 @@ export class Character {
 
   /** Advance animation. moveSpeed01 is 0..1 (0 = stationary, 1 = full sprint). */
   update(dt: number, moveSpeed01: number) {
+    this.dtNow = dt;
+    this.tick++;
     this.stateTime += dt;
     this.moveBlend += (moveSpeed01 - this.moveBlend) * Math.min(1, dt * 10);
     this.phase += dt * (6.5 + this.moveBlend * 6) * (this.moveBlend > 0.03 ? 1 : 0) * this.strideDir;
@@ -446,6 +538,11 @@ export class Character {
     for (const b of BONES) {
       const c = this.current.bones[b];
       const t = target.bones[b];
+      if (b === 'lShoulder' || b === 'rShoulder') {
+        const o = this.bones[b].rotation.order;
+        slerpEuler(c, _qB1.setFromEuler(_eu.set(t[0], t[1], t[2], o)), k, o);
+        continue;
+      }
       c[0] += (t[0] - c[0]) * k;
       c[1] += (t[1] - c[1]) * k;
       c[2] += (t[2] - c[2]) * k;
@@ -474,6 +571,9 @@ export class Character {
     }
     // Whatever the pose, the arms never go through the body.
     this.clearArms();
+    // ...and no joint moves faster than a real one can.
+    this.limitArms(dt);
+    this.recordArms();
     // (A jumper's ball stays on the palm wherever that left it.)
     if (this.pocketW > 0 && this.hold) {
       const u = this.pocketW * this.pocketW * (3 - 2 * this.pocketW);
@@ -486,6 +586,7 @@ export class Character {
   private gripBall(dt: number) {
     const hd = this.state === 'dunk' || this.state === 'freestyle' ? null : this.hold;
     this.holdW = hd ? Math.min(1, this.holdW + dt * 9) : 0;
+    if (!hd || !hd.reach) this.reachOn = false;
     if (!hd || hd.shoot < 0.999) this.pocketW = 0;
     else {
       // (Longer from further: a jumper off a low dribble brings the ball up from the knee.)
@@ -542,8 +643,245 @@ export class Character {
       g.target.copy(hd.ball).addScaledVector(g.normal, -BALL_R * 0.98);
       g.flex = flex;
       g.w = this.holdW;
-      this.solveHand(side, g);
+      if (hd.reach) {
+        // Hands out for a ball coming to him: each hand goes there from where it is, along the way a
+        // hand moves (quick, but easing off and on), rather than the arm being swung there joint by joint.
+        const rp = this.reachP[side];
+        const rv = this.reachV[side];
+        if (!this.reachOn) {
+          this.root.worldToLocal(this.handWorld(rp, side));
+          rv.set(0, 0, 0);
+        }
+        this.root.worldToLocal(_g3.copy(g.target));
+        track3(rp, rv, _g3, 4.5, 60, dt);
+        // (Out in front on the way, not drawn in against the shoulder: the elbow stays about square
+        // rather than folding up and then having to whip open.)
+        const sh = this.bones[`${side}Shoulder`];
+        this.root.worldToLocal(sh.getWorldPosition(_g4));
+        const arm = this.armLen(side);
+        const rMin = Math.min(0.7 * arm, _g3.distanceTo(_g4));
+        _g5.subVectors(rp, _g4);
+        const r = _g5.length();
+        if (r < rMin && r > 1e-6) rp.copy(_g4).addScaledVector(_g5, rMin / r);
+        g.target.copy(rp);
+        this.root.localToWorld(g.target);
+      }
+      // (Only once it is within arm's length: a ball still on its way to his hands from further off,
+      // a throw-in or a ball handed back, is waited for, not lunged after.)
+      const sh = this.bones[`${side}Shoulder`].getWorldPosition(_g4);
+      const arm = this.armLen(side);
+      g.w *= Math.max(0, Math.min(1, (1.15 * arm - sh.distanceTo(g.target)) / (0.25 * arm)));
+      // (Straight to it, wherever it is: an arm that would cross the body is swung clear by clearArms
+      // afterwards, which leaves the hand where it is, rather than the hand being sent off elsewhere.)
+      if (g.w > 0.001) this.solveHand(side, g, false);
     }
+    if (hd.reach) this.reachOn = true;
+  }
+
+  /** Shoulder to palm with the arm straight (m). */
+  private armLen(side: 'l' | 'r'): number {
+    const B = this.bones;
+    return B[`${side}Elbow`].position.length() + B[`${side}Wrist`].position.length() + (side === 'r' ? this.rHand : this.lHand).position.length();
+  }
+
+  /**
+   * The last guard on smoothness. Each arm joint follows where the pose and the hand solvers put it
+   * this frame the way a real joint would: with the target's own motion, but never faster than a
+   * real shoulder / elbow / wrist turns, and never changing speed faster than one can (so it never
+   * snaps, and never shakes back and forth from one frame to the next), easing into where it is
+   * going rather than overshooting it. Ordinary motion (a stride, a dribble, a jumper's rise) is well
+   * inside those limits and passes through as it was; only a snap (a hand goal that jumped, a reach
+   * switching on, two solutions fighting) is smoothed. Quicker for a dunk, a block or a jumper.
+   * A ball held in both hands goes with the hands, so they stay on it. True if anything changed.
+   */
+  private limitArms(dt: number): boolean {
+    const B = this.bones;
+    if (!this.armOut || dt <= 0 || dt > 0.1) return false;
+    const k = this.state === 'dunk' || this.state === 'freestyle' ? 2 : this.state === 'block' || this.state === 'shoot' ? 1.4 : 1;
+    const hd = this.hold && !this.hold.reach && this.hold.shoot < 0.999 ? this.hold : null;
+    if (hd) {
+      this.handWorld(_lh0, 'l');
+      this.handWorld(_rh0, 'r');
+    }
+    let changed = false;
+    for (const [name, rate, acc] of ARM_RATE) {
+      const bone = B[name];
+      const V = rate * k;
+      const A = acc * k * k;
+      const v = this.armVel[name];
+      if (name.endsWith('Shoulder')) {
+        // In rotation vectors (about the chest's axes): error to the target, and the target's own turn.
+        const q = bone.quaternion;
+        rotVec(_tv1, _qT.copy(q).multiply(_q.copy(this.armOut[name]).invert()));
+        rotVec(_tv2, _qT.copy(q).multiply(_q.copy(this.armTgt[name]).invert())).divideScalar(dt);
+        this.armTgt[name].copy(q);
+        const e = _tv1.length();
+        if (_tv2.length() > V) _tv2.setLength(V);
+        if (e > 1e-6) _tv2.addScaledVector(_tv1, Math.min(V, Math.sqrt(2 * A * e), e / dt) / e);
+        if (_tv2.length() > V * 1.2) _tv2.setLength(V * 1.2);
+        _tv3.set(v[0], v[1], v[2]);
+        _tv2.sub(_tv3);
+        if (_tv2.length() > A * dt) _tv2.setLength(A * dt);
+        _tv3.add(_tv2);
+        v[0] = _tv3.x;
+        v[1] = _tv3.y;
+        v[2] = _tv3.z;
+        const step = _tv3.length() * dt;
+        _qT.copy(this.armOut[name]);
+        if (step > 1e-9) _qT.premultiply(_q.setFromAxisAngle(_tv3.normalize(), step));
+        if (_qT.angleTo(q) > 1e-4) changed = true;
+        q.copy(_qT);
+        continue;
+      }
+      // The elbow (a hinge) and the wrist (bend and forearm turn) each move along their own axes: a
+      // wrist on its way from one grip to another never passes through a sideways bend it can't make.
+      const r = bone.rotation;
+      const o = this.armOutE[name];
+      const t = this.armTgtE[name];
+      const want = [r.x, r.y, r.z];
+      for (let i = 0; i < 3; i++) {
+        const e = want[i] - o[i];
+        const vt = Math.max(-V, Math.min(V, (want[i] - t[i]) / dt));
+        t[i] = want[i];
+        let vd = vt + Math.sign(e) * Math.min(V, Math.sqrt(2 * A * Math.abs(e)), Math.abs(e) / dt);
+        vd = Math.max(-V * 1.2, Math.min(V * 1.2, vd));
+        v[i] += Math.max(-A * dt, Math.min(A * dt, vd - v[i]));
+        want[i] = o[i] + v[i] * dt;
+      }
+      // (Within what the joint does: an elbow never bends backwards.)
+      if (name.endsWith('Elbow')) want[0] = Math.max(-2.6, Math.min(0, want[0]));
+      else want[1] = Math.max(-1.9, Math.min(1.9, want[1]));
+      if (Math.abs(want[0] - r.x) + Math.abs(want[1] - r.y) + Math.abs(want[2] - r.z) > 1e-4) changed = true;
+      r.set(want[0], want[1], want[2]);
+    }
+    // An arm held back inside the body (where it was going is clear of it: clearArms saw to that) goes
+    // on along its way just far enough to be out.
+    if (changed) {
+      for (const side of ['l', 'r'] as const) {
+        const sh = B[`${side}Shoulder`];
+        const el = B[`${side}Elbow`];
+        const wr = B[`${side}Wrist`];
+        const depth = this.armDepth(side, sh.quaternion, el.quaternion, wr.quaternion);
+        if (depth <= 0.002) continue;
+        const qs0 = _q.copy(sh.quaternion);
+        const e0 = [el.rotation.x, el.rotation.y, el.rotation.z];
+        const w0 = [wr.rotation.x, wr.rotation.y, wr.rotation.z];
+        const te = this.armTgtE[`${side}Elbow`];
+        const tw = this.armTgtE[`${side}Wrist`];
+        const ee = [0, 0, 0];
+        const ww = [0, 0, 0];
+        const at = (u: number) => {
+          for (let i = 0; i < 3; i++) {
+            ee[i] = e0[i] + (te[i] - e0[i]) * u;
+            ww[i] = w0[i] + (tw[i] - w0[i]) * u;
+          }
+          _qS.copy(qs0).slerp(this.armTgt[`${side}Shoulder`], u);
+          _qE.setFromEuler(_eu.set(ee[0], ee[1], ee[2], el.rotation.order));
+          _qW.setFromEuler(_eu.set(ww[0], ww[1], ww[2], wr.rotation.order));
+        };
+        // (At most a little faster than the limit allows, a little more when deeper in: a far way to go
+        // is taken over a few frames, never in one.)
+        const far = Math.max(qs0.angleTo(this.armTgt[`${side}Shoulder`]), Math.abs(te[0] - e0[0]), Math.abs(tw[0] - w0[0]), Math.abs(tw[1] - w0[1]));
+        const hi0 = far > 1e-6 ? Math.min(1, ((depth < 0.015 ? 0.3 : 0.6) * k) / far) : 1;
+        at(hi0);
+        const dHi = this.armDepth(side, _qS, _qE, _qW);
+        if (dHi <= 0.002) {
+          let lo = 0;
+          let hi = hi0;
+          for (let i = 0; i < 7; i++) {
+            const mid = (lo + hi) / 2;
+            at(mid);
+            if (this.armDepth(side, _qS, _qE, _qW) > 0.002) lo = mid;
+            else hi = mid;
+          }
+          at(hi);
+        } else if (this.swingOut(side, qs0, el, wr, e0, w0, Math.min(depth, dHi))) {
+          // (Its way on runs through the body: swung out a little from where it is instead.)
+          _qS.copy(_qO);
+          for (let i = 0; i < 3; i++) {
+            ee[i] = e0[i];
+            ww[i] = w0[i];
+          }
+        } else if (dHi > depth) {
+          // (Nothing near gets it out: as far as it was going, the least it can do; never deeper.)
+          _qS.copy(qs0);
+          for (let i = 0; i < 3; i++) {
+            ee[i] = e0[i];
+            ww[i] = w0[i];
+          }
+        }
+        sh.quaternion.copy(_qS);
+        el.rotation.set(ee[0], ee[1], ee[2]);
+        wr.rotation.set(ww[0], ww[1], ww[2]);
+      }
+    }
+    if (hd && changed) {
+      // The ball between the palms: moved as they were (by the mean of the two hands' moves), once
+      // they have it. (Hands still coming onto a ball just caught come to it; it isn't pulled to them.)
+      const carry = Math.max(0, Math.min(1, 1 - (this.gripGap - 0.02) / 0.06));
+      this.handWorld(_lh1, 'l').sub(_lh0);
+      this.handWorld(_rh1, 'r').sub(_rh0);
+      if (carry > 0) hd.ball.addScaledVector(_lh1.add(_rh1), 0.5 * carry);
+    }
+    return changed;
+  }
+
+  /**
+   * A small swing of the whole arm (round the shoulder→hand line, or out from the body) that gets it
+   * out of the body, or at least shallower than `worst`: into _qO, true if found. The smallest wins.
+   */
+  private swingOut(side: 'l' | 'r', qS: THREE.Quaternion, el: THREE.Bone, wr: THREE.Bone, e: number[], w: number[], worst: number): boolean {
+    _qE.setFromEuler(_eu.set(e[0], e[1], e[2], el.rotation.order));
+    _qW.setFromEuler(_eu.set(w[0], w[1], w[2], wr.rotation.order));
+    const anchor = side === 'r' ? this.rHand.position : this.lHand.position;
+    const S = this.bones[`${side}Shoulder`].position;
+    _pE.copy(el.position).applyQuaternion(qS).add(S);
+    _q2.copy(qS).multiply(_qE);
+    _pW.copy(wr.position).applyQuaternion(_q2).add(_pE);
+    _q2.multiply(_qW);
+    _ax.copy(anchor).applyQuaternion(_q2).add(_pW).sub(S);
+    if (_ax.lengthSq() < 1e-8) return false;
+    _ax.normalize();
+    const out = side === 'r' ? 1 : -1;
+    let best = worst;
+    let found = false;
+    for (let k = 1; k <= 7; k++) {
+      for (const [axis, sgn, step] of [[_ax, 1, 0.09], [_ax, -1, 0.09], [_Z, out, 0.05], [_Y, out, 0.05], [_X, -1, 0.05], [_X, 1, 0.05]] as const) {
+        _qT.setFromAxisAngle(axis, sgn * k * step).multiply(qS);
+        const d = this.armDepth(side, _qT, _qE, _qW);
+        if (d < best - 1e-4) {
+          best = d;
+          _qO.copy(_qT);
+          found = true;
+        }
+        if (d <= 0.002) return true;
+      }
+    }
+    return found;
+  }
+
+  /** The arms as drawn this frame: where limitArms starts from next frame. */
+  private recordArms() {
+    const B = this.bones;
+    if (!this.armOut) {
+      this.armOut = Object.fromEntries(ARM_RATE.map(([k]) => [k, B[k].quaternion.clone()])) as Record<ArmBone, THREE.Quaternion>;
+      this.armTgt = Object.fromEntries(ARM_RATE.map(([k]) => [k, B[k].quaternion.clone()])) as Record<ArmBone, THREE.Quaternion>;
+      for (const [k] of ARM_RATE) {
+        const r = B[k].rotation;
+        this.armTgtE[k] = [r.x, r.y, r.z];
+        this.armVel[k] = [0, 0, 0];
+      }
+    }
+    for (const [k] of ARM_RATE) {
+      this.armOut[k].copy(B[k].quaternion);
+      const r = B[k].rotation;
+      this.armOutE[k] = [r.x, r.y, r.z];
+    }    // How far the palms are from a ball held in both hands (see limitArms).
+    const hd = this.hold;
+    if (hd && !hd.reach && hd.shoot < 0.999 && this.holdW > 0.001) {
+      const r = BALL_R * 0.98;
+      this.gripGap = Math.max(this.handWorld(_lh1, 'l').distanceTo(hd.ball) - r, this.handWorld(_rh1, 'r').distanceTo(hd.ball) - r, 0);
+    } else this.gripGap = 1;
   }
 
   /** A windmill leaves the arm a full turn ahead; this marks it so later poses continue from there. */
@@ -820,16 +1158,32 @@ export class Character {
       else hi = th;
     }
     const elbowX = (lo + hi) / 2;
-    // Shoulder: spread (z) to match the sideways reach, then pitch (x) to swing onto the target.
-    const R = Math.hypot(px, py);
-    const phi = Math.atan2(py, px);
-    const ac = Math.acos(Math.max(-1, Math.min(1, d.x / R)));
-    const z1 = wrapPi(ac - phi);
-    const z2 = wrapPi(-ac - phi);
-    const z = Math.abs(z1) < Math.abs(z2) ? z1 : z2;
-    const py2 = px * Math.sin(z) + py * Math.cos(z);
-    const x = wrapPi(Math.atan2(d.z, d.y) - Math.atan2(pz, py2));
+    // Shoulder: swing the bent arm so the palm lies along the shoulder→target line, then turn it
+    // about that line so the point of the elbow faces where a real one hangs (down, a little out and
+    // back). That is one answer for every target, and it moves continuously with the target: the arm
+    // never flips between mirror-image solutions from one frame to the next.
     const cur = this.current.bones;
+    const dl = d.length();
+    if (dl < 1e-6) return;
+    _dn.copy(d).divideScalar(dl);
+    _qS.setFromUnitVectors(_pH.set(px, py, pz).normalize(), _dn);
+    const out = side === 'r' ? 1 : -1;
+    // The point of the elbow and where it should face, both square to the line. (The way the elbow
+    // sticks out from the shoulder→palm line: square to the line in the arm's own bending plane, so
+    // it is there however far the elbow bends. The back of the upper arm would do for an open arm,
+    // but folded up it comes round to lie along the line and the arm would flip over.)
+    _pE.crossVectors(_X, _pH).applyQuaternion(_qS);
+    _pE.addScaledVector(_dn, -_pE.dot(_dn));
+    _pP.set(out * 0.8, -1, -0.3);
+    _pP.addScaledVector(_dn, -_pP.dot(_dn));
+    // (Reaching straight down that way it goes out to the side.)
+    _pO.set(out, 0, 0);
+    _pO.addScaledVector(_dn, -_pO.dot(_dn));
+    _pP.addScaledVector(_pO, 0.25);
+    if (_pE.lengthSq() > 1e-10 && _pP.lengthSq() > 1e-10) {
+      const turn = Math.atan2(_dn.dot(_pX.crossVectors(_pE, _pP)), _pE.dot(_pP));
+      _qS.premultiply(_qT.setFromAxisAngle(_dn, turn));
+    }
     const blend = (k: 'lShoulder' | 'rShoulder' | 'lElbow' | 'rElbow' | 'lWrist' | 'rWrist', v: [number, number, number]) => {
       const c = cur[k];
       c[0] += (v[0] - c[0]) * w;
@@ -838,18 +1192,13 @@ export class Character {
       B[k].rotation.set(c[0], c[1], c[2]);
     };
     // An elbow tucked into the side: swing it out round the shoulder→hand line (the hand stays put).
-    let sy = 0;
-    let sx = x;
-    let sz = z;
-    _qS.setFromEuler(_eu.set(x, 0, z, sh.rotation.order));
     _qE.setFromEuler(_eu.set(elbowX, 0, 0, el.rotation.order));
     _qW.setFromEuler(_eu.set(wrist, roll, 0, wr.rotation.order));
     _ax.copy(d);
-    if (_ax.lengthSq() > 1e-8 && this.clearArm(side, _qS, _qE, _qW, _ax.normalize(), false)) {
-      _eu.setFromQuaternion(_qS, sh.rotation.order);
-      [sx, sy, sz] = nearEuler(_eu.x, _eu.y, _eu.z, cur[`${side}Shoulder`]);
-    }
-    blend(`${side}Shoulder`, [sx, sy, sz]);
+    if (_ax.lengthSq() > 1e-8) this.swivelClear(side, _qS, _qE, _qW, _ax.normalize());
+    const cs = cur[`${side}Shoulder`];
+    slerpEuler(cs, _qS, w, sh.rotation.order);
+    sh.rotation.set(cs[0], cs[1], cs[2]);
     blend(`${side}Elbow`, [elbowX, 0, 0]);
     blend(`${side}Wrist`, [wrist, roll, 0]);
   }
@@ -947,7 +1296,8 @@ export class Character {
    * open the arm out from the side. Updates the shoulder rotation `qS`; true if it changed.
    */
   private clearArm(side: 'l' | 'r', qS: THREE.Quaternion, qE: THREE.Quaternion, qW: THREE.Quaternion, axis: THREE.Vector3, open: boolean): boolean {
-    let best = this.armDepth(side, qS, qE, qW);
+    const d0 = this.armDepth(side, qS, qE, qW);
+    let best = d0;
     if (best <= 0) return false;
     let bestPhi = 0;
     search: for (let k = 1; k <= 11; k++) {
@@ -961,6 +1311,12 @@ export class Character {
         }
         if (d <= 0) break search;
       }
+    }
+    // (Only a swing that gets it out, or most of the way: a near-straight arm turned about its own
+    // line hardly moves, and would just be left twisted.)
+    if (best > 0 && best > d0 * 0.5) {
+      best = d0;
+      bestPhi = 0;
     }
     if (bestPhi !== 0) qS.premultiply(_qT.setFromAxisAngle(axis, bestPhi));
     if (best > 0 && open) {
@@ -984,6 +1340,49 @@ export class Character {
       }
     }
     return true;
+  }
+
+  /**
+   * The IK's own guard: an elbow that would be in the body is swung out round the shoulder→hand
+   * line (the hand stays put). It holds a swing it has made for as long as it is needed, letting it
+   * go gradually, and only ever moves it as far as it has to: an arm grazing the body is not flicked
+   * out and back from one frame to the next.
+   */
+  private swivelClear(side: 'l' | 'r', qS: THREE.Quaternion, qE: THREE.Quaternion, qW: THREE.Quaternion, axis: THREE.Vector3) {
+    const prev = this.swivAt[side] >= this.tick - 1 ? this.swiv[side] : 0;
+    this.swivAt[side] = this.tick;
+    const step = 3 * this.dtNow;
+    const relax = prev - Math.max(-step, Math.min(step, prev));
+    const depthAt = (phi: number) => this.armDepth(side, _qT.setFromAxisAngle(axis, phi).multiply(qS), qE, qW);
+    const dRelax = depthAt(relax);
+    let phi = relax;
+    if (dRelax > 0) {
+      // Nearest to where it was that gets it out; failing that, the deepest-reaching gain, if it is
+      // worth it (it gets out most of the way).
+      let best = dRelax;
+      let bestPhi = relax;
+      let found = false;
+      for (let k = 0; k <= 26 && !found; k++) {
+        for (const sgn of k === 0 ? [1] : [1, -1]) {
+          const p = prev + sgn * k * 0.12;
+          if (Math.abs(p) > 2.6) continue;
+          const d = depthAt(p);
+          if (d <= 0) {
+            bestPhi = p;
+            best = 0;
+            found = true;
+            break;
+          }
+          if (d < best - 1e-5) {
+            best = d;
+            bestPhi = p;
+          }
+        }
+      }
+      phi = found || best <= dRelax * 0.5 ? bestPhi : relax;
+    }
+    this.swiv[side] = phi;
+    if (phi !== 0) qS.premultiply(_qT.setFromAxisAngle(axis, phi));
   }
 
   /** After the whole pose: any arm still in the body is swung (and if need be opened) clear of it. */
@@ -1115,8 +1514,12 @@ export class Character {
     const q = el.getWorldQuaternion(_q).invert();
     const n = _v.copy(g.normal).applyQuaternion(q);
     const f = g.flex;
-    const want = Math.max(-1.9, Math.min(1.9, Math.atan2(n.x, -Math.sin(f) * n.y + Math.cos(f) * n.z)));
-    this.roll[side] += (want - this.roll[side]) * Math.min(1, g.w);
+    // (The turn nearest where the forearm is now, within how far it can turn: a palm asked to face
+    // just past the limit stays at that end rather than flipping round to the other.)
+    const r0 = this.roll[side];
+    const want = Math.max(-1.9, Math.min(1.9, r0 + wrapPi(Math.atan2(n.x, -Math.sin(f) * n.y + Math.cos(f) * n.z) - r0)));
+    const step = 9 * this.dtNow;
+    this.roll[side] += Math.max(-step, Math.min(step, (want - r0) * Math.min(1, g.w)));
     this.reachArm(side, g.target, g.flex, Math.min(1, g.w), this.roll[side], guard);
   }
 

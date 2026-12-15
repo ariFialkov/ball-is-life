@@ -6,7 +6,7 @@ import { Arena } from '../engine/arena.ts';
 import { Ball } from '../engine/ball.ts';
 import { CameraRig } from '../engine/camera.ts';
 import { Character } from '../engine/character.ts';
-import { APRON, BALL_R, FT_LINE_DIST, HALF_L, HALF_W, KEY_W, PLAYER_RADIUS, RIM_H, RIM_R, RIM_X, SPRINT_SPEED, THREE_CORNER_Z, THREE_R, WALK_SPEED } from '../engine/constants.ts';
+import { APRON, BALL_R, FT_LINE_DIST, GRAVITY, HALF_L, HALF_W, KEY_W, PLAYER_RADIUS, RIM_H, RIM_R, RIM_X, SPRINT_SPEED, THREE_CORNER_Z, THREE_R, WALK_SPEED } from '../engine/constants.ts';
 import type { Input, InputState } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
 import { Director } from './director.ts';
@@ -489,6 +489,9 @@ export function catchCentre(pos: P3, yaw: number, h: number, air: number, stoop:
   return out.set(pos.x + Math.sin(yaw) * f, (J_SHOULDER - 0.36 * stoop) * h + air, pos.z + Math.cos(yaw) * f);
 }
 const J_SHOULDER = 0.825;
+/** Where (as a share of the catch radius) the hands meet a ball coming in. */
+const MEET = 0.8;
+const _mh = new THREE.Vector3();
 export function catchRadius(h: number): number {
   return 0.38 * h * 0.95 + BALL_R * 0.8;
 }
@@ -3891,8 +3894,9 @@ export class Match {
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // A turnaround spins round to the rim through the rise (slower than a normal turn), then squares up.
     const turning = act === 'shoot' && a.action.turn && a.action.t < 0.45;
-    // (With the ball in his hands no faster than it can be carried round: it never whips across in a frame.)
-    const turnCap = this.holder === a ? dt * 15 : Infinity;
+    // (No faster than a body pivots, and with the ball in his hands no faster than it can be carried
+    // round: nobody snaps round in a frame, and the ball never whips across.)
+    const turnCap = dt * (this.holder === a ? 10 : 16);
     a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : clamp(diff * Math.min(1, dt * 12), -turnCap, turnCap);
     c.root.rotation.y = a.yaw + spinOffset;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
@@ -3904,7 +3908,7 @@ export class Match {
       this.smoothBall(a, c.holdBall, dt);
       this.clearBall(c.holdBall, null, a);
     }
-    c.hold = grip !== null ? { ball: c.holdBall, shoot: grip } : recv ? { ball: c.holdBall, shoot: 0 } : null;
+    c.hold = grip !== null ? { ball: c.holdBall, shoot: grip } : recv ? { ball: c.holdBall, shoot: 0, reach: true } : null;
     c.update(dt, speed01);
   }
 
@@ -3943,10 +3947,16 @@ export class Match {
     if (near) a.char.stoop = stoopFor(h, b.pos.y);
     // Not until it is in front of him (he is still turning).
     if (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw) < 0) return false;
-    // Hands ready out in front toward it first, reaching out to it in the last instant.
-    const ext = clamp(1 - (tIn - 0.06) / 0.22, 0.6, 1);
-    const k = Math.min(1, ((R - 0.03) * ext) / dist);
-    out.set(c.x + dx * k, c.y + dy * k, c.z + dz * k);
+    // Hands ready out in front toward it first, reaching out to it in the last instant: toward where
+    // it will be when it gets there (the hands go to meet it, not chase it round as it comes in).
+    // (Out to where they take it: see meetHands.)
+    const ext = clamp(1 - (tIn - 0.06) / 0.22, 0, 1);
+    const t = Math.min(tIn, 0.32);
+    const ex = b.pos.x + b.vel.x * t - c.x;
+    const ey = b.pos.y + b.vel.y * t + 0.5 * GRAVITY * t * t - c.y;
+    const ez = b.pos.z + b.vel.z * t - c.z;
+    const k = Math.min(1, (R * (0.6 + (MEET - 0.6) * ext)) / Math.max(1e-3, Math.hypot(ex, ey, ez)));
+    out.set(c.x + ex * k, c.y + ey * k, c.z + ez * k);
     return true;
   }
 
@@ -4285,6 +4295,7 @@ export class Match {
             this.events.push({ type: 'rebound', team: x.team, text: `${x.def.last.toUpperCase()} REBOUND`, athlete: x });
           }
           const offensive = x.team === this.possession;
+          this.meetHands(x);
           this.giveBall(x);
           this.shotClock = wasShot && offensive ? 14 : 24;
           x.char.setState('catch');
@@ -4298,7 +4309,31 @@ export class Match {
 
   private lastShotMissedAt = -10;
 
+  /**
+   * A ball caught on its way in is taken where his hands met it, out in front: one that has come on
+   * past that point within the frame is put back there (it never shows up in his hands short of
+   * where they were, or flies through them first).
+   */
+  private meetHands(a: Athlete) {
+    const b = this.ball;
+    const c = catchCentre(a.pos, a.yaw, a.def.height, a.char.airHeight, a.char.stoopNow, _mh);
+    const Rm = MEET * catchRadius(a.def.height);
+    const ox = b.pos.x - c.x;
+    const oy = b.pos.y - c.y;
+    const oz = b.pos.z - c.z;
+    const o2 = ox * ox + oy * oy + oz * oz;
+    const v2 = b.vel.lengthSq();
+    if (o2 >= Rm * Rm || v2 < 1) return;
+    const ov = ox * b.vel.x + oy * b.vel.y + oz * b.vel.z;
+    const s = Math.min(1.25 / 60, (ov + Math.sqrt(ov * ov - v2 * (o2 - Rm * Rm))) / v2);
+    if (s <= 0) return;
+    b.pos.addScaledVector(b.vel, -s);
+    this.ballPrev.copy(b.pos);
+    b.syncVisual();
+  }
+
   private catchBall(m: Athlete) {
+    this.meetHands(m);
     this.giveBall(m);
     m.action = { type: 'catch', t: 0, dur: 0.3, releaseAt: 0, released: true, quality: 0 };
     m.char.setState('catch');
