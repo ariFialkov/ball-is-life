@@ -492,6 +492,10 @@ const J_SHOULDER = 0.825;
 export function catchRadius(h: number): number {
   return 0.38 * h * 0.95 + BALL_R * 0.8;
 }
+const wrapAngle = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+const _bo = new THREE.Vector3();
+const _bn = new THREE.Vector3();
+const _bs = new THREE.Vector3();
 const _cc = new THREE.Vector3();
 export function inCatchReach(pos: P3, yaw: number, h: number, air: number, stoop: number, ball: P3, slack = 0, vel?: P3): boolean {
   const c = catchCentre(pos, yaw, h, air, stoop, _cc);
@@ -578,6 +582,14 @@ export class Match {
   /** Seconds the offense has spent getting the ball into the frontcourt (8-second rule). */
   backcourtTime = 0;
   private readonly tmpA = new THREE.Vector3();
+  /** Where the ball was drawn last frame, and the carry offset easing out a jump (see smoothBall). */
+  private readonly ballPrev = new THREE.Vector3();
+  private readonly ballOff = new THREE.Vector3();
+  private readonly ballOff0 = new THREE.Vector3();
+  private ballOffT = 0;
+  private ballOffDur = 0.15;
+  private ballOffOf: Athlete | null = null;
+  private ballOffAt = -1;
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
   private readonly tmpR = new THREE.Vector3();
@@ -1593,6 +1605,8 @@ export class Match {
     if (this.pickedUp && this.pickedUp !== this.holder) this.pickedUp = null;
     this.updateBall(dt, mods, this.phase === 'live');
     this.processBallEvents(mods);
+    // (Whatever happened to it this frame, it ends the frame outside every body.)
+    if (this.clearBall(this.ball.pos, this.holder || this.ball.mode === 'pass' ? null : this.ball.vel, this.holder)) this.ball.syncVisual();
 
     // Camera.
     const cam = this.opts.camera;
@@ -1987,8 +2001,13 @@ export class Match {
         const lx = landing.x - a.pos.x;
         const lz = landing.z - a.pos.z;
         const ll = Math.hypot(lx, lz);
-        const short = ll > 0.5 ? 0.5 / ll : 1;
-        a.target.set(landing.x - lx * short, 0, landing.z - lz * short);
+        if (ll > 0.4) {
+          const short = ll > 0.5 ? 0.5 / ll : 1;
+          a.target.set(landing.x - lx * short, 0, landing.z - lz * short);
+        } else {
+          // Standing on it: a step back so it is in front of him.
+          a.target.set(landing.x - Math.sin(a.yaw) * 0.5, 0, landing.z - Math.cos(a.yaw) * 0.5);
+        }
         a.sprint = ll > 2;
       } else {
         this.homeSpot(a);
@@ -3872,12 +3891,19 @@ export class Match {
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // A turnaround spins round to the rim through the rise (slower than a normal turn), then squares up.
     const turning = act === 'shoot' && a.action.turn && a.action.t < 0.45;
-    a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : diff * Math.min(1, dt * 12);
+    // (With the ball in his hands no faster than it can be carried round: it never whips across in a frame.)
+    const turnCap = this.holder === a ? dt * 15 : Infinity;
+    a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : clamp(diff * Math.min(1, dt * 12), -turnCap, turnCap);
     c.root.rotation.y = a.yaw + spinOffset;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
     c.dribbling = this.holder === a && live && act === 'none' && this.gathered !== a && !(m && m.from !== m.to);
     // Ball held in both hands: put it where it belongs for the pose; the palms go onto it.
     const grip = this.holder === a ? this.holdPoint(a, c.holdBall) : null;
+    if (grip !== null) {
+      // The palms go where the ball will be: eased in from where it was, and clear of every body.
+      this.smoothBall(a, c.holdBall, dt);
+      this.clearBall(c.holdBall, null, a);
+    }
     c.hold = grip !== null ? { ball: c.holdBall, shoot: grip } : recv ? { ball: c.holdBall, shoot: 0 } : null;
     c.update(dt, speed01);
   }
@@ -3900,7 +3926,10 @@ export class Match {
       if (hdist(a.pos, b.pos) > 1.9) return false;
     } else return false;
     const h = a.def.height;
-    const c = catchCentre(a.pos, a.yaw, h, a.char.airHeight, a.char.stoopNow, this.tmpR);
+    // Close to a low ball he bends for it before it is in reach of his standing hands (else one
+    // lying still at his feet would never be within reach to start bending for).
+    const near = hdist(a.pos, b.pos) < 1.7;
+    const c = catchCentre(a.pos, a.yaw, h, a.char.airHeight, near ? Math.max(a.char.stoopNow, stoopFor(h, b.pos.y)) : a.char.stoopNow, this.tmpR);
     const R = catchRadius(h);
     const dx = b.pos.x - c.x;
     const dy = b.pos.y - c.y;
@@ -3911,7 +3940,7 @@ export class Match {
     if (tIn > 0.32) return false;
     // Square up to it.
     a.facing = Math.atan2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
-    if (hdist(a.pos, b.pos) < 1.7) a.char.stoop = stoopFor(h, b.pos.y);
+    if (near) a.char.stoop = stoopFor(h, b.pos.y);
     // Not until it is in front of him (he is still turning).
     if (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw) < 0) return false;
     // Hands ready out in front toward it first, reaching out to it in the last instant.
@@ -3971,7 +4000,17 @@ export class Match {
       const k = u * u * (3 - 2 * u);
       const cf = a.catchFrom;
       put(0.4, a.ballHand * 0.07, 0.56 * H);
-      out.set(lerp(a.pos.x + cf.x, out.x, k), lerp(cf.y, out.y, k), lerp(a.pos.z + cf.z, out.z, k));
+      // Round the body, not through it: swing it round him (bearing) while easing it in, never
+      // closer than his torso is wide while it is still off to the side or behind.
+      const px = out.x - a.pos.x;
+      const pz = out.z - a.pos.z;
+      const a0 = Math.atan2(cf.x, cf.z);
+      const a1 = Math.atan2(px, pz);
+      const ang = a0 + wrapAngle(a1 - a0) * k;
+      const r1 = Math.hypot(px, pz);
+      const rClear = 0.11 * H + BALL_R + 0.04;
+      const r = Math.max(lerp(Math.hypot(cf.x, cf.z), r1, k), Math.min(rClear, r1));
+      out.set(a.pos.x + Math.sin(ang) * r, lerp(cf.y, out.y, k), a.pos.z + Math.cos(ang) * r);
       return 0;
     }
     if ((act === 'none' || act === 'catch') && (this.phase !== 'live' || this.pickedUp === a || this.gathered === a)) {
@@ -3980,6 +4019,71 @@ export class Match {
       return 0;
     }
     return null;
+  }
+
+  /**
+   * No pops: when where the ball belongs jumps (the dribble picked up into both hands, the hold
+   * going to a pass or a jumper's set point, a loose ball picked up), it is carried there from where
+   * it was over a few frames instead. `p` (the ball's new place) is moved in place.
+   */
+  private smoothBall(a: Athlete, p: THREE.Vector3, dt: number) {
+    const off = this.ballOff;
+    if (this.ballOffOf !== a) {
+      this.ballOff0.set(0, 0, 0);
+      this.ballOffOf = a;
+    }
+    if (this.ballOffAt !== this.time) {
+      this.ballOffT += dt;
+      this.ballOffAt = this.time;
+    }
+    // The carry eases in and out (no lurch at the start, no snap at the end).
+    const u = Math.min(1, this.ballOffT / this.ballOffDur);
+    off.copy(this.ballOff0).multiplyScalar(1 - u * u * (3 - 2 * u));
+    _bo.copy(p).add(off);
+    const jump = _bo.distanceTo(this.ballPrev);
+    // (Faster than a ball moves in anyone's hands; a far one is a reset, not a pop.)
+    if (jump > Math.max(0.2, 13 * dt) && jump < 2.5) {
+      off.subVectors(this.ballPrev, p);
+      this.ballOff0.copy(off);
+      this.ballOffT = 0;
+      this.ballOffDur = clamp(off.length() / 4, 0.1, 0.28);
+    }
+    p.add(off);
+  }
+
+  /**
+   * Keep the ball out of every body near it (torso and legs, see Character.ballDepth). With `vel`
+   * (a free ball) it comes off the body it ran into, losing most of its speed into him; without (a
+   * pass, which goes round a defender pressed up on the passer rather than back off him) it just
+   * slides round the body. With a `holder` (the ball is in his hands) it is anyone else pressed into
+   * it who gives way. True if it had to be moved.
+   */
+  private clearBall(p: THREE.Vector3, vel: THREE.Vector3 | null, holder: Athlete | null = null): boolean {
+    let moved = false;
+    for (let pass = 0; pass < 2; pass++) {
+      let any = false;
+      for (const o of this.athletes) {
+        if (!o.onCourt || Math.abs(o.pos.x - p.x) > 1.2 || Math.abs(o.pos.z - p.z) > 1.2) continue;
+        if (holder && o !== holder) {
+          // Someone pressed up on the man with the ball: the ball is in his hands, so it is the other
+          // body that gives way (he can't stand where the ball is).
+          if (o.char.ballDepth(_bs.copy(p), BALL_R, true, _bn, true) <= 0) continue;
+          _bs.sub(p);
+          o.pos.x -= _bs.x;
+          o.pos.z -= _bs.z;
+          o.char.root.position.set(o.pos.x, o.char.root.position.y, o.pos.z);
+          continue;
+        }
+        if (o.char.ballDepth(p, BALL_R, true, _bn) <= 0) continue;
+        any = moved = true;
+        if (vel) {
+          const vn = vel.dot(_bn);
+          if (vn < 0) vel.addScaledVector(_bn, -1.35 * vn).multiplyScalar(0.85);
+        }
+      }
+      if (!any) break;
+    }
+    return moved;
   }
 
   /** Ball position while dribbling, including the path across the body during a hand switch. */
@@ -4049,16 +4153,26 @@ export class Match {
       } else if (a.char.hold) {
         // In both hands (pump fake, jumper, pass, triple threat, throw-in): the palms are on it.
         b.pos.copy(a.char.hold.ball);
-      } else if (act === 'shoot' || act === 'layup' || act === 'pass') {
-        // In the hand (a layup's gather): sitting on the palm.
-        a.char.palmBall(a.ballHand > 0 ? 'r' : 'l', BALL_R * 0.97, b.pos);
-      } else this.dribbleBall(a, b.pos, dt, live);
+      } else {
+        if (act === 'shoot' || act === 'layup' || act === 'pass') {
+          // In the hand (a layup's gather): sitting on the palm.
+          a.char.palmBall(a.ballHand > 0 ? 'r' : 'l', BALL_R * 0.97, b.pos);
+        } else this.dribbleBall(a, b.pos, dt, live);
+        this.smoothBall(a, b.pos, dt);
+      }
+      // Never through anyone: his own body or one pressed up against him.
+      this.clearBall(b.pos, null, a);
+      this.ballPrev.copy(b.pos);
       b.mode = this.phase === 'live' ? 'dribble' : 'held';
       b.vel.set(0, 0, 0);
       b.syncVisual();
       return;
     }
     b.step(dt, this.time);
+    // A free ball (pass, shot, loose) that runs into someone comes off him.
+    if (this.clearBall(b.pos, b.mode === 'pass' ? null : b.vel)) b.syncVisual();
+    this.ballPrev.copy(b.pos);
+    this.ballOffOf = null;
     if (!live && this.phase !== 'end' && this.phase !== 'freethrow') return;
     // Catch / intercept / rebound.
     if (b.mode === 'pass' && b.pass) {

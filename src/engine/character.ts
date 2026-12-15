@@ -183,6 +183,14 @@ function nearEuler(x: number, y: number, z: number, ref: [number, number, number
 /** Arm-mesh thickness (height-normalised, before limb bulk) along the upper arm and the forearm. */
 const UPPER_ARM: [number, number][] = [[0.15, 0.037], [0.3, 0.038], [0.5, 0.035], [0.65, 0.033], [0.8, 0.03], [1, 0.028]];
 const FOREARM: [number, number][] = [[0.2, 0.031], [0.4, 0.029], [0.6, 0.026], [0.8, 0.023], [1, 0.021]];
+const _bp = new THREE.Vector3();
+const _dv = new THREE.Vector3();
+const _bp0 = new THREE.Vector3();
+const _bA = new THREE.Vector3();
+const _bB = new THREE.Vector3();
+const _bC = new THREE.Vector3();
+const _bS = new THREE.Vector3();
+const _bD = new THREE.Vector3();
 const _X = new THREE.Vector3(1, 0, 0);
 const _Y = new THREE.Vector3(0, 1, 0);
 const _Z = new THREE.Vector3(0, 0, 1);
@@ -262,6 +270,12 @@ export class Character {
   hold: { ball: THREE.Vector3; shoot: number } | null = null;
   readonly holdBall = new THREE.Vector3();
   private holdW = 0;
+  /** How far a jumper's ball has gone over onto the authored shooting palm (eased, so it never pops). */
+  private pocketW = 0;
+  private pocketFrom = new THREE.Vector3();
+  private pocketRate = 7;
+  /** Which part the last ballDepth found the ball deepest in (for checks). */
+  ballPart = '';
   private readonly holdGoal: HandGoal = { target: new THREE.Vector3(), normal: new THREE.Vector3(), flex: 0, w: 0 };
   /** Forearm roll per hand (radians about the hand's long axis), carried between frames. */
   private roll = { l: 0, r: 0 };
@@ -460,12 +474,24 @@ export class Character {
     }
     // Whatever the pose, the arms never go through the body.
     this.clearArms();
+    // (A jumper's ball stays on the palm wherever that left it.)
+    if (this.pocketW > 0 && this.hold) {
+      const u = this.pocketW * this.pocketW * (3 - 2 * this.pocketW);
+      this.palmBall(this.handedness > 0 ? 'r' : 'l', BALL_R * 0.97, this.hold.ball);
+      if (u < 0.999) this.hold.ball.lerp(this.pocketFrom, 1 - u);
+    }
   }
 
   /** Both palms onto a ball held in two hands (see `hold`), eased in so a pick-up never snaps. */
   private gripBall(dt: number) {
     const hd = this.state === 'dunk' || this.state === 'freestyle' ? null : this.hold;
     this.holdW = hd ? Math.min(1, this.holdW + dt * 9) : 0;
+    if (!hd || hd.shoot < 0.999) this.pocketW = 0;
+    else {
+      // (Longer from further: a jumper off a low dribble brings the ball up from the knee.)
+      if (this.pocketW === 0) this.pocketRate = Math.min(7, Math.max(3.5, 2.1 / Math.max(0.01, this.palmBall(this.handedness > 0 ? 'r' : 'l', BALL_R * 0.97, _g3).distanceTo(hd.ball))));
+      this.pocketW = Math.min(1, this.pocketW + dt * this.pocketRate);
+    }
     if (!hd || this.holdW < 0.001) return;
     this.root.updateMatrixWorld(true);
     const yaw = this.root.rotation.y;
@@ -475,7 +501,28 @@ export class Character {
     const g = this.holdGoal;
     // A jumper keeps its authored shooting arm: the ball sits on that palm and only the guide hand moves.
     const pocket = hd.shoot >= 0.999;
-    if (pocket) this.palmBall(ballSide, BALL_R * 0.97, hd.ball);
+    if (pocket) {
+      // Handed over from where the ball was (the dribble, the hold) to the authored shooting arm over a
+      // few frames: the ball hand starts on the ball where the match put it and eases into the pose
+      // (the ball never jumps onto the palm).
+      const u = this.pocketW * this.pocketW * (3 - 2 * this.pocketW);
+      this.pocketFrom.copy(hd.ball);
+      if (u < 0.999) {
+        // The palm turns from on top of it (as it comes up off the dribble) to under and behind it, as
+        // the shooting grip below. (Right in front of the chest the elbow comes out rather than the hand
+        // going off the ball; clearArms still keeps the arm out of the body.)
+        g.normal.copy(F).multiplyScalar(0.5 * u).y = -1 + 1.86 * u;
+        g.normal.normalize();
+        g.target.copy(hd.ball).addScaledVector(g.normal, -BALL_R * 0.98);
+        g.flex = -0.6;
+        g.w = 1 - u;
+        this.solveHand(ballSide, g, false);
+      }
+      // The ball comes on along its own way (up off a dribble the hand can't reach down to yet) and
+      // settles onto the palm as the hand-off completes.
+      this.palmBall(ballSide, BALL_R * 0.97, hd.ball);
+      if (u < 0.999) hd.ball.lerp(this.pocketFrom, 1 - u);
+    }
     for (const side of ['l', 'r'] as const) {
       if (pocket && side === ballSide) continue;
       const sx = side === 'r' ? 1 : -1;
@@ -722,9 +769,13 @@ export class Character {
     const fade = smp.contact ? 0 : 1 - smp.flight * smp.flight * (3 - 2 * smp.flight);
     this.root.localToWorld(this.dribbleBall.set(lat, smp.ball, fwd));
     this.dribbleBall.addScaledVector(this.dribLag, fade);
+    // A stride or a hard cut can bring a leg into its path: it goes round the leg, never through.
+    _dv.copy(this.dribbleBall);
+    this.ballDepth(this.dribbleBall, BALL_R, true);
+    _dv.subVectors(this.dribbleBall, _dv);
     // The palm sits on top of the ball while in contact; in flight it follows its own path above it.
     this.root.localToWorld(_w.set(lat, smp.palm, fwd));
-    if (smp.contact) _w.addScaledVector(this.dribLag, fade);
+    if (smp.contact) _w.addScaledVector(this.dribLag, fade).add(_dv);
     this.reachArm(side, _w, smp.wrist, this.dribbleWeight);
   }
 
@@ -732,14 +783,14 @@ export class Character {
    * Two-bone IK: set the shoulder (pitch + spread), elbow and wrist of one arm so its palm anchor
    * reaches `target` (world), blended over the current pose by `w`.
    */
-  private reachArm(side: 'l' | 'r', target: THREE.Vector3, wrist: number, w: number, roll = 0) {
+  private reachArm(side: 'l' | 'r', target: THREE.Vector3, wrist: number, w: number, roll = 0, guard = true) {
     const B = this.bones;
     const sh = B[`${side}Shoulder`];
     const el = B[`${side}Elbow`];
     const wr = B[`${side}Wrist`];
     const chest = sh.parent!;
     const d = chest.worldToLocal(_v.copy(target)).sub(sh.position);
-    this.clearReach(sh.position, d);
+    if (guard) this.clearReach(sh.position, d);
     const anchor = side === 'r' ? this.rHand.position : this.lHand.position;
     const cw = Math.cos(wrist);
     const sw = Math.sin(wrist);
@@ -965,6 +1016,84 @@ export class Character {
     }
   }
 
+  /**
+   * Keep a ball (centre `p`, world, radius `r` metres) out of the body: the torso, from the hips to
+   * the base of the neck (the jersey's rings, in whichever of the chest / spine / hips frames they
+   * hang off), and the legs (thigh and shin capsules). With `apply`, `p` is moved out to the surface
+   * it went in through and `n` (if given) gets the outward normal (`legs` false: the torso only).
+   * Returns how deep it was (m, 0 = clear); `ballPart` says where.
+   */
+  ballDepth(p: THREE.Vector3, r: number, apply = false, n?: THREE.Vector3, legs = true): number {
+    const h = this.h;
+    const B = this.bones;
+    this.root.updateMatrixWorld(true);
+    let worst = 0;
+    _bp0.copy(p);
+    // Torso.
+    for (const [bone, base, lo] of [
+      [B.chest, J.chest, J.chest],
+      [B.spine, J.spine, J.spine],
+      [B.hips, J.hips, 0.4],
+    ] as const) {
+      bone.worldToLocal(_bp.copy(p));
+      const y = _bp.y / h + base;
+      if (y > 0.9) break;
+      if (y < lo) continue;
+      const ring = jerseyProfile(Math.min(0.86, Math.max(0.42, y)), this.bulk);
+      const ax = ring.rx + r / h + 0.003;
+      const az = ring.rz + r / h + 0.003;
+      let x = _bp.x / h;
+      let z = _bp.z / h - ring.cz;
+      const f = Math.pow(Math.abs(x) / ax, TORSO_N) + Math.pow(Math.abs(z) / az, TORSO_N);
+      if (f < 1) {
+        const k = Math.pow(f, 1 / TORSO_N);
+        worst = (1 - k) * Math.min(ax, az) * h;
+        this.ballPart = 'torso';
+        if (apply) {
+          if (k < 1e-3) z = az;
+          else {
+            x /= k;
+            z /= k;
+          }
+          _bp.x = x * h;
+          _bp.z = (z + ring.cz) * h;
+          p.copy(bone.localToWorld(_bp));
+        }
+      }
+      break;
+    }
+    // Legs.
+    const lb = this.limbBulk;
+    for (const side of legs ? (['l', 'r'] as const) : []) {
+      const hip = B[`${side}Hip`].getWorldPosition(_bA);
+      const knee = B[`${side}Knee`].getWorldPosition(_bB);
+      const ankle = B[`${side}Ankle`].getWorldPosition(_bC);
+      for (const [a, b, ra, rb] of [
+        [hip, knee, 0.058, 0.044],
+        [knee, ankle, 0.045, 0.026],
+      ] as const) {
+        _bS.subVectors(b, a);
+        const L2 = _bS.lengthSq();
+        const t = L2 > 1e-8 ? Math.min(1, Math.max(0, _bp.subVectors(p, a).dot(_bS) / L2)) : 0;
+        const c = _bp.copy(a).addScaledVector(_bS, t);
+        const need = (ra + (rb - ra) * t) * lb * h + r + 0.004;
+        const d = p.distanceTo(c);
+        if (d >= need) continue;
+        if (need - d > worst) this.ballPart = side + (a === hip ? 'Thigh' : 'Shin');
+        worst = Math.max(worst, need - d);
+        if (apply) {
+          const dir = d > 1e-5 ? _bD.subVectors(p, c).divideScalar(d) : _bD.set(Math.sin(this.root.rotation.y), 0, Math.cos(this.root.rotation.y));
+          p.copy(c).addScaledVector(dir, need);
+        }
+      }
+    }
+    if (n && apply && worst > 0) {
+      n.subVectors(p, _bp0);
+      if (n.lengthSq() > 1e-12) n.normalize();
+    }
+    return worst;
+  }
+
   /** Deepest either arm goes into the torso right now (metres; 0 = clear). For checks and tests. */
   armOverlap(): number {
     const B = this.bones;
@@ -977,8 +1106,8 @@ export class Character {
    * Put a hand on a goal: IK to the palm target, then roll the forearm so the palm faces the goal's
    * normal (solved from this frame's arm, then the IK is re-run for the rolled hand).
    */
-  private solveHand(side: 'l' | 'r', g: HandGoal) {
-    this.reachArm(side, g.target, g.flex, Math.min(1, g.w), this.roll[side]);
+  private solveHand(side: 'l' | 'r', g: HandGoal, guard = true) {
+    this.reachArm(side, g.target, g.flex, Math.min(1, g.w), this.roll[side], guard);
     const el = this.bones[`${side}Elbow`];
     el.updateWorldMatrix(true, false);
     // Desired palm normal in the forearm frame; the palm normal after roll ψ and flex f is
@@ -988,7 +1117,7 @@ export class Character {
     const f = g.flex;
     const want = Math.max(-1.9, Math.min(1.9, Math.atan2(n.x, -Math.sin(f) * n.y + Math.cos(f) * n.z)));
     this.roll[side] += (want - this.roll[side]) * Math.min(1, g.w);
-    this.reachArm(side, g.target, g.flex, Math.min(1, g.w), this.roll[side]);
+    this.reachArm(side, g.target, g.flex, Math.min(1, g.w), this.roll[side], guard);
   }
 
   /** The palm's facing direction (world): the hand's local +Z, where the palm anchor sits. */
