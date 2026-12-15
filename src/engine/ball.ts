@@ -45,7 +45,7 @@ export class Ball {
    * A pass in the air. It flies a plain ballistic arc to `to` (where the receiver is meant to meet it)
    * arriving at `arrive` (match time); `oop` marks a lob thrown to be caught above the rim.
    */
-  pass: { fromTeam: number; fromIndex: number; toIndex: number; launchedAt: number; style?: 'chest' | 'bounce' | 'lob'; flight?: number; to?: THREE.Vector3; arrive?: number; oop?: boolean } | null = null;
+  pass: { fromTeam: number; fromIndex: number; toIndex: number; launchedAt: number; style?: 'chest' | 'bounce' | 'lob'; flight?: number; to?: THREE.Vector3; arrive?: number; oop?: boolean; oopQ?: number; oopErr?: number } | null = null;
   events: BallEvent[] = [];
   lastTouchTeam = -1;
   private shadow: THREE.Mesh;

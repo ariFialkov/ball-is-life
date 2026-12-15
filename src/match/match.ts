@@ -67,6 +67,8 @@ interface Action {
   oop?: boolean;
   /** The lob never got to his hands: he comes straight down. */
   oopMissed?: boolean;
+  /** How well the alley-oop lob was timed and placed (0..1): sets how likely the slam goes down. */
+  oopQ?: number;
 }
 
 /** A lob thrown for an alley-oop: where and when the receiver leaves the floor, and where he catches it. */
@@ -78,7 +80,50 @@ interface OopPlan {
   catchPt: THREE.Vector3;
   arriveAt: number;
   flight: number;
+  /** How good a lob this is (see gradeOop): its accuracy, the catch and the finish all follow it. */
+  q: number;
+  verdict: OopVerdict;
 }
+
+export type OopVerdict = 'perfect' | 'good' | 'early' | 'late' | 'contested' | 'flat';
+
+/** Within this (s) of the ideal lead the lob is perfectly timed; by OOP_SPAN it is off altogether. */
+export const OOP_SWEET = 0.06;
+export const OOP_SPAN = 0.36;
+
+/**
+ * Grade an alley-oop lob as it leaves the passer's hand (0..1, the factors multiply):
+ * - timing: `lead` is how long the run-up and the rise take him to get his hands to the catch,
+ *   `ideal` the hang a lob from there wants. Much longer and it was thrown early (a long, floaty
+ *   lob the defense recovers on); shorter and it was late (he gets there first and has to wait,
+ *   killing his momentum);
+ * - momentum: a man flying at the rim rises for it, one standing under it barely gets up;
+ * - a defender near his takeoff or the catch;
+ * - the passer's touch.
+ */
+export function gradeOop(g: { lead: number; ideal: number; toward: number; vTop: number; defDist: number; pass: number }): { q: number; verdict: OopVerdict } {
+  const e = g.lead - g.ideal;
+  const k = clamp((Math.abs(e) - OOP_SWEET) / (OOP_SPAN - OOP_SWEET), 0, 1);
+  const tq = 1 - k * k * (3 - 2 * k);
+  const mq = 0.45 + 0.55 * clamp(g.toward / (0.75 * g.vTop), 0, 1);
+  const dq = 0.3 + 0.7 * clamp((g.defDist - 0.8) / 1.8, 0, 1);
+  const pq = 0.82 + 0.18 * clamp((g.pass - 60) / 35, 0, 1);
+  const q = tq * mq * dq * pq;
+  let verdict: OopVerdict;
+  if (q > 0.8) verdict = 'perfect';
+  else if (q > 0.62) verdict = 'good';
+  else {
+    const worst = Math.min(tq, mq, dq);
+    verdict = worst === tq ? (e > 0 ? 'early' : 'late') : worst === dq ? 'contested' : 'flat';
+  }
+  return { q, verdict };
+}
+
+/** How far (m) an alley-oop lob of grade `q` misses its mark, per axis (gaussian spread). */
+export const oopSpread = (q: number) => 0.04 + 0.42 * (1 - q);
+
+/** The chance a lob that reaches his hands `err` (m) off the ideal spot is knocked off them instead. */
+export const oopFumble = (err: number) => clamp((err - 0.1) / 0.25, 0, 1) * 0.85;
 
 /**
  * A dribble move in progress. Hands use the rig convention: +1 is the side of
@@ -2175,6 +2220,8 @@ export class Match {
     const hand = this.tmpR.set(a.pos.x, 1.6, a.pos.z);
     for (const m of this.teammates(a)) {
       const o = this.planOop(a, m, hand, true);
+      // (A good passer waits for the moment; anyone can mistime it.)
+      if (o && o.q < 0.35 + 0.3 * (a.def.ratings.pass / 100) * this.rng.float(0.5, 1)) continue;
       if (!o) continue;
       if (this.opponents(a).some((x) => hdist(x.pos, o.catchPt) < 1.0 || hdist(x.pos, o.start) < 0.7)) continue;
       return m;
@@ -2599,6 +2646,9 @@ export class Match {
     p *= 1 - 0.55 * Math.min(1, contest);
     // Timing.
     p *= 0.5 + 0.75 * quality;
+    // An alley-oop is finished on the way up off someone else's pass: a lob that isn't right on him
+    // is a lot harder to throw down.
+    if (type === 'dunk' && a.action.oop) p *= 0.3 + 0.7 * (a.action.oopQ ?? quality);
     // ...but shooting while falling away is harder than squaring up, off balance harder still, and a
     // turnaround hardest; other moving shots are penalised by speed.
     if (turn) p *= 1 - 0.52 * turn;
@@ -2778,15 +2828,26 @@ export class Match {
     const oop = style === 'lob' ? this.planOop(a, target, this.ball.pos) : null;
     let to: THREE.Vector3;
     let flight: number;
+    let oopErr = 0;
     if (oop) {
       to = oop.catchPt.clone();
       flight = oop.flight;
+      // Only a perfect lob is put right on his hands; the worse it is, the further it strays.
+      const sp = oopSpread(oop.q);
+      const off = this.tmp3.set(this.rng.gauss() * sp, this.rng.gauss() * sp * 0.6, this.rng.gauss() * sp);
+      to.add(off);
+      oopErr = off.length();
+      if (this.isCtl(a) && !this.autopilot) {
+        const text = { perfect: 'PERFECT LOB', good: 'GOOD LOB', early: 'LOB TOO EARLY', late: 'LOB TOO LATE', contested: 'LOB CONTESTED', flat: 'NO RUN AT THE RIM' }[oop.verdict];
+        this.events.push({ type: 'tip', team: a.team, text });
+      }
       if (this.rng.chance(pBad * 1.8)) {
         // Overthrown or short: he goes up for it all the same.
         to.x += this.rng.float(-1.2, 1.2);
         to.z += this.rng.float(-1.2, 1.2);
         to.y += this.rng.float(-0.2, 0.7);
       }
+      oopErr = Math.max(oopErr, to.distanceTo(oop.catchPt));
       target.oop = oop;
       this.ball.launchTo(to, flight);
     } else {
@@ -2812,7 +2873,7 @@ export class Match {
     }
     this.ball.mode = 'pass';
     this.touch(a);
-    this.ball.pass = { fromTeam: a.team, fromIndex: a.slot, toIndex: target.slot, launchedAt: this.time, style, flight, to, arrive: this.time + flight, oop: !!oop };
+    this.ball.pass = { fromTeam: a.team, fromIndex: a.slot, toIndex: target.slot, launchedAt: this.time, style, flight, to, arrive: this.time + flight, oop: !!oop, oopQ: oop?.q, oopErr };
     this.lastPasser = a;
     this.lastPassTime = this.time;
     this.possession = a.team;
@@ -2874,6 +2935,9 @@ export class Match {
     const fMax = 1.45;
     let flight = tRun + p.tCatch!;
     if (flight > fMax) return null;
+    let defDist = 9;
+    for (const o of this.opponents(m)) defDist = Math.min(defDist, hdist(o.pos, start), Math.hypot(o.pos.x - p.bPre.x, o.pos.z - p.bPre.z));
+    const grade = gradeOop({ lead: flight, ideal: fMin + 0.12, toward, vTop, defDist, pass: passer.def.ratings.pass });
     if (flight < fMin) {
       // He is there early: he eases up on the run (or waits under it) and goes when it's time.
       flight = fMin;
@@ -2881,7 +2945,7 @@ export class Match {
       p = plan(clamp(v, 0.5, vRun));
     }
     const f = evalDunk(p, p.tCatch!, newDunkFrame());
-    return { plan: p, start, startAt: this.time + flight - p.tCatch!, catchPt: f.ballPt.clone(), arriveAt: this.time + flight, flight };
+    return { plan: p, start, startAt: this.time + flight - p.tCatch!, catchPt: f.ballPt.clone(), arriveAt: this.time + flight, flight, q: grade.q, verdict: grade.verdict };
   }
 
   /**
@@ -2947,8 +3011,29 @@ export class Match {
     a.facing = a.yaw;
   }
 
-  /** The lob is in his hands in the air: the dunk carries on with the ball. */
-  private catchOop(a: Athlete) {
+  /**
+   * The lob gets to his hands in the air. Right on them he takes it and the dunk carries on with the
+   * ball (how likely it goes down follows the lob's grade and how far off his hands it came); off to
+   * one side it may be knocked away instead, and he comes down empty-handed.
+   */
+  private catchOop(a: Athlete, q: number, err: number) {
+    const act = a.action;
+    if (this.rng.chance(oopFumble(err))) {
+      const b = this.ball;
+      b.vel.set(b.vel.x * 0.35 + this.rng.float(-1.8, 1.8), Math.abs(b.vel.y) * 0.3 + 1.4, b.vel.z * 0.35 + this.rng.float(-1.8, 1.8));
+      b.mode = 'loose';
+      b.pass = null;
+      if (act.dunk) {
+        act.oopMissed = true;
+        cancelHang(act.dunk);
+        act.dur = act.dunk.tEnd;
+      }
+      this.touch(a);
+      this.events.push({ type: 'tip', team: a.team, text: 'OFF HIS HANDS' });
+      return;
+    }
+    act.oopQ = clamp(q * (1 - 1.6 * Math.max(0, err - 0.1)), 0.05, 1);
+    act.quality = act.oopQ;
     this.giveBall(a);
     this.lastPassTime = this.time;
     this.events.push({ type: 'tip', team: a.team, text: 'ALLEY-OOP!' });
@@ -3983,7 +4068,7 @@ export class Match {
       // Alley-oop: it meets his hands in the air on the way up.
       const ra = receiver?.action;
       if (receiver && ra?.type === 'dunk' && ra.oop && ra.dunk && receiver.dunkFrame && ra.t < ra.dunk.tRel - 0.03 && b.pos.distanceTo(receiver.dunkFrame.ballPt) < 0.42) {
-        this.catchOop(receiver);
+        this.catchOop(receiver, pass.oopQ ?? 0.7, pass.oopErr ?? 0);
         return;
       }
       for (const o of this.athletes) {

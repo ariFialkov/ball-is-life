@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { catchCentre, catchRadius, inCatchReach, stoopFor } from '../src/match/match.ts';
+import { OOP_SPAN, OOP_SWEET, catchCentre, catchRadius, gradeOop, inCatchReach, oopFumble, oopSpread, stoopFor } from '../src/match/match.ts';
 import { OOP_CATCH_U, evalDunk, newDunkFrame, planDunk } from '../src/match/dunk.ts';
 import { RIM_H } from '../src/engine/constants.ts';
 
@@ -79,5 +79,35 @@ describe('alley-oop plan', () => {
       if (prev) expect(f.ballPt.distanceTo(prev)).toBeLessThan(0.25);
       prev = f.ballPt.clone();
     }
+  });
+});
+
+describe('alley-oop lob grade', () => {
+  const ideal = 0.95;
+  const g = (o: Partial<Parameters<typeof gradeOop>[0]> = {}) => gradeOop({ lead: ideal, ideal, toward: 6.5, vTop: 8, defDist: 6, pass: 90, ...o });
+
+  it('a lob right on time to a man flying at the rim is perfect', () => {
+    expect(g().verdict).toBe('perfect');
+    expect(g({ lead: ideal + OOP_SWEET * 0.9 }).q).toBeGreaterThan(0.95);
+  });
+
+  it('thrown early or late it falls away, and says which', () => {
+    expect(g({ lead: ideal + 0.2 }).q).toBeLessThan(g({ lead: ideal + 0.1 }).q);
+    expect(g({ lead: ideal + OOP_SPAN }).q).toBe(0);
+    expect(g({ lead: ideal + 0.3 }).verdict).toBe('early');
+    expect(g({ lead: ideal - 0.3 }).verdict).toBe('late');
+  });
+
+  it('standing under the rim, or a defender at the catch, spoils it', () => {
+    expect(g({ toward: 0 }).verdict).toBe('flat');
+    expect(g({ defDist: 1 }).verdict).toBe('contested');
+    expect(g({ defDist: 1 }).q).toBeLessThan(0.4);
+  });
+
+  it('a worse lob strays further, and one off his hands is often knocked loose', () => {
+    expect(oopSpread(1)).toBeLessThan(0.06);
+    expect(oopSpread(0.3)).toBeGreaterThan(0.3);
+    expect(oopFumble(0.05)).toBe(0);
+    expect(oopFumble(0.3)).toBeGreaterThan(0.5);
   });
 });
