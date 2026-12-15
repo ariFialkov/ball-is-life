@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
 import { buildBody, type BuiltBody, type SkeletonBone } from './body.ts';
-import { J } from './bodyShape.ts';
+import { J, TORSO_N, armholeDistance, bulkFor, jerseyProfile } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
 import { dribbleAt, dribbleTiming, type DribbleParams, type DribbleTiming } from './dribble.ts';
 import { kitFontPromise } from './jersey.ts';
@@ -153,6 +153,39 @@ const _q = new THREE.Quaternion();
 const _g1 = new THREE.Vector3();
 const _g2 = new THREE.Vector3();
 const _g3 = new THREE.Vector3();
+// Arm/torso clearance scratch.
+const _qS = new THREE.Quaternion();
+const _qE = new THREE.Quaternion();
+const _qW = new THREE.Quaternion();
+const _qT = new THREE.Quaternion();
+const _eu = new THREE.Euler();
+const _ax = new THREE.Vector3();
+const _pE = new THREE.Vector3();
+const _pW = new THREE.Vector3();
+const _pA = new THREE.Vector3();
+const _pT = new THREE.Vector3();
+const _tv = new THREE.Vector3();
+const _q2 = new THREE.Quaternion();
+const _qO = new THREE.Quaternion();
+/**
+ * The same (XYZ) rotation written as the Euler triple nearest `ref`: (x, y, z) and (x+π, π−y, z+π)
+ * are one rotation, and each angle can move by whole turns. Blending angle by angle from `ref` then
+ * takes the short way round instead of whirling the arm through a flip.
+ */
+function nearEuler(x: number, y: number, z: number, ref: [number, number, number]): [number, number, number] {
+  const near = (a: number, r: number) => r + wrapPi(a - r);
+  const a: [number, number, number] = [near(x, ref[0]), near(y, ref[1]), near(z, ref[2])];
+  const b: [number, number, number] = [near(x + Math.PI, ref[0]), near(Math.PI - y, ref[1]), near(z + Math.PI, ref[2])];
+  const d = (v: [number, number, number]) => Math.abs(v[0] - ref[0]) + Math.abs(v[1] - ref[1]) + Math.abs(v[2] - ref[2]);
+  return d(a) <= d(b) ? a : b;
+}
+
+/** Arm-mesh thickness (height-normalised, before limb bulk) along the upper arm and the forearm. */
+const UPPER_ARM: [number, number][] = [[0.15, 0.037], [0.3, 0.038], [0.5, 0.035], [0.65, 0.033], [0.8, 0.03], [1, 0.028]];
+const FOREARM: [number, number][] = [[0.2, 0.031], [0.4, 0.029], [0.6, 0.026], [0.8, 0.023], [1, 0.021]];
+const _X = new THREE.Vector3(1, 0, 0);
+const _Y = new THREE.Vector3(0, 1, 0);
+const _Z = new THREE.Vector3(0, 0, 1);
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Rotation conventions (model faces +Z): a limb hanging down (-Y) swings
@@ -176,6 +209,9 @@ export class Character {
   readonly lHand = new THREE.Object3D();
   readonly def: PlayerDef;
   readonly h: number;
+  /** Torso and limb thickness (see buildBody): what the arms have to stay clear of. */
+  private readonly bulk: number;
+  private readonly limbBulk: number;
   private standHipY: number;
   state: AnimState = 'idle';
   stateTime = 0;
@@ -304,6 +340,8 @@ export class Character {
     this.def = def;
     const h = def.height;
     this.h = h;
+    this.bulk = bulkFor(def.pos);
+    this.limbBulk = 1 + (this.bulk - 1) * 1.2;
     this.standHipY = J.hips * h;
     this.built = buildBody(def, kit, teamById(kit.teamId), !!opts.lowDetail);
     this.bones = this.built.bones;
@@ -420,6 +458,8 @@ export class Character {
       const side = (fs.hold ? fs.hold : this.handedness) > 0 ? 'r' : 'l';
       this.reachArm(side, fs.ikTarget, -0.35 + 1.3 * fs.slam, Math.min(1, fs.ikWeight));
     }
+    // Whatever the pose, the arms never go through the body.
+    this.clearArms();
   }
 
   /** Both palms onto a ball held in two hands (see `hold`), eased in so a pick-up never snaps. */
@@ -699,6 +739,7 @@ export class Character {
     const wr = B[`${side}Wrist`];
     const chest = sh.parent!;
     const d = chest.worldToLocal(_v.copy(target)).sub(sh.position);
+    this.clearReach(sh.position, d);
     const anchor = side === 'r' ? this.rHand.position : this.lHand.position;
     const cw = Math.cos(wrist);
     const sw = Math.sin(wrist);
@@ -745,9 +786,191 @@ export class Character {
       c[2] += (v[2] - c[2]) * w;
       B[k].rotation.set(c[0], c[1], c[2]);
     };
-    blend(`${side}Shoulder`, [x, 0, z]);
+    // An elbow tucked into the side: swing it out round the shoulder→hand line (the hand stays put).
+    let sy = 0;
+    let sx = x;
+    let sz = z;
+    _qS.setFromEuler(_eu.set(x, 0, z, sh.rotation.order));
+    _qE.setFromEuler(_eu.set(elbowX, 0, 0, el.rotation.order));
+    _qW.setFromEuler(_eu.set(wrist, roll, 0, wr.rotation.order));
+    _ax.copy(d);
+    if (_ax.lengthSq() > 1e-8 && this.clearArm(side, _qS, _qE, _qW, _ax.normalize(), false)) {
+      _eu.setFromQuaternion(_qS, sh.rotation.order);
+      [sx, sy, sz] = nearEuler(_eu.x, _eu.y, _eu.z, cur[`${side}Shoulder`]);
+    }
+    blend(`${side}Shoulder`, [sx, sy, sz]);
     blend(`${side}Elbow`, [elbowX, 0, 0]);
     blend(`${side}Wrist`, [wrist, roll, 0]);
+  }
+
+  /**
+   * A hand target the arm could only reach through the chest (across the body, or tight against it):
+   * bring it forward until the straight shoulder→hand line clears the torso. `d` is the target
+   * relative to the shoulder `S` (chest-local) and is changed in place.
+   */
+  private clearReach(S: THREE.Vector3, d: THREE.Vector3) {
+    const h = this.h;
+    const r = 0.032 * this.limbBulk;
+    for (let k = 0; k < 16; k++) {
+      const len = d.length();
+      if (len < 1e-6) return;
+      let blocked = false;
+      for (const s of [0.09, 0.13, 0.18, 0.24, 0.3, 0.36]) {
+        const t = (s * h) / len;
+        if (t > 1) break;
+        if (this.torsoDepth(_pT.copy(d).multiplyScalar(t).add(S), r) > 0.002) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked && this.torsoDepth(_pT.copy(d).add(S), 0.02) > 0.002) blocked = true;
+      if (!blocked) return;
+      d.z += 0.02 * h;
+    }
+  }
+
+  /**
+   * How deep (metres) one arm goes into the torso, for a shoulder / elbow / wrist rotation (local
+   * quaternions): spheres the thickness of the arm mesh along the upper arm, the forearm and the hand,
+   * against the jersey surface (the torso's rings, in whichever of the chest / spine / hips frames
+   * they hang off, up through the base of the neck). Up by the shoulder the arm grows out of the
+   * armhole and meets the side at the armpit, so there it only counts where it goes in anywhere else
+   * (across the chest, into the neck).
+   */
+  private armDepth(side: 'l' | 'r', qS: THREE.Quaternion, qE: THREE.Quaternion, qW: THREE.Quaternion): number {
+    const B = this.bones;
+    const sh = B[`${side}Shoulder`];
+    const el = B[`${side}Elbow`];
+    const wr = B[`${side}Wrist`];
+    const anchor = side === 'r' ? this.rHand.position : this.lHand.position;
+    const S = sh.position;
+    _pE.copy(el.position).applyQuaternion(qS).add(S);
+    _q2.copy(qS).multiply(qE);
+    _pW.copy(wr.position).applyQuaternion(_q2).add(_pE);
+    _q2.multiply(qW);
+    _pA.copy(anchor).applyQuaternion(_q2).add(_pW);
+    const lb = this.limbBulk;
+    let worst = 0;
+    for (const [t, r] of UPPER_ARM) worst = Math.max(worst, this.torsoDepth(_pT.lerpVectors(S, _pE, t), r * lb, t < 0.55));
+    for (const [t, r] of FOREARM) worst = Math.max(worst, this.torsoDepth(_pT.lerpVectors(_pE, _pW, t), r * lb));
+    worst = Math.max(worst, this.torsoDepth(_pA, 0.022));
+    return worst;
+  }
+
+  /**
+   * Depth (metres) of a limb sphere (centre chest-local, radius height-normalised) inside the torso.
+   * With `armhole`, a sphere that meets the surface inside an armhole (or the armpit just under it)
+   * doesn't count.
+   */
+  private torsoDepth(p: THREE.Vector3, r: number, armhole = false): number {
+    const h = this.h;
+    const B = this.bones;
+    _tv.copy(p);
+    let y = _tv.y / h + J.chest;
+    if (y < J.chest) {
+      _tv.applyQuaternion(B.chest.quaternion).add(B.chest.position);
+      y = _tv.y / h + J.spine;
+      if (y < J.spine) {
+        _tv.applyQuaternion(B.spine.quaternion).add(B.spine.position);
+        y = _tv.y / h + J.hips;
+      }
+    }
+    // Down to the hips, and up past the jersey's top through the base of the neck.
+    if (y > 0.9 || y < 0.4) return 0;
+    const ring = jerseyProfile(Math.min(0.86, Math.max(0.42, y)), this.bulk);
+    const ax = ring.rx + r + 0.004;
+    const az = ring.rz + r + 0.004;
+    const x = _tv.x / h;
+    const z = _tv.z / h - ring.cz;
+    const f = Math.pow(Math.abs(x) / ax, TORSO_N) + Math.pow(Math.abs(z) / az, TORSO_N);
+    if (f >= 1) return 0;
+    const k = Math.pow(f, 1 / TORSO_N);
+    // Where on the surface the sphere comes through (along the ray from the ring's centre).
+    if (armhole && k > 1e-3 && armholeDistance((x / k) * (ring.rx / ax), y, this.bulk) < (y < 0.77 ? 0.012 : 0)) return 0;
+    return (1 - k) * Math.min(ax, az) * h;
+  }
+
+  /**
+   * Move an arm out of the body: first swing the elbow round the shoulder→hand line (`axis`,
+   * chest-local), which leaves the hand where it is; if that can't clear it and `open` is set, also
+   * open the arm out from the side. Updates the shoulder rotation `qS`; true if it changed.
+   */
+  private clearArm(side: 'l' | 'r', qS: THREE.Quaternion, qE: THREE.Quaternion, qW: THREE.Quaternion, axis: THREE.Vector3, open: boolean): boolean {
+    let best = this.armDepth(side, qS, qE, qW);
+    if (best <= 0) return false;
+    let bestPhi = 0;
+    search: for (let k = 1; k <= 11; k++) {
+      for (const sgn of [1, -1]) {
+        const phi = sgn * k * 0.12;
+        _qT.setFromAxisAngle(axis, phi).multiply(qS);
+        const d = this.armDepth(side, _qT, qE, qW);
+        if (d < best - 1e-5) {
+          best = d;
+          bestPhi = phi;
+        }
+        if (d <= 0) break search;
+      }
+    }
+    if (bestPhi !== 0) qS.premultiply(_qT.setFromAxisAngle(axis, bestPhi));
+    if (best > 0 && open) {
+      // Swing the whole arm out: away from the side (about the chest's forward axis), round to the
+      // front (about its up axis; brings an arm across the body forward of it), raised forward or
+      // back. The smallest swing that clears it wins.
+      const out = side === 'r' ? 1 : -1;
+      _qO.copy(qS);
+      let bestK = 99;
+      for (const [axis, sgn] of [[_Z, out], [_Y, out], [_X, -1], [_X, 1], [_Y, -out]] as const) {
+        for (let k = 1; k <= 30 && k < bestK; k++) {
+          _qT.setFromAxisAngle(axis, sgn * k * 0.05).multiply(_qO);
+          const d = this.armDepth(side, _qT, qE, qW);
+          if (d < best - 1e-5 || (d <= 0 && k < bestK)) {
+            best = d;
+            qS.copy(_qT);
+            if (d <= 0) bestK = k;
+          }
+          if (d <= 0) break;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** After the whole pose: any arm still in the body is swung (and if need be opened) clear of it. */
+  private clearArms() {
+    const B = this.bones;
+    for (const side of ['l', 'r'] as const) {
+      const sh = B[`${side}Shoulder`];
+      const el = B[`${side}Elbow`];
+      const wr = B[`${side}Wrist`];
+      _qS.copy(sh.quaternion);
+      // Hand position (chest-local), for the swing axis.
+      const anchor = side === 'r' ? this.rHand.position : this.lHand.position;
+      _pE.copy(el.position).applyQuaternion(_qS).add(sh.position);
+      _q2.copy(_qS).multiply(el.quaternion);
+      _pW.copy(wr.position).applyQuaternion(_q2).add(_pE);
+      _q2.multiply(wr.quaternion);
+      _ax.copy(anchor).applyQuaternion(_q2).add(_pW).sub(sh.position);
+      if (_ax.lengthSq() < 1e-8) continue;
+      _ax.normalize();
+      // Each pass swings from where the last left it, so a stubborn arm gets a combined swing.
+      let moved = false;
+      for (let pass = 0; pass < 3 && this.clearArm(side, _qS, el.quaternion, wr.quaternion, _ax, true); pass++) moved = true;
+      if (!moved) continue;
+      sh.quaternion.copy(_qS);
+      const c = this.current.bones[`${side}Shoulder`];
+      const [x, y, z] = nearEuler(sh.rotation.x, sh.rotation.y, sh.rotation.z, c);
+      c[0] = x;
+      c[1] = y;
+      c[2] = z;
+    }
+  }
+
+  /** Deepest either arm goes into the torso right now (metres; 0 = clear). For checks and tests. */
+  armOverlap(): number {
+    const B = this.bones;
+    let worst = 0;
+    for (const side of ['l', 'r'] as const) worst = Math.max(worst, this.armDepth(side, B[`${side}Shoulder`].quaternion, B[`${side}Elbow`].quaternion, B[`${side}Wrist`].quaternion));
+    return worst;
   }
 
   /**
@@ -855,9 +1078,11 @@ export class Character {
       b.rAnkle = [0.35 * Math.max(0, -s) * amp, 0, 0];
       p.hipsY = -0.02 - Math.abs(Math.sin(ph)) * 0.026 * amp - 0.05 * amp;
     };
+    // Arms hang just off the sides (in this rig +z swings the l arm toward the midline, -z the r
+    // arm), elbows clear of the waist.
     const idleArms = () => {
-      b.lShoulder = [0.05, 0, 0.14];
-      b.rShoulder = [0.05, 0, -0.14];
+      b.lShoulder = [0.05, 0, -0.13];
+      b.rShoulder = [0.05, 0, 0.13];
       b.lElbow = [-0.25, 0, 0];
       b.rElbow = [-0.25, 0, 0];
       b.lWrist = [0.12, 0, 0];
@@ -865,8 +1090,8 @@ export class Character {
     };
     const runArms = (amp: number) => {
       const s = Math.sin(ph);
-      b.lShoulder = [0.55 * s * amp - 0.3 * amp, 0, 0.18];
-      b.rShoulder = [-0.55 * s * amp - 0.3 * amp, 0, -0.18];
+      b.lShoulder = [0.55 * s * amp - 0.3 * amp, 0, -0.17];
+      b.rShoulder = [-0.55 * s * amp - 0.3 * amp, 0, 0.17];
       b.lElbow = [-1.0 - 0.3 * amp, 0, 0];
       b.rElbow = [-1.0 - 0.3 * amp, 0, 0];
       b.lWrist = [0.2 + 0.15 * s * amp, 0, 0];
@@ -922,7 +1147,8 @@ export class Character {
         b[R] = [-0.35 - pump * 0.25, 0, -hand * 0.3];
         b[RE] = [-0.55 - pump * 0.55, 0, 0];
         b[RW] = [-0.45 + pump * 0.75, 0, 0];
-        b[L] = [-0.6 - 0.15 * amp, 0, hand * 0.55];
+        // Off arm up and out in front as a bar (-hand·z opens it away from the body).
+        b[L] = [-0.6 - 0.15 * amp, 0, -hand * 0.3];
         b[LE] = [-1.35, 0, 0];
         b[LW] = [-0.2, 0, 0];
         b.chest = [0.05, -hand * 0.12, 0];
@@ -1370,8 +1596,8 @@ export class Character {
         b.head = [0.5, 0, 0];
         b.lWrist = [0.3, 0, 0];
         b.rWrist = [0.3, 0, 0];
-        b.lShoulder = [0.2, 0, 0.1];
-        b.rShoulder = [0.2, 0, -0.1];
+        b.lShoulder = [0.2, 0, -0.08];
+        b.rShoulder = [0.2, 0, 0.08];
         b.lElbow = [-0.2, 0, 0];
         b.rElbow = [-0.2, 0, 0];
         b.lHip = [-0.5, 0, -0.1];
@@ -1389,11 +1615,12 @@ export class Character {
         b.rKnee = [0.5, 0, 0];
         b.spine = [0.12, 0, 0];
         b.head = [0.05, 0, 0];
-        // Forearms folded across the stomach, protecting the body for the contact.
-        b.lShoulder = [-0.2, 0.9, 0.1];
-        b.rShoulder = [-0.2, -0.9, -0.1];
-        b.lElbow = [-1.65, 0, 0];
-        b.rElbow = [-1.65, 0, 0];
+        // Forearms folded across the stomach, protecting the body for the contact (elbows a little
+        // forward and out, so the arms sit on the body rather than in it).
+        b.lShoulder = [-0.45, 0.7, -0.2];
+        b.rShoulder = [-0.45, -0.7, 0.2];
+        b.lElbow = [-1.5, 0, 0];
+        b.rElbow = [-1.5, 0, 0];
         b.lWrist = [0.1, 0, 0];
         b.rWrist = [0.1, 0, 0];
         p.hipsY = -0.09;

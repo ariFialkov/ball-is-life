@@ -154,16 +154,25 @@ export function thetaForU(u: number, tab: ArcTable): number {
 }
 
 /**
+ * Signed distance (h units, approximate) from a point on the torso surface to the
+ * edge of an armhole: negative inside it. The armholes are an ellipse around the
+ * shoulder joint, opening straight up above it.
+ */
+export function armholeDistance(x: number, y: number, bulk: number): number {
+  const ax = Math.abs(x);
+  const ex = (ax - J.shoulderX * bulk) / 0.052;
+  const ey = (y - 0.805) / 0.06;
+  const arm = (Math.sqrt(ex * ex + ey * ey) - 1) * 0.052;
+  return y > 0.805 ? Math.min(arm, 0.064 * bulk - ax) : arm;
+}
+
+/**
  * Signed distance (in h units, approximate) from a point on the jersey to its
  * nearest cut-out edge: negative inside the neckline / armholes.
  */
 export function jerseyEdgeDistance(x: number, y: number, z: number, rz: number, bulk: number): number {
   const ax = Math.abs(x);
-  // Armholes: an ellipse around the shoulder joint, opening straight up above it.
-  const ex = (ax - J.shoulderX * bulk) / 0.052;
-  const ey = (y - 0.805) / 0.06;
-  let arm = (Math.sqrt(ex * ex + ey * ey) - 1) * 0.052;
-  if (y > 0.805) arm = Math.min(arm, 0.064 * bulk - ax);
+  const arm = armholeDistance(x, y, bulk);
   // Neckline: a V at the front, a shallow scoop at the back.
   const nf = 0.04 * Math.pow(Math.min(1, Math.max(0, (y - 0.765) / 0.085)), 0.75);
   const nb = 0.044 * Math.pow(Math.min(1, Math.max(0, (y - 0.808) / 0.042)), 0.55);
