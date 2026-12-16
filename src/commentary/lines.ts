@@ -86,7 +86,7 @@ export const LINES: Record<string, Cat> = {
   shotDunk: {
     level: { pbp: 'big', hype: 'max' },
     pbp: ['{P}! Rises up!', '{P}! Going up with it!', 'He takes flight!', 'Look out below!', 'Cleared for takeoff!'],
-    hype: ['Oh, he is going UP!', 'Look out below!', 'Uh oh! Here it comes!'],
+    hype: ['Oh, he is taking off!', 'Look out below!', 'Uh oh! Here it comes!'],
   },
   shotOop: {
     level: { pbp: 'big', hype: 'max' },
