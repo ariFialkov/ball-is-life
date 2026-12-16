@@ -78,7 +78,7 @@ describe('commentary', () => {
   it('keeps a line with no player name in every category, so a call still works for a name with no recording', () => {
     for (const [cat, c] of Object.entries(LINES)) {
       // (Lines that are all about one player are only picked when his name can be said.)
-      if (cat === 'pointsUpdate' || cat.endsWith('Named')) continue;
+      if (cat === 'pointsUpdate' || cat.endsWith('Named') || cat === 'passShort' || cat === 'passLead') continue;
       expect((c.pbp ?? ['x']).some((l) => !/\{(P|A|D)\}/.test(l)), cat).toBe(true);
     }
   });

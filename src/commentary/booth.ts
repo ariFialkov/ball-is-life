@@ -120,6 +120,7 @@ interface Utter {
   holdUntil?: number;
   started?: boolean;
   startedAt?: number;
+  endAt?: number;
   dropped?: boolean;
   /** Trailed off before the end: whatever was to follow it is dropped. */
   cutShort?: boolean;
@@ -186,6 +187,7 @@ export class Booth {
   private possSince = 0;
   private lastMove = -99;
   private passNotes: number[] = [];
+  private lastZone: string | null = null;
   private lastShotTeam: 0 | 1 | -1 = -1;
   private lastShot: { a: Athlete; dist: number; value: number; dunk: boolean; oop: boolean; contest: number; layup: boolean; clutch: boolean } | null = null;
   private shotCall: Utter | null = null;
@@ -366,10 +368,15 @@ export class Booth {
     if (Math.random() > (recent >= 3 ? 0.6 : 0.88)) return;
     const at = this.spot(a);
     const r = Math.random();
-    const cat = at.d < 3.4 ? 'passIn' : at.three && from && this.spot(from).d < 5 ? 'passOut' : recent >= 2 && r < 0.25 ? 'passWhole' : r < 0.62 ? 'passShort' : 'passLead';
+    const cat = at.d < 3.4 ? 'passIn' : at.three && from && this.spot(from).d < 5 ? 'passOut' : recent >= 2 && r < 0.2 ? 'passWhole' : r < 0.52 ? 'passShort' : 'passLead';
     const open = at.three && this.nearestDefender(a) > 3.2;
-    const u = this.line('pbp', cat, { P: a }, { prio: 1, ttl: 0.7, then: !open && at.zone && Math.random() < 0.35 ? at.zone : null });
+    // Where he caught it, now and then (and not the same spot twice running).
+    const where = !open && at.zone && at.zone !== this.lastZone && Math.random() < 0.3 ? at.zone : null;
+    const o: Opt = { prio: 1, ttl: 0.7, then: where };
+    // (A name with no recording: now and then, the ball movement instead.)
+    const u = this.line('pbp', cat, { P: a }, o) ?? (Math.random() < 0.3 ? this.line('pbp', 'passWhole', {}, o) : null);
     if (u) this.passNotes.push(this.t);
+    if (u && where && u.keys.length > 1) this.lastZone = where;
     if (u && open && Math.random() < 0.5) {
       const w = this.line('pbp', 'open', {}, { prio: 1, ttl: 1.2 });
       if (w && Math.random() < 0.25) this.line('hype', 'open', {}, { prio: 1, ttl: 1.5, overlap: 0.15, after: w });
@@ -654,12 +661,12 @@ export class Booth {
   /** A back-and-forth soon, once the play is dead. */
   private chatSoon(when: Exchange['when']) {
     if (this.t - this.lastChat < 20) return;
-    this.chat(when, {}, 7);
+    this.chat(when, {}, 3.5);
   }
 
   private chat(when: Exchange['when'], who: Who, ttl: number) {
     // Now and then (once a game at most) Juice gets a rise out of Walt.
-    const bite = this.bites < 1 && Math.random() < 0.1;
+    const bite = when !== 'intro' && this.bites < 1 && Math.random() < 0.1;
     const all = EXCHANGES.filter((x) => x.when === when);
     let options = all.filter((x) => (bite ? x.rare || x.tail : !x.rare));
     if (!options.length) options = all.filter((x) => !x.rare);
@@ -770,6 +777,8 @@ export class Booth {
     // Drop what has gone stale, and what was to follow a line that never came or was cut short.
     for (const u of this.queue) {
       if (this.t - u.at > u.ttl || (u.after && (u.after.dropped || u.after.cutShort))) u.dropped = true;
+      // A reply that could not come straight back is no longer a reply.
+      else if (u.chat && u.after?.endAt !== undefined && now > u.after.endAt + 1.6) u.dropped = true;
     }
     this.queue = this.queue.filter((u) => !u.dropped);
     // The first line that can start does (each voice keeps its own order).
@@ -851,6 +860,7 @@ export class Booth {
     });
     const over = this.playing.some((p) => p.u.speaker !== u.speaker && p.end - now > 0.15);
     this.playing.push({ u, gain, srcs, end });
+    u.endAt = end;
     this.lastEnd[u.speaker] = end;
     this.lastSpoke[u.speaker] = this.t;
     this.transcript.push({ t: +this.t.toFixed(2), clock: +this.match.clock.toFixed(1), s: u.speaker, text: u.text, over, dur: +(end - now).toFixed(2) });

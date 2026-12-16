@@ -495,7 +495,6 @@ export const INTERRUPTS: string[] = [
   'Get out of here!',
   'Wait, WHAT?!',
   'Lord have mercy!',
-  'Sweet mercy!',
   'Holy guacamole!',
   'Shut the front door!',
 ];
@@ -561,7 +560,7 @@ export const EXCHANGES: Exchange[] = [
   { when: 'dead', rare: true, lines: [['hype', 'Who is that guy? The tall one!'], ['pbp', 'They are all tall, Juice.'], ['hype', 'The REALLY tall one!']] },
 
   // After big plays.
-  { when: 'afterDunk', lines: [['hype', 'Walt, did you SEE that?!']], tail: [['pbp', 'I saw it, Juice. I have eyes.']] },
+  { when: 'afterDunk', lines: [['hype', 'Walt, did you see that?!']], tail: [['pbp', 'I saw it, Juice. I have eyes.']] },
   { when: 'afterDunk', lines: [['hype', 'Walt, I am going to need a minute.']], tail: [['pbp', 'Take all the time you need.']] },
   { when: 'afterDunk', lines: [['pbp', 'A very athletic finish.'], ['hype', 'Athletic?! That was a crime against that poor rim!']] },
   { when: 'afterDunk', lines: [['hype', 'Walt, I think we have to stop the game after that.']], tail: [['pbp', 'We are not stopping the game.']] },
