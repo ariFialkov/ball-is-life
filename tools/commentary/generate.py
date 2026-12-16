@@ -44,12 +44,26 @@ KBPS = 48
 # (emotion exaggeration, guidance weight) by speaker and delivery level. More exaggeration with less
 # guidance is louder, higher and faster.
 DELIVERY = {
-    # Walt: lively as soon as the ball is live, but never pushed so far that the voice climbs out
-    # of its low register (past about 1.1 it does).
-    'pbp': {'calm': (0.5, 0.5), 'up': (0.85, 0.4), 'big': (1.0, 0.35), 'max': (1.1, 0.33)},
+    # Walt: into it as soon as the ball is live. Pushed this far the model sometimes sends the
+    # voice up out of its low register, so those takes are thrown out (PITCH_CEILING).
+    'pbp': {'calm': (0.5, 0.5), 'up': (1.1, 0.33), 'big': (1.25, 0.3), 'max': (1.35, 0.3)},
     # Juice: hollering, and at the top of it close to losing control of his voice.
     'hype': {'calm': (0.7, 0.45), 'up': (1.1, 0.35), 'big': (1.5, 0.28), 'max': (1.8, 0.24)},
 }
+# Names and numbers are a word or two, and pushed that hard they come out strained: they get a
+# livelier reading than the small talk, no more.
+NAME_DELIVERY = {'pbp': {'up': (0.85, 0.4), 'max': (1.0, 0.35)}}
+# Walt stays the deep voice however worked up he gets: a take whose pitch (median, Hz) is above
+# this has gone up into a shriek, and is recorded again.
+PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}}
+
+
+def delivery(c):
+    """(emotion, guidance) for a clip."""
+    names = NAME_DELIVERY.get(c['speaker'], {})
+    if c['key'].split('|')[1] in ('name', 'by', 'pts') and c['level'] in names:
+        return names[c['level']]
+    return DELIVERY[c['speaker']][c['level']]
 # How freely the model samples: Juice a little wilder, so no two hollers come out alike.
 TEMPERATURE = {'pbp': 0.8, 'hype': 0.9}
 VOICE = {'pbp': 'walt.flac', 'hype': 'juice.flac'}
@@ -58,7 +72,7 @@ LOUD = {'pbp': {'calm': -19.0, 'up': -17.5, 'big': -16.0, 'max': -15.0}, 'hype':
 
 
 def take_path(c):
-    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], DELIVERY[c['speaker']][c['level']]] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
+    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], delivery(c)] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
     return os.path.join(TAKES, h)
 
 
@@ -77,6 +91,32 @@ def trim(a, floor=0.015, pad=0.035, tail=0.008):
     if n > 0:
         a[-n:] *= np.linspace(1, 0, n)
     return a
+
+
+def pitch(a):
+    """Median pitch of a clip in Hz (0 if none is found)."""
+    import librosa
+    a = a.astype(np.float32)
+    f0 = librosa.pyin(a, fmin=60, fmax=500, sr=SR)[0]
+    v = f0[~np.isnan(f0)]
+    if len(v) >= 5 and len(v) >= 0.3 * len(f0):
+        return float(np.median(v))
+    # A rough, shouted voice loses the tracker: fall back on the strongest period in each loud frame.
+    n, hop, lo, hi = 1536, 384, SR // 600, SR // 60
+    frames = [a[i:i + n] for i in range(0, len(a) - n, hop)]
+    if not frames:
+        return 0.0
+    rms = np.array([np.sqrt(np.mean(x ** 2)) for x in frames])
+    out = []
+    for x, r in zip(frames, rms):
+        if r < 0.3 * rms.max():
+            continue
+        x = (x - x.mean()) * np.hanning(n)
+        ac = np.correlate(x, x, 'full')[n - 1:]
+        j = lo + int(np.argmax(ac[lo:hi]))
+        if ac[j] > 0.5 * (ac[0] + 1e-9):
+            out.append(SR / j)
+    return float(np.median(out)) if out else 0.0
 
 
 def level(a, target_db):
@@ -225,7 +265,7 @@ def record(spec, shard, limit):
         bs = batches(left, rnd)
         print(f'[{shard[0]}] round {rnd}: {sum(len(b[3]) for b in bs)} clips in {len(bs)} generations', file=sys.stderr, flush=True)
         for bi, (s, lv, k, items) in enumerate(bs):
-            ex, cfg = DELIVERY[s][lv]
+            ex, cfg = delivery(items[0])
             model.conds = conds[s]
             name = k.startswith('name')
             carrier = NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
@@ -283,8 +323,14 @@ def record(spec, shard, limit):
                         score, ok = 0.5 * ali + 0.5 * sim, ali >= 0.45 and (sim >= 0.6 or ali >= 0.75)
                     ok = ok and gap_ok and lo <= dur <= hi
                     score -= 0 if (gap_ok and lo <= dur <= hi) else 0.5
+                    ceiling = PITCH_CEILING.get(s, {}).get(lv)
+                    f0 = pitch(seg) if ceiling else 0.0
+                    if ceiling and f0 > ceiling:
+                        # Too high: try again, and if every take is, the one least over is kept.
+                        ok = False
+                        score -= min(0.45, 0.1 + (f0 / ceiling - 1))
                     if c['key'] not in best or score > best[c['key']][0]:
-                        best[c['key']] = (score, ok, seg, {'key': c['key'], 'text': c['text'], 'heard': heard, 'sim': round(sim, 2), 'align': round(ali, 2), 'dur': round(dur, 2), 'round': rnd, 'ok': bool(ok)})
+                        best[c['key']] = (score, ok, seg, {'key': c['key'], 'text': c['text'], 'heard': heard, 'sim': round(sim, 2), 'align': round(ali, 2), 'dur': round(dur, 2), 'f0': round(f0), 'round': rnd, 'ok': bool(ok)})
             # Save what is settled (good takes now, the best doubtful ones after the last round).
             for c in items:
                 b = best.get(c['key'])
