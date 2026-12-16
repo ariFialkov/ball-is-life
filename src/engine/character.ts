@@ -431,6 +431,31 @@ export class Character {
   private fold = 0;
   private foldV = 0;
   private idleClock = Math.random() * 20;
+  /**
+   * Where he is looking (world), set by the caller each frame: the ball, or up the floor with it in his
+   * hands. `lookAlt` is what he glances at now and then (the basket). Null: the pose's own head.
+   */
+  lookAt: THREE.Vector3 | null = null;
+  lookAlt: THREE.Vector3 | null = null;
+  /** Storage the caller can point lookAt / lookAlt at. */
+  readonly lookPt = new THREE.Vector3();
+  readonly lookAltPt = new THREE.Vector3();
+  private lookW = 0;
+  private lookYaw = 0;
+  private lookYawV = 0;
+  private lookPitch = 0;
+  private lookPitchV = 0;
+  private glanceT = 1.5 + Math.random() * 3;
+  private glanceOn = 0;
+  /** Breathing: phase, and how winded he is (0 rested .. 1 after a long sprint). */
+  private breathPh = Math.random() * 6;
+  private exert = 0;
+  /** Touchdown from a jump (1 at landing, decaying) and how hard it was; the give on a catch. */
+  private landK = 0;
+  private landHard = 0;
+  private prevJump = 0;
+  private catchK = 0;
+  private lookChest = 1;
   /** How far the eyes lead the body into a turn (rad), eased (critically damped) so it never flickers. */
   private turnLead = 0;
   private turnLeadV = 0;
@@ -507,6 +532,9 @@ export class Character {
     // The spine undoes the pelvis's stride yaw about the vertical before it leans, so a forward-leaning
     // torso doesn't swing side to side with every step.
     this.bones.spine.rotation.order = 'YXZ';
+    // The head turns, then nods about where it turned to (a look to the side never becomes a tilt).
+    this.bones.neck.rotation.order = 'YXZ';
+    this.bones.head.rotation.order = 'YXZ';
     this.root.add(this.hips);
     for (const m of this.built.meshes) {
       this.root.add(m);
@@ -537,6 +565,7 @@ export class Character {
 
   setState(s: AnimState) {
     if (this.state === s) return;
+    if (s === 'catch') this.catchK = 1;
     this.state = s;
     this.stateTime = 0;
   }
@@ -585,6 +614,7 @@ export class Character {
       tb.rKnee[0] += 1.9 * st;
       target.hipsY -= 0.19 * this.h * st;
     }
+    this.absorbPose(target, dt);
     this.kineticPose(target);
     // Quick blend for transitions, snappier when entering explosive actions.
     const rate = this.state === 'freestyle' ? 22 : this.state === 'shoot' || this.state === 'fake' || this.state === 'dunk' || this.state === 'layup' || this.state === 'pass' || this.state === 'block' ? 20 : 12;
@@ -1051,6 +1081,49 @@ export class Character {
     this.yawRate += (Math.max(-12, Math.min(12, yr)) - this.yawRate) * Math.min(1, dt * 10);
   }
 
+  /**
+   * The body giving under a load: knees, hips and chest sink into every landing (deeper off a bigger
+   * jump) and into a catch as the ball's weight comes into the hands, then come back up. Also keeps
+   * the breathing going, harder and quicker after he has been running.
+   */
+  private absorbPose(p: Pose, dt: number) {
+    const run = Math.min(1, this.vel.length() / 6);
+    this.exert += ((run > 0.45 ? 1 : 0) - this.exert) * dt * (run > 0.45 ? 0.12 : 0.07);
+    this.breathPh += dt * (2.2 + 2.6 * this.exert);
+    const j = p.jump;
+    if (this.prevJump > 0.06 && j < 0.02 && this.state !== 'dunk' && this.state !== 'freestyle') {
+      this.landK = 1;
+      this.landHard = Math.min(1, this.prevJump / 0.4 + 0.35);
+    }
+    this.prevJump = Math.max(j, this.prevJump * 0.9);
+    if (j < 0.02) this.prevJump = j;
+    this.landK = Math.max(0, this.landK - dt / 0.38);
+    this.catchK = Math.max(0, this.catchK - dt / 0.42);
+    const b = p.bones;
+    if (this.landK > 0 && j < 0.03) {
+      // Fast down, slower up.
+      const u = 1 - this.landK;
+      const k = (u < 0.25 ? Math.sin((u / 0.25) * Math.PI * 0.5) : 1 - smooth((u - 0.25) / 0.75)) * this.landHard;
+      b.lKnee[0] += 0.55 * k;
+      b.rKnee[0] += 0.55 * k;
+      b.lHip[0] -= 0.3 * k;
+      b.rHip[0] -= 0.3 * k;
+      b.spine[0] += 0.14 * k;
+      b.head[0] -= 0.08 * k;
+      p.hipsY -= 0.075 * k;
+    }
+    if (this.catchK > 0 && j < 0.03) {
+      const u = 1 - this.catchK;
+      const k = u < 0.3 ? Math.sin((u / 0.3) * Math.PI * 0.5) : 1 - smooth((u - 0.3) / 0.7);
+      // (In the legs: a bend at the waist would fold the body onto the arms taking the ball.)
+      b.lKnee[0] += 0.26 * k;
+      b.rKnee[0] += 0.26 * k;
+      b.lHip[0] -= 0.14 * k;
+      b.rHip[0] -= 0.14 * k;
+      p.hipsY -= 0.035 * k;
+    }
+  }
+
   /** Additive reactions on top of the authored pose: pumping arms, the plant on a cut, the hop-stop. */
   private kineticPose(p: Pose) {
     if (!GROUNDED_STATES.has(this.state)) return;
@@ -1154,6 +1227,8 @@ export class Character {
     B.chest.rotation.y += 0.45 * this.turnLead;
     B.neck.rotation.y += 0.5 * this.turnLead;
     B.head.rotation.y += 0.7 * this.turnLead;
+    // Breathing lifts the chest (harder when winded).
+    B.chest.rotation.x -= grounded * Math.sin(this.breathPh) * (0.012 + 0.02 * this.exert);
     if (gw > 0.001) {
       // Eyes level: undo the trunk's pitch and roll at the neck (a little forward pitch is let
       // through, more when down in a stance), split over the neck and the head.
@@ -1170,6 +1245,66 @@ export class Character {
       B.neck.rotation.z -= 0.45 * cr;
       B.head.rotation.z -= 0.55 * cr;
     }
+    this.lookStep(dt, gw);
+  }
+
+  /**
+   * Eyes on the play: the head (and a little of the chest) turns to what he is watching, with now and
+   * then a quick glance at something else, through critically damped springs (a head turns quickly but
+   * never snaps). Beyond what the neck can turn it holds at the limit rather than whipping round.
+   */
+  private lookStep(dt: number, gw: number) {
+    const B = this.bones;
+    this.glanceT -= dt;
+    if (this.glanceT <= 0) {
+      if (this.glanceOn > 0) {
+        this.glanceOn = 0;
+        this.glanceT = 2 + Math.random() * 3.5;
+      } else {
+        this.glanceOn = 1;
+        this.glanceT = 0.45 + Math.random() * 0.5;
+      }
+    }
+    const tgt = this.glanceOn > 0 && this.lookAlt ? this.lookAlt : this.lookAt;
+    this.lookW += ((tgt ? gw : 0) - this.lookW) * Math.min(1, dt * 5);
+    let yT = 0;
+    let pT = 0;
+    if (tgt) {
+      const yaw = this.root.rotation.y;
+      const dx = tgt.x - this.root.position.x;
+      const dz = tgt.z - this.root.position.z;
+      const lx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const lz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+      _tq.copy(this.hips.quaternion).multiply(B.spine.quaternion).multiply(B.chest.quaternion);
+      _tf.set(0, 0, 1).applyQuaternion(_tq);
+      const chestYaw = Math.atan2(_tf.x, _tf.z);
+      const raw = wrapPi(Math.atan2(lx, lz) - chestYaw);
+      // (Right behind him: keep turning the way he already is, rather than flipping sides.)
+      yT = Math.abs(raw) > 1.35 ? Math.sign(this.lookYaw || raw) * 1.35 : raw;
+      const eye = this.h * J.head + this.current.hipsY + this.current.jump;
+      const dist = Math.max(0.4, Math.hypot(lx, lz));
+      pT = Math.max(-0.4, Math.min(0.55, Math.atan2(eye - tgt.y, dist) - 0.06));
+    }
+    const K = 70;
+    const C = 2 * Math.sqrt(K);
+    this.lookYawV += ((yT - this.lookYaw) * K - this.lookYawV * C) * dt;
+    this.lookYawV = Math.max(-7, Math.min(7, this.lookYawV));
+    this.lookYaw += this.lookYawV * dt;
+    this.lookPitchV += ((pT - this.lookPitch) * K - this.lookPitchV * C) * dt;
+    this.lookPitch += this.lookPitchV * dt;
+    const w = this.lookW;
+    if (w < 0.001) return;
+    const ly = this.lookYaw * w;
+    const lp = this.lookPitch * w;
+    // With the ball in his hands the chest stays square to it (a twist would carry the torso into
+    // the arms holding it): the neck and head take the whole turn.
+    this.lookChest += ((this.hold || this.dribbling ? 0 : 1) - this.lookChest) * Math.min(1, dt * 8);
+    const cs = 0.18 * this.lookChest;
+    B.chest.rotation.y += cs * ly;
+    B.neck.rotation.y += (0.35 + (0.18 - cs) * 0.45) * ly;
+    B.head.rotation.y += (0.47 + (0.18 - cs) * 0.55) * ly;
+    B.neck.rotation.x += 0.4 * lp;
+    B.head.rotation.x += 0.6 * lp;
   }
 
   /** Advance the dribble and put the dribbling hand on the ball. */
@@ -1813,7 +1948,7 @@ export class Character {
     const LE = hand > 0 ? 'lElbow' : 'rElbow';
     const RW = hand > 0 ? 'rWrist' : 'lWrist';
     const LW = hand > 0 ? 'lWrist' : 'rWrist';
-    const breathe = Math.sin(t * 2.2) * 0.02;
+    const breathe = Math.sin(this.breathPh) * (0.02 + 0.02 * this.exert);
 
     const locomotion = (amp: number) => {
       const s = Math.sin(ph);
@@ -1847,10 +1982,12 @@ export class Character {
       const s = Math.sin(ph);
       b.lShoulder = [0.55 * s * amp - 0.3 * amp, 0, -0.17];
       b.rShoulder = [-0.55 * s * amp - 0.3 * amp, 0, 0.17];
-      b.lElbow = [-1.0 - 0.3 * amp, 0, 0];
-      b.rElbow = [-1.0 - 0.3 * amp, 0, 0];
-      b.lWrist = [0.2 + 0.15 * s * amp, 0, 0];
-      b.rWrist = [0.2 - 0.15 * s * amp, 0, 0];
+      // Loose arms: the elbow closes as the arm comes through and opens behind, the hand trails.
+      const c = Math.cos(ph);
+      b.lElbow = [-1.0 - 0.3 * amp - 0.22 * amp * Math.max(0, -s), 0, 0];
+      b.rElbow = [-1.0 - 0.3 * amp - 0.22 * amp * Math.max(0, s), 0, 0];
+      b.lWrist = [0.2 + 0.15 * s * amp + 0.1 * c * amp, 0, 0];
+      b.rWrist = [0.2 - 0.15 * s * amp - 0.1 * c * amp, 0, 0];
     };
 
     switch (this.state) {

@@ -3887,6 +3887,19 @@ export class Match {
     c.strideDir = speed > 0.6 && fwd < -0.35 * speed ? -1 : 1;
     c.root.position.set(a.pos.x, 0, a.pos.z);
     // (Where the ball is now, for a dribble to pick up from.)
+    // Eyes on the play: the ball (or, with it in his hands, up the floor at eye level), and now and
+    // then a glance at the basket in play.
+    if (this.phase === 'live' || this.phase === 'inbound') {
+      const bk = this.basket(this.possession, c.lookAltPt);
+      bk.y = 1.7;
+      if (this.holder === a) {
+        c.lookAt = c.lookPt.copy(bk);
+        c.lookAlt = null;
+      } else {
+        c.lookAt = c.lookPt.copy(this.ball.pos);
+        c.lookAlt = c.lookAltPt;
+      }
+    } else c.lookAt = c.lookAlt = null;
     c.ballAtValid = this.holder === a;
     if (c.ballAtValid) c.ballAt.copy(this.ball.pos);
     if (act === 'dunk' && a.action.dunk && a.dunkFrame) {
