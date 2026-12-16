@@ -4,8 +4,9 @@
  * Walt Hammond (play-by-play) is the old-school voice: decades on the call, gruff, measured,
  * fundamentals-minded and dry, but he rises with the big moments. He calls the game as it moves:
  * who has it, where it goes next, who is looking for what. Tre "Juice" Jarvis (colour) is new
- * generation: loves the game, knows very little about it (he does not even know the players'
- * names), and hollers when something wild happens. Walt mostly lets him be.
+ * generation: loves the game, knows very little about it, and hollers the moment something
+ * happens: nonsense, whatever comes into his head, now and then the shooter's name ("{P}! Hits
+ * it!", always shouted). Walt mostly lets him be.
  *
  * Lines are audio clips made ahead of time (tools/commentary). Tokens in braces:
  *   {P} the player the call is about, {A} the passer, {D} the defender on the wrong end of it.
@@ -21,7 +22,7 @@
  *       anywhere, but only one of them per phrase and not right before "to/by {P}".
  *   {BY} "by six." and {PTS} "twenty-two points.": their own clips, at the end of a phrase.
  * Every category keeps lines with no player name, so a call still works for a name with no clip
- * (a career rookie's custom name). Only Walt says names.
+ * (a career rookie's custom name). Juice only ever shouts a name ("{P}!"); teams and numbers are Walt's.
  *
  * Changing a line changes its clip: run `npm run commentary` to record the new lines.
  */
@@ -38,7 +39,7 @@ export const BOOTH = {
 interface Cat {
   pbp?: string[];
   hype?: string[];
-  /** Delivery for this situation (default: Walt calm, Juice big). */
+  /** Delivery for this situation (default: Walt up, Juice big). Calm is kept for the small talk. */
   level?: Partial<Record<Speaker, Level>>;
 }
 
@@ -66,14 +67,14 @@ export const LINES: Record<string, Cat> = {
     ],
   },
   pushBreak: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['{P}, pushing it up the floor in a hurry!', '{P}, out on the break!', 'Here they come the other way!', '{T} are off and running!', 'They push the pace.', 'Quickly up the floor.'],
   },
   bringUpTrailing: {
     pbp: ['{T} need a bucket here. They trail {BY}', 'Down {BY}', '{T}, looking to cut into it. They are down {BY}'],
   },
   shotClockLow: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['Shot clock winding down!', 'Five on the shot clock.', 'They have got to get one up.', 'Clock is a problem here.', 'Running out of time on this trip.'],
     hype: ['Somebody, anybody, shoot the ball!', 'Walt, the little clock is almost out of numbers!'],
   },
@@ -102,7 +103,7 @@ export const LINES: Record<string, Cat> = {
   wherePost: { pbp: ['On the low block.', 'Down in the paint.'] },
   whereElbow: { pbp: ['At the elbow.', 'At the free throw line.'] },
   open: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['He is wide open!', 'Nobody near him!', 'They left him all alone!'],
     hype: ['Hello?! Is anybody going to guard that man?!'],
   },
@@ -139,7 +140,7 @@ export const LINES: Record<string, Cat> = {
     pbp: ['Steps back, and creates some room.', 'He creates space for himself.', 'Steps back, gets some daylight.', 'Shakes free with the step back.'],
   },
   drive: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: [
       '{P}, drives the lane.',
       '{P}, puts it on the floor.',
@@ -155,17 +156,24 @@ export const LINES: Record<string, Cat> = {
 
   // ---- Shot release (never says whether it goes in) ----
   shotThree: {
-    level: { pbp: 'up' },
+    level: { hype: 'max', pbp: 'big' },
     pbp: ['{P}, for three...', '{P}, from downtown...', '{P}, lets it fly...', '{P}, fires from deep...', '{P}, launches...', 'Three ball, on the way...', 'Pulls the trigger from deep...', 'Puts up the three...'],
+    hype: [
+      'For threeee!',
+      'From downtown!',
+      'Let it fly!',
+      'Here it comes!',
+      'Ohhh, he is pulling up!',
+    ],
   },
   shotCorner: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['{P}, from the corner...', '{P}, corner three...', 'From the corner...'],
   },
   shotDeep: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['{P}, from way downtown...', 'From thirty feet...', 'Oh, that is a long one...'],
-    hype: ['From WHERE?!', 'Whoa, whoa, that is way too far! Unless...'],
+    hype: ['From where?!', 'Whoa, whoa, that is way too far! Unless...'],
   },
   shotMid: {
     pbp: ['{P}, pulls up...', '{P}, jumper...', '{P}, rises and fires...', 'Fifteen footer...', 'Stops and pops...', 'Leaning in...', 'Pull up jumper...', 'From mid range...'],
@@ -174,33 +182,33 @@ export const LINES: Record<string, Cat> = {
     pbp: ['{P}, fading away...', 'Turnaround jumper...', 'Falling away from the basket...'],
   },
   shotDrive: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['{P}, drives...', '{P}, into the lane...', '{P}, attacks the basket...', '{P}, takes it right at him...', 'Goes hard to the rim...', 'Knifes into the paint...', 'Puts it up in traffic...', 'Floats one up...'],
   },
   /** The shot at the end of a drive Walt has already called. */
   shotFinish: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['Puts it up in traffic...', 'Floats one up...', 'Goes up with it...', 'Lays it up...', 'Up and under...'],
   },
   shotDunk: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['{P}! Rises up!', '{P}! Going up with it!', 'He takes flight!', 'Look out below!', 'Cleared for takeoff!'],
     hype: ['Oh, he is taking off!', 'Look out below!', 'Uh oh! Here it comes!'],
   },
   shotOop: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['The lob!', 'Throws it up top!', '{A}! Tosses it up!'],
     hype: ['He threw it up there! Go get it!', 'Up, up, and away!'],
   },
   shotClutch: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['{P}! For the lead...', '{P}! For the tie...', 'Here is the shot...', 'For the win...'],
     hype: ['I cannot watch! Somebody tell me what happens!'],
   },
 
   // ---- Results ----
   make2: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: [
       'Good.',
       'Knocks it down.',
@@ -223,16 +231,16 @@ export const LINES: Record<string, Cat> = {
   },
   /** The make when nobody called the shot going up: the whole thing in one sentence. */
   make2Named: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['{P}, knocks down the jumper.', '{P}, hits from mid range.', '{P}, gets it to fall.', '{P}, with the bucket.'],
   },
   make2Roll: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['Rolls around... and drops.', 'Gets the friendly roll.', 'The shooter\'s touch. It falls.', 'Hangs on the rim... and in!'],
     hype: ['That ball had to think it over first!', 'The rim said, come on in, friend!'],
   },
   make3: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: [
       'Got it!',
       'Good!',
@@ -247,65 +255,149 @@ export const LINES: Record<string, Cat> = {
       'A big three by {P}!',
       'That is three more by {P}!',
     ],
-    hype: ['Splash! Get the lifeguard, somebody is drowning out there!', 'Cash money! Put it in the bank!', 'Ohh, that is WET!', 'Ring the bell! School is in session!', 'Somebody get a mop, it is raining in here!', 'Pass the hot sauce, because that man is cooking!', 'Grandma, turn on the TV! You have got to see this!', 'Bing, bang, boom, baby!', 'Three! That is the big one! I know that one!', 'Whoo! From way out yonder!'],
+    hype: [
+      'Bang!',
+      'Bang bang!',
+      'Splash! Get the lifeguard, somebody is drowning out there!',
+      'Cash money! Put it in the bank!',
+      'Ohh, that is wet!',
+      'Butter! That was pure butter!',
+      'Somebody get a mop, it is raining in here!',
+      'Pass the hot sauce, because that man is cooking!',
+      'Grandma, turn on the TV! You have got to see this!',
+      'Bing, bang, boom, baby!',
+      'Whoo! From way out yonder!',
+      'Ding ding ding! We have a winner!',
+      'Kaboom from downtown!',
+      'That net did not even move! Did it go in? It went in!',
+    ],
   },
   make3Named: {
-    level: { pbp: 'big' },
+    level: { pbp: 'max' },
     pbp: ['{P}, buries the three!', '{P}, knocks it down from deep!', '{P}, hits from downtown!', '{P}, connects from long range!'],
   },
   make3Deep: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['From the logo! Good!', 'From another area code! He hits!', 'Oh my, the range on that young man!'],
-    hype: ['From the PARKING LOT!', 'He shot that from his car, Walt!', 'That was from a whole other zip code!', 'Wi-fi range! That man has unlimited data!'],
+    hype: [
+      'From the parking lot!',
+      'He shot that from his car, Walt!',
+      'That was from a whole other zip code!',
+      'Wi-fi range! That man has unlimited data!',
+      'He launched that from my mama\'s house!',
+      'Who shoots from there?! He does!',
+    ],
   },
   makeDrive: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['Lays it up and in.', 'Off the glass, good.', 'Kisses it off the window.', 'Finishes at the rim.', 'Scoops it up and in.', 'Tough finish in traffic!', 'With the left hand, good.', 'Gets it to go.', 'Floater, good.', 'Drops it in.', 'Goes up strong, and scores!'],
-    hype: ['Too easy! He did not even break a sweat!', 'Right through the front door! Did nobody lock it?'],
+    hype: [
+      'Too easy! He did not even break a sweat!',
+      'Right through the front door! Did nobody lock it?',
+      'Excuse me, pardon me, coming through!',
+      'Like a hot knife through my aunt\'s cheesecake!',
+    ],
   },
   makeDriveNamed: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['{P}, lays it in.', '{P}, finishes at the rim.', '{P}, scores inside.', '{P}, gets to the rim and scores.'],
   },
   makeDunk: {
     level: { pbp: 'max', hype: 'max' },
     pbp: ['Throws it down!', 'Slams it home!', 'With authority!', 'Oh, what a jam!', 'Flushes it!', 'Hammers it home!', 'A thunderous dunk!', 'Oh my goodness! What a slam!', 'Rocks the rim!', '{P}! With the hammer!', '{P}! Throws it down!'],
     hype: [
-      'OH! He just put that man on a POSTER!',
+      'Oh! He just put that man on a poster!',
       'Kaboom! Somebody call the fire department!',
-      'Great googly moogly! Did you SEE that?!',
-      'Oh no he did NOT! Oh yes he DID!',
+      'Great googly moogly! Did you see that?!',
+      'He came down on him like a piano off a roof!',
+      'That one is going to leave a mark!',
+      'He threw that down with the fury of a thousand grandmas!',
       'Somebody check on that rim, it has a family!',
       'He just dunked on his whole family tree!',
       'That rim is going to need therapy!',
       'I just fell clean out of my chair!',
       'Good gracious alive! He tried to tear the whole thing down!',
-      'That is DISRESPECTFUL! I love it!',
+      'That is disrespectful! I love it!',
       'Sweet potato pie! That man just flew!',
-      'Well butter my biscuit! What was THAT?!',
+      'Well butter my biscuit! What was that?!',
+      'He dunked that so hard my ears popped!',
+      'Timber! Somebody yell timber!',
+      'Ha ha ha! Oh, that is not even fair!',
+      'That rim owed him money, and he came to collect!',
     ],
   },
   makeOop: {
     level: { pbp: 'max', hype: 'max' },
     pbp: ['Alley-oop! Slams it down!', 'The lob, and the jam!', 'What a connection!', 'Up top, and he throws it down!', '{P}! Finishes the lob!'],
-    hype: ['Air mail! Special delivery, baby!', 'He caught that in the CLOUDS!', 'Was that a bird? Was that a plane? No! That was a DUNK!', 'Throw it up, bring it down! I love this game!'],
+    hype: [
+      'Air mail! Special delivery, baby!',
+      'He caught that in the clouds!',
+      'Was that a bird? Was that a plane? No! That was a dunk!',
+      'Throw it up, bring it down! I love this game!',
+      'He picked that out of the sky like an apple!',
+      'Up there with the satellites, and he still caught it!',
+    ],
   },
   makeTough: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['Tough shot... and he hits it!', 'With a hand in his face! Good!', 'Oh, what a shot!', 'How did that go in?', 'Contested... and it falls!'],
-    hype: ['Are you KIDDING me?!', 'He had a whole grown man in his face! Did not matter!', 'That is just rude! Who raised him?', 'Stop it! He did NOT just make that!'],
+    hype: [
+      'Are you kidding me?!',
+      'He had a whole grown man in his face! Did not matter!',
+      'That is just rude! Who raised him?',
+      'Stop it! He did not just make that!',
+      'How?! Somebody explain that to me slowly!',
+      'That is not fair! I am calling the police!',
+    ],
   },
   makeClutch: {
     level: { pbp: 'max', hype: 'max' },
-    pbp: ['He got it! He GOT it!', 'Yes! What a shot!', 'Oh, what a moment!', 'Good! How about that!', 'Bedlam in this building!', '{P}! Delivers!'],
-    hype: ['ICE in his veins! That man is a walking freezer!', 'Cold blooded! Somebody get that man a sweater!', 'Nobody breathe! I am not breathing!', 'Clutch! Certified, stamped, and notarized!', 'I am going to pass out, Walt! Catch me!'],
+    pbp: ['He got it! Oh, he got it!', 'Yes! What a shot!', 'Oh, what a moment!', 'Good! How about that!', 'Bedlam in this building!', '{P}! Delivers!'],
+    hype: ['Ice in his veins! That man is a walking freezer!', 'Cold blooded! Somebody get that man a sweater!', 'Nobody breathe! I am not breathing!', 'Clutch! Certified, stamped, and notarized!', 'I am going to pass out, Walt! Catch me!'],
+  },
+  /** Juice beating Walt to the result, shooter's name and all. Walt finishes the thought. */
+  makeCall: {
+    level: { hype: 'max' },
+    hype: [
+      '{P}! Hits it!',
+      '{P}! Bang!',
+      '{P}! Got it!',
+      '{P}! Oh my goodness!',
+      '{P}! Are you kidding me?!',
+      'Bang!',
+      'It is good! Ha ha!',
+      'Money!',
+      'Cash!',
+      'Ohhh my!',
+      'He hits it! He actually did that!',
+    ],
+  },
+  /** Whatever comes into his head on a big play: said in place of the usual reaction now and then. */
+  wild: {
+    level: { hype: 'max' },
+    hype: [
+      'I felt that one in my teeth!',
+      'I think I just swallowed my gum!',
+      'I spilled my drink, and I do not even care!',
+      'My hat flew off! I was not even wearing a hat!',
+      'Somebody hold my nachos!',
+      'I blacked out for a second! What happened?!',
+      'Wait, hold on, what did I just see?!',
+      'Whoo! Ha ha! Do that again!',
+      'My mama is going to hear about this one!',
+      'I need an adult! Somebody get me an adult!',
+      'Oh, I am telling everybody I was here for that!',
+      'That was so good it made me hungry!',
+      'Ha ha ha! I love this game so much it hurts!',
+      'Did that just happen? Somebody pinch me! Ow! Not that hard!',
+    ],
   },
   makeTie: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['And we are all tied up.', 'That ties the game.', 'A brand new ball game.', 'Knotted up.'],
   },
   makeLeadChange: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['And {T} take the lead.', 'That puts {T} in front.', '{T} back on top.', 'We have a lead change.'],
   },
   /** The scoring team is still behind. */
@@ -335,9 +427,15 @@ export const LINES: Record<string, Cat> = {
     pbp: ['{P}, cannot get it to go.', '{P}, off the mark.', '{P}, no good.', '{P}, misses.'],
   },
   missDunk: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['Off the back iron! No good!', 'Oh, he missed the dunk!', 'The rim says no!', 'Can\'t get it down!'],
-    hype: ['The rim said NO, sir!', 'Oh no! Oh, that is going on the blooper reel!', 'That rim is undefeated, baby!', 'Ooh! He is going to hear about that one at dinner!'],
+    hype: [
+      'The rim said no, sir!',
+      'Oh no! Oh, that is going on the blooper reel!',
+      'That rim is undefeated, baby!',
+      'Ooh! He is going to hear about that one at dinner!',
+      'Ha ha ha! Oh no! I should not laugh! Ha!',
+    ],
   },
   missFt: {
     pbp: ['Misses the free throw.', 'Off the rim.', 'Won\'t go.', 'No good.'],
@@ -352,9 +450,9 @@ export const LINES: Record<string, Cat> = {
     pbp: ['{P}, with the rebound.', '{P}, cleans the glass.', '{P}, pulls it down.', 'Pulled down by {P}.', 'Rebound, grabbed by {P}.', 'Hauled in by {P}.', 'The rebound is taken by {P}.', 'Board, {T}.', 'They control the rebound.'],
   },
   offRebound: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['{P}! Offensive rebound!', 'Second chance, {T}!', 'They keep it alive!', 'Offensive board!', 'Kept alive by {P}!'],
-    hype: ['He said, that one is MINE!', 'He wanted that more than I want tacos!'],
+    hype: ['He said, that one is mine!', 'He wanted that more than I want tacos!'],
   },
   assist: {
     level: { hype: 'up' },
@@ -364,22 +462,33 @@ export const LINES: Record<string, Cat> = {
 
   // ---- Defense and mistakes ----
   block: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['Blocked!', 'Rejected!', 'Swatted away!', 'Denied at the rim!', 'Sends it back!', 'Gets a piece of it!', 'Not today!', '{P}! With the rejection!', '{P}! Says no!', 'Blocked by {P}!', 'Sent back by {P}!'],
     hype: [
-      'Get that weak stuff OUT of here!',
+      'Get that weak stuff out of here!',
       'Not in his house! Wipe your feet on the way out!',
       'Return to sender! Address unknown!',
       'He swatted that like a fly at a barbecue!',
       'Access denied! Wrong password!',
       'Get that garbage out of the kitchen!',
       'Nope! Take that home with you!',
+      'Blocked into next Tuesday!',
+      'He sent that thing to the concession stand!',
+      'No sir! Not today, not tomorrow, not ever!',
     ],
   },
   steal: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['Stolen!', 'Picked off!', 'Taken away!', 'Intercepted!', 'Poked away, and they have it!', 'Jumps the passing lane!', '{P}! With the steal!', '{P}! Picks his pocket!', 'Picked off by {P}!', 'Stolen by {P}!'],
-    hype: ['Pickpocket! Check your wallets, everybody!', 'Robbery! Somebody call the police!', 'That is grand theft basketball!', 'Yoink! Thank you very much!', 'He took that man\'s lunch money!', 'Caught him with his hand in the cookie jar!'],
+    hype: [
+      'Pickpocket! Check your wallets, everybody!',
+      'Robbery! Somebody call the police!',
+      'That is grand theft basketball!',
+      'Yoink! Thank you very much!',
+      'He took that man\'s lunch money!',
+      'Caught him with his hand in the cookie jar!',
+      'Gone! Like my paycheck on a Friday!',
+    ],
   },
   turnover: {
     level: { hype: 'up' },
@@ -392,7 +501,7 @@ export const LINES: Record<string, Cat> = {
   shotClockViolation: {
     level: { hype: 'up' },
     pbp: ['Shot clock violation.', 'They could not get a shot off.', 'The horn sounds. Twenty-four second violation.'],
-    hype: ['Wait, there is a TIME limit?!'],
+    hype: ['Wait, there is a time limit?!'],
   },
   violation: {
     pbp: ['Violation.', 'And that is a violation.', 'Whistle. Violation.'],
@@ -403,16 +512,20 @@ export const LINES: Record<string, Cat> = {
     hype: ['What?! He barely touched him! Oh wait, no, he touched him.', 'Boo! Boo! Wait, which team do we like?'],
   },
   ankles: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['Oh, the crossover!', 'He shook him!', 'Leaves him in the dust!', 'Oh, what a move!', 'Puts him on skates!', '{D}! Is on the floor!', '{P}! What a move!'],
     hype: [
+      'Drops him!',
+      'Sat him down! Somebody pull up a chair!',
       'Ankles! Somebody call a doctor! And a lawyer!',
       'He broke his ankles! He left them right there on the floor!',
       'He put that man in a blender and hit puree!',
       'That poor fella is still looking for his shoes!',
       'He is cooked! Somebody turn the oven off!',
-      'Ooh! I felt that one in MY knees!',
+      'Ooh! I felt that one in my knees!',
       'Skrrt! He hit the brakes and that man kept on driving!',
+      'Down goes the defender! Timber!',
+      'He left that man in a different time zone!',
     ],
   },
   pumpFake: {
@@ -423,20 +536,27 @@ export const LINES: Record<string, Cat> = {
 
   // ---- Situations ----
   heatingUp: {
-    level: { pbp: 'up', hype: 'max' },
+    level: { pbp: 'big', hype: 'max' },
     pbp: ['{P}, is heating up.', '{P}, has it going tonight.', '{P}, feeling it.', '{P}! Again!', 'He cannot miss right now.', 'He is in a rhythm.', 'They have got to find him on defense.'],
-    hype: ['He is on FIRE! Stop, drop, and roll!', 'He is cooking! Somebody get that man an apron!', 'Somebody guard him! My mom could do better than that!', 'He is the main character tonight!', 'They cannot stop him! And believe me, I could not either!'],
+    hype: [
+      'He is on fire! Stop, drop, and roll!',
+      'He is cooking! Somebody get that man an apron!',
+      'Somebody guard him! My mom could do better than that!',
+      'He is the main character tonight!',
+      'They cannot stop him! And believe me, I could not either!',
+      'He cannot miss! I am scared of him now!',
+    ],
   },
   pointsUpdate: {
     pbp: ['{P}, now with {PTS}', '{P}, that gives him {PTS}', 'He is up to {PTS}'],
   },
   run: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['{T} on a run.', '{T} have all the momentum.', 'A big run here for {T}.', 'They are scoring in bunches.'],
     hype: ['Momentum! I can feel it in my bones!', 'Somebody call timeout! Can I call a timeout?'],
   },
   clutch: {
-    level: { pbp: 'up', hype: 'big' },
+    level: { pbp: 'big', hype: 'big' },
     pbp: ['Under a minute to play. And it is tight.', 'Crunch time.', 'Every possession is precious now.', 'This is what you play for.'],
     hype: ['I am sweating through my good shirt, Walt!', 'Oh, my heart! My poor little heart!'],
   },
@@ -462,12 +582,12 @@ export const LINES: Record<string, Cat> = {
     pbp: ['All tied up at the half.', 'Even at the break.'],
   },
   overtime: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['We are going to overtime!', 'Free basketball, folks!', 'We need an extra session!'],
-    hype: ['Bonus basketball! It is like finding fries at the bottom of the bag!', 'There is MORE?! Nobody told me there could be more!'],
+    hype: ['Bonus basketball! It is like finding fries at the bottom of the bag!', 'There is more?! Nobody told me there could be more!'],
   },
   final: {
-    level: { pbp: 'big', hype: 'max' },
+    level: { pbp: 'max', hype: 'max' },
     pbp: ['And that is the ball game!', 'That will do it! {W} win it!', 'The final horn sounds! {W} take it!', 'Ball game! {W} get it done!', '{W} close it out!'],
     hype: ['Good night! Drive home safe, everybody!', 'Game over! Turn out the lights!', 'That is a wrap! Somebody get the bow!', 'Whoo! I am going to need a nap after that one!'],
   },
@@ -475,28 +595,48 @@ export const LINES: Record<string, Cat> = {
     pbp: ['A dominant performance by {W}.', 'Start to finish, it was {W}.', 'This one was never in doubt.'],
   },
   finalClose: {
-    level: { pbp: 'up' },
+    level: { pbp: 'big' },
     pbp: ['What a game!', 'They will be talking about that one for a while.', 'A classic, right down to the wire.'],
   },
 };
 
 /** Juice hollering over the call: short and loud, the instant something wild happens. */
 export const INTERRUPTS: string[] = [
-  'OH!',
+  'Oh!',
+  'Ohhh!',
+  'Ohhh my!',
+  'Bang!',
+  'Boom!',
+  'Wham!',
   'Whoa!',
-  'WALT!',
+  'Walt!',
+  'Whoo!',
+  'Mercy!',
+  'Yowza!',
+  'Kablammo!',
+  'Hoo doggy!',
+  'Hot diggity!',
+  'Good golly!',
   'Oh my goodness!',
   'Stop it!',
-  'No WAY!',
-  'Come ON!',
-  'Hold up!',
+  'No way!',
+  'Come on!',
   'Are you serious?!',
   'Oh, baby!',
   'Get out of here!',
-  'Wait, WHAT?!',
+  'Wait, what?!',
   'Lord have mercy!',
   'Holy guacamole!',
   'Shut the front door!',
+  'Great googly moogly!',
+  'Hippity dippity doo!',
+  'Ding dang doodle!',
+  'Hoo wee, mama!',
+  'Bippity bop bam!',
+  'Jumping jehoshaphat!',
+  'Flim flam kablam!',
+  'Wowee wow wow!',
+  'Ha ha! What?!',
 ];
 
 /**
@@ -557,7 +697,7 @@ export const EXCHANGES: Exchange[] = [
   { when: 'dead', rare: true, lines: [['hype', 'My uncle says he played in this league.'], ['pbp', 'Did he?'], ['hype', 'No.']] },
   { when: 'dead', rare: true, lines: [['hype', 'Walt, do you ever get excited?'], ['pbp', 'I was excited once. Nineteen eighty-seven.'], ['hype', 'What happened?'], ['pbp', 'Heck of a box out.']] },
   { when: 'dead', rare: true, lines: [['hype', 'Walt, did you see? They put me on the kiss cam!'], ['pbp', 'They did not.'], ['hype', 'Well, in my heart they did.']] },
-  { when: 'dead', rare: true, lines: [['hype', 'Who is that guy? The tall one!'], ['pbp', 'They are all tall, Juice.'], ['hype', 'The REALLY tall one!']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Who is that guy? The tall one!'], ['pbp', 'They are all tall, Juice.'], ['hype', 'The really tall one!']] },
 
   // After big plays.
   { when: 'afterDunk', lines: [['hype', 'Walt, did you see that?!']], tail: [['pbp', 'I saw it, Juice. I have eyes.']] },
@@ -567,7 +707,7 @@ export const EXCHANGES: Exchange[] = [
   { when: 'afterThree', lines: [['pbp', 'Good shooting form on that one.'], ['hype', 'Good form?! That was art, Walt! Hang it in a museum!']] },
   { when: 'afterThree', lines: [['hype', 'I would like to formally request that one be worth five points.']], tail: [['pbp', 'Request denied.']] },
   { when: 'afterThree', lines: [['pbp', 'Feet set, elbow in, follow through.'], ['hype', 'Walt, you sound like a cooking show.']] },
-  { when: 'afterBlock', lines: [['pbp', 'Good verticality on the contest.'], ['hype', 'Verticality! I do not know what that means, but YES!']] },
+  { when: 'afterBlock', lines: [['pbp', 'Good verticality on the contest.'], ['hype', 'Verticality! I do not know what that means, but yes!']] },
   { when: 'afterBlock', lines: [['hype', 'He sent that ball to another dimension!']], tail: [['pbp', 'He sent it out of bounds.']] },
   { when: 'afterMiss', lines: [['hype', 'He will make the next one! I believe in him!']], tail: [['pbp', 'Statistically, perhaps.']] },
   { when: 'afterMiss', lines: [['pbp', 'Just a little strong with that one.'], ['hype', 'The rim moved! I saw it move!']] },

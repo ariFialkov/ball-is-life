@@ -423,16 +423,29 @@ export class Booth {
             : s.fade > 0.3 && Math.random() < 0.7
               ? 'shotFade'
               : 'shotMid';
+    // Now and then Juice gets there first ("For threeee!"), and Walt is left to say what became of it.
+    if (cat === 'shotThree' && this.juiceFree() && Math.random() < 0.15) {
+      this.shotCall = this.line('hype', 'shotThree', {}, { prio: 2, ttl: 0.45 });
+      if (this.shotCall) {
+        this.lastHype = this.t;
+        return;
+      }
+    }
     this.shotCall = this.line('pbp', cat, { P: a, A: s.oop ? (this.match.lastPasser ?? undefined) : undefined }, { prio: 2, ttl: 0.45 });
     if (s.value === 3 && s.dist > 8.6 && Math.random() < 0.3) this.line('hype', 'shotDeep', {}, { prio: 2, ttl: 0.8, overlap: 0.3, after: this.shotCall });
   }
 
   /** Whether the shot going up was called, and with the shooter's name. */
-  private shotCalled(): { called: boolean; named: boolean } {
+  private shotCalled(): { called: boolean; named: boolean; byWalt: boolean } {
     const u = this.shotCall;
     this.shotCall = null;
     const called = !!u?.started;
-    return { called, named: called && (u!.text.includes('{P}') || this.t - this.droveAt < 3) };
+    return { called, named: called && (u!.text.includes('{P}') || this.t - this.droveAt < 3), byWalt: called && u!.speaker === 'pbp' };
+  }
+
+  /** Juice has nothing on his lips, nothing waiting, and has been quiet for a moment. */
+  private juiceFree(): boolean {
+    return this.t - this.lastSpoke.hype > 0.3 && this.t - this.lastHype > 5 && !this.queue.some((u) => u.speaker === 'hype');
   }
 
   private scored(e: MatchEvent, assist: Athlete | undefined) {
@@ -442,7 +455,7 @@ export class Booth {
     const s = this.lastShot && this.lastShot.a === a ? this.lastShot : null;
     this.lastShot = null;
     this.lastShotTeam = -1;
-    const { named } = this.shotCalled();
+    const { named, byWalt } = this.shotCalled();
     const margin = m.scores[team] - m.scores[1 - team];
     const lateClose = m.period >= 4 && m.clock < 40;
     const clutch = !!s?.clutch || (lateClose && margin > 0 && margin <= (e.points ?? 2));
@@ -461,7 +474,13 @@ export class Booth {
     const who: Who = { P: a, A: assist, T: team, W: margin > 0 ? team : margin < 0 ? ((1 - team) as 0 | 1) : undefined };
     // Nobody has said who shot it: the make is called in one sentence, name and all.
     const whole = !named && a && LINES[`${cat}Named`] && Math.random() < 0.8 ? `${cat}Named` : cat;
-    this.bigPlay(whole, who, ex, after, cat);
+    // Walt called it going up and Juice cannot wait for him to say it went in: "Eaton! Hits it!"
+    const beat = byWalt && ex === 2 && this.juiceFree() && Math.random() < 0.3 ? this.line('hype', 'makeCall', who, { prio: 2, ttl: 0.8, overlap: 0.2 }) : null;
+    if (beat) {
+      this.line('pbp', cat, who, { prio: 2, ttl: 3, overlap: 0.15, after: beat });
+      this.lastHype = this.t;
+      if (after && Math.random() < 0.3) this.chatSoon(after);
+    } else this.bigPlay(whole, who, ex, after, cat);
 
     // One thing more, if there is room for it: what it did to the score, or who is having a night.
     const leader: 0 | 1 | -1 = margin > 0 ? team : margin < 0 ? ((1 - team) as 0 | 1) : -1;
@@ -530,7 +549,8 @@ export class Booth {
         const yell = this.pickLine('hype', INTERRUPTS, {});
         if (yell) this.enqueue('hype', yell, { prio: 3, ttl: 1.2, over: true, after: call && !midLine ? call : null, afterDelay: 0.25 });
       }
-      this.line('hype', hypeCat, who, { prio: big ? 3 : 2, ttl: 4, overlap: big ? 0.25 : 0.12, after: call });
+      // Mostly about the play; now and then, whatever comes into his head.
+      this.line('hype', ex >= 2 && Math.random() < 0.25 ? 'wild' : hypeCat, who, { prio: big ? 3 : 2, ttl: 4, overlap: big ? 0.25 : 0.12, after: call });
       this.lastHype = this.t;
     }
     if (after && Math.random() < 0.3) this.chatSoon(after);

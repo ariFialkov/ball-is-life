@@ -44,9 +44,14 @@ KBPS = 48
 # (emotion exaggeration, guidance weight) by speaker and delivery level. More exaggeration with less
 # guidance is louder, higher and faster.
 DELIVERY = {
-    'pbp': {'calm': (0.5, 0.5), 'up': (0.7, 0.45), 'big': (0.9, 0.4), 'max': (1.1, 0.35)},
-    'hype': {'calm': (0.7, 0.45), 'up': (0.9, 0.4), 'big': (1.3, 0.3), 'max': (1.6, 0.28)},
+    # Walt: lively as soon as the ball is live, but never pushed so far that the voice climbs out
+    # of its low register (past about 1.1 it does).
+    'pbp': {'calm': (0.5, 0.5), 'up': (0.85, 0.4), 'big': (1.0, 0.35), 'max': (1.1, 0.33)},
+    # Juice: hollering, and at the top of it close to losing control of his voice.
+    'hype': {'calm': (0.7, 0.45), 'up': (1.1, 0.35), 'big': (1.5, 0.28), 'max': (1.8, 0.24)},
 }
+# How freely the model samples: Juice a little wilder, so no two hollers come out alike.
+TEMPERATURE = {'pbp': 0.8, 'hype': 0.9}
 VOICE = {'pbp': 'walt.flac', 'hype': 'juice.flac'}
 # Loudness (dB RMS of the voiced part): big calls sit above the chatter.
 LOUD = {'pbp': {'calm': -19.0, 'up': -17.5, 'big': -16.0, 'max': -15.0}, 'hype': {'calm': -18.0, 'up': -17.0, 'big': -15.0, 'max': -14.0}}
@@ -141,7 +146,7 @@ CARRIER = {
     'pbp': {'calm': 'He puts the shot up.', 'up': 'He lets it fly from the wing!', 'big': 'He goes up with it, look out!', 'max': 'He goes up with it, look out!'},
     'hype': {'calm': 'Oh my goodness, look at that!', 'up': 'Oh my goodness, look at that!', 'big': 'Oh my goodness, look at that!', 'max': 'Oh my goodness, look at that!'},
 }
-NAME_CARRIER = {'calm': 'Here they are.', 'big': 'Look at this!'}
+NAME_CARRIER = {'calm': 'Here they are.', 'up': 'Here they are.', 'big': 'Look at this!', 'max': 'Look at this!'}
 # Names said other ways: mid-sentence ("Okafor," as one of a list, which keeps the voice up), at
 # the end of a pass ("To Okafor.") and as who did it ("By Okafor.").
 FORM_CARRIER = {'namec': 'Here they come.', 'namet': 'He swings it around.', 'nameb': 'Here it is.'}
@@ -233,7 +238,7 @@ def record(spec, shard, limit):
                 said[-1] = re.sub(r',$', '.', said[-1])
             text = ' '.join(([carrier] if carrier else []) + said + ([trail] if trail else []))
             torch.manual_seed(int(hashlib.sha1(f"{items[0]['key']}|{rnd}".encode()).hexdigest()[:8], 16))
-            wav = model.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=0.8 if rnd < 2 else 0.7)
+            wav = model.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=TEMPERATURE[s] if rnd < 2 else 0.7)
             a = wav.squeeze(0).numpy().astype(np.float32)
             spans = al.align(a, SR, text)
             if spans:

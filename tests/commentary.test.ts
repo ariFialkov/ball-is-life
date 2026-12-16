@@ -61,7 +61,8 @@ describe('commentary', () => {
         if ('text' in p && p.lead) expect(/\{/.test(p.text), l).toBe(false);
       }
       expect(/\{(T|O|W|AR)\}[^{]*\b(to|by) \{(P|A|D)\}/.test(l), l).toBe(false);
-      if (s === 'hype') expect(/\{/.test(l), l).toBe(false);
+      // Juice only ever shouts a player's name; teams and numbers are Walt's.
+      if (s === 'hype') expect(/\{(?!(P|A|D)\}!)/.test(l), l).toBe(false);
     }
   });
 
@@ -91,7 +92,8 @@ describe('commentary', () => {
     const echoes = all.filter(([s, l]) => {
       if (s !== 'hype') return false;
       const w = l.toLowerCase().match(/[a-z']+/g) ?? [];
-      const pairs = w.slice(1).map((x, i) => `${w[i]} ${x}`);
+      // (Laughing and nonsense do not count: "ha ha ha", "bang bang".)
+      const pairs = w.slice(1).flatMap((x, i) => (w[i] === x ? [] : [`${w[i]} ${x}`]));
       return new Set(pairs).size < pairs.length;
     });
     expect(echoes.length).toBeLessThanOrEqual(4);

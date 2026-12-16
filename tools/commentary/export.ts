@@ -39,7 +39,7 @@ const take = (s: Speaker, line: string, level: Level) => {
   }
 };
 for (const cat of Object.values(LINES)) {
-  for (const s of ['pbp', 'hype'] as Speaker[]) for (const l of cat[s] ?? []) take(s, l, cat.level?.[s] ?? (s === 'pbp' ? 'calm' : 'big'));
+  for (const s of ['pbp', 'hype'] as Speaker[]) for (const l of cat[s] ?? []) take(s, l, cat.level?.[s] ?? (s === 'pbp' ? 'up' : 'big'));
 }
 for (const l of INTERRUPTS) take('hype', l, 'big');
 for (const ex of EXCHANGES) for (const [s, l] of [...ex.lines, ...(ex.tail ?? [])]) take(s, l, s === 'pbp' ? 'calm' : 'up');
@@ -49,13 +49,13 @@ for (const u of names) {
   for (const t of TEAMS) {
     for (const p of t.roster) {
       const say = SAY[p.last] ?? p.last;
-      add({ key: nameKey(s, p.last, v), speaker: s, text: nameText(say, v), expect: '', group: `team-${t.id}`, level: v === 'x' ? 'big' : 'calm' });
+      add({ key: nameKey(s, p.last, v), speaker: s, text: nameText(say, v), expect: '', group: `team-${t.id}`, level: v === 'x' ? 'max' : 'up' });
     }
   }
 }
 for (const u of nums) {
   const [s, k] = u.split('|') as [Speaker, 'BY' | 'PTS'];
-  if (k === 'BY') for (let n = 1; n <= MAX_BY; n++) add({ key: byKey(s, n), speaker: s, text: `by ${numberWords(n)}.`, expect: `by ${numberWords(n)}`, group: s, level: 'calm' });
-  else for (let n = MIN_PTS; n <= MAX_PTS; n++) add({ key: ptsKey(s, n), speaker: s, text: `${numberWords(n)} points.`, expect: `${numberWords(n)} points`, group: s, level: 'calm' });
+  if (k === 'BY') for (let n = 1; n <= MAX_BY; n++) add({ key: byKey(s, n), speaker: s, text: `by ${numberWords(n)}.`, expect: `by ${numberWords(n)}`, group: s, level: 'up' });
+  else for (let n = MIN_PTS; n <= MAX_PTS; n++) add({ key: ptsKey(s, n), speaker: s, text: `${numberWords(n)} points.`, expect: `${numberWords(n)} points`, group: s, level: 'up' });
 }
 process.stdout.write(JSON.stringify([...clips.values()]));
