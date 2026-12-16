@@ -4,3 +4,4 @@ dist
 *.log
 .DS_Store
 tools/commentary/.cache/
+__pycache__/
