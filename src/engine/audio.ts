@@ -19,6 +19,36 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  private voiceIn: AudioNode | null = null;
+  /**
+   * The commentary bus: a broadcast voice chain (low cut, presence lift, a little compression)
+   * into the master, so it mutes with the rest of the sound.
+   */
+  voiceBus(): { ctx: AudioContext; input: AudioNode } | null {
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return null;
+    if (!this.voiceIn) {
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 110;
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 3000;
+      presence.Q.value = 0.9;
+      presence.gain.value = 3;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -20;
+      comp.ratio.value = 3;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.15;
+      const out = ctx.createGain();
+      out.gain.value = 1.5;
+      hp.connect(presence).connect(comp).connect(out).connect(this.master);
+      this.voiceIn = hp;
+    }
+    return { ctx, input: this.voiceIn };
+  }
+
   /** Must be called from a user gesture at least once. */
   unlock() {
     this.ensure();

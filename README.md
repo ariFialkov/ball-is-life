@@ -25,6 +25,27 @@ series and to rosters that keep getting updated.
   **play of the game** before the final. Any button skips the open or a replay. Replays are drawn
   from a rolling recording of the scene; the match is paused while one plays, so they never touch
   the game.
+- **Commentary**: a two-man booth calls every game (Settings → Commentary turns it off).
+  - **Walt Hammond** (play-by-play) is the old-school voice: measured, precise, all fundamentals,
+    and very dry. He calls the ball coming up, the shot as it leaves the hands ("Okafor for
+    three..."), the result, rebounds, fouls, runs, hot hands, the score and the breaks.
+  - **Tre "Juice" Jarvis** (colour) is new school: he loves the game and knows almost nothing about
+    it. He erupts on the big plays (dunks, alley-oops, deep threes, blocks, broken ankles, clutch
+    shots). When one comes out of nowhere while Walt is mid-sentence, Juice talks straight over
+    him, Walt makes the call, and sometimes he picks his thread back up ("As I was saying.").
+  - In dead time the two trade lines (intros at the open, banter at the line, at the half and at
+    the final).
+  - Calls only use what has already happened on the floor: a shot is called on the release and its
+    result when it lands, so the booth never gives away how a play turns out.
+  - Every line is a recorded clip. Names, teams, margins ("lead by six") and points totals are
+    separate clips stitched in, as broadcast games do. The script is `src/commentary/lines.ts`; the
+    booth logic (who speaks, priorities, interruptions, no repeats) is `src/commentary/booth.ts`.
+  - The voices are made with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (open weights,
+    Apache-2.0, runs locally). Each voice is a blend of Kokoro's stock voices; no real person's
+    voice is cloned. After editing lines, re-record with `npm run commentary`. That needs Python
+    with `pip install kokoro-onnx soundfile numpy` and ffmpeg; the model is downloaded once. Only
+    new or changed lines are recorded. The clips are packed per voice and per team into
+    `public/commentary` (under 6 MB per game, cached by the service worker).
 
 ## Asset catalog (for artists)
 

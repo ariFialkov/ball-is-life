@@ -44,6 +44,8 @@ export interface Settings {
   coop: boolean;
   /** Co-op with one controller: false = P1 on the controller and P2 on the keyboard; true = the other way round. */
   coopSwap: boolean;
+  /** The broadcast booth (two commentators) during games. */
+  commentary: boolean;
 }
 
 export interface CareerGameLog {
@@ -121,7 +123,7 @@ const VERSION = 2;
 function defaults(): SaveData {
   return {
     version: VERSION,
-    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false },
+    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true },
     career: null,
     playoffs: null,
     rounds: [],

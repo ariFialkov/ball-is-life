@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "commentary": "mkdir -p tools/commentary/.cache && node --experimental-strip-types tools/commentary/export.ts > tools/commentary/.cache/clips.json && python3 tools/commentary/generate.py tools/commentary/.cache/clips.json"
   },
   "dependencies": {
     "@rollerz/framework": "0.2.1",

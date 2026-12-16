@@ -6,6 +6,7 @@ import { audio } from '../../engine/audio.ts';
 import { ReplayRecorder, type Clip } from '../../match/replay.ts';
 import * as THREE from 'three';
 import { coopDevices } from '../coop.ts';
+import { Booth } from '../../commentary/booth.ts';
 
 export interface GameResult {
   scores: [number, number];
@@ -42,6 +43,10 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   app.camera.attackDir = match.attackDir(match.possession);
   app.camera.prime(match.ball.pos);
   const hud = new Hud(app.overlay, match, app.renderer.camera, app.input, { strip: opts.strip });
+  // The commentary team (not in sped-up automated runs).
+  const booth = new Booth(match, store.data.settings.commentary && app.timeScale === 1);
+  booth.intro();
+  (window as any).__booth = booth;
   const touchSetting = store.data.settings.touch;
   const showTouch = touchSetting === 'on' || (touchSetting === 'auto' && app.mobile);
   app.touch.setVisible(showTouch);
@@ -63,6 +68,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     if (paused || finished) return;
     paused = true;
     match.paused = true;
+    booth.silence();
     const resume = h('button', { class: 'btn primary', 'data-nav-back': '', 'data-nav-default': '' }, 'RESUME');
     resume.onclick = () => closeDialog();
     const cam = h('button', { class: 'btn' }, `CAMERA: ${app.camera.mode.toUpperCase()}`);
@@ -94,6 +100,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   };
 
   const startSim = (text: string) => {
+    booth.silence();
     simOverlay = h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, text), h('div', { class: 'scoreline' }, `${match.scores[0]} – ${match.scores[1]}`), h('div', { class: 'muted' }, 'SIMULATING...'));
     app.overlay.appendChild(simOverlay);
     simTimer = 1.6;
@@ -181,6 +188,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   const destroy = () => {
     app.input.coop = null;
     hud.destroy();
+    booth.destroy();
     app.touch.setVisible(false);
     dialog?.remove();
     simOverlay?.remove();
@@ -202,6 +210,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.camera.manualLook.set(0, 1.4, 0);
         app.camera.update(dt, app.camera.manualLook, t);
         for (const x of match.athletes) if (x.onCourt) x.char.update(dt, 0);
+        booth.update(dt, []);
         if (stageT > 4.6 || (stageT > 0.4 && anyPress())) beginPlay();
         return;
       }
@@ -220,6 +229,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.camera.manualPos.set(replay.focus.x + Math.cos(ang) * 5.6, 1.5 + Math.max(0, ball.y - 2) * 0.4, replay.focus.z + Math.sin(ang) * 5.6);
         app.camera.manualLook.set(replay.focus.x, THREE.MathUtils.clamp(replay.focus.y, 1.1, 3.2), replay.focus.z);
         app.camera.update(dt, app.camera.manualLook, t);
+        booth.update(dt, []);
         if (at >= c.times[c.times.length - 1] || (replay.t > 0.3 && anyPress())) endReplay();
         return;
       }
@@ -260,6 +270,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
       opts.onTick?.(match);
       const events = match.takeEvents();
       hud.update(dt, match, events);
+      booth.update(dt, events);
       if (broadcast) {
         rec.capture(dt);
         // Highlights: made dunks, threes and blocks (clutch time and our team count for more).

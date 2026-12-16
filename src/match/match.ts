@@ -247,11 +247,17 @@ interface ScreenState {
 }
 
 export interface MatchEvent {
-  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft';
+  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft' | 'call';
   team: 0 | 1;
   text: string;
   points?: number;
   athlete?: Athlete;
+  /** 'call' events (for the commentary, never shown): what happened. */
+  kind?: 'shot' | 'ankles' | 'pumpfake';
+  /** The defender on the wrong end of it (ankles, pump fake). */
+  victim?: Athlete;
+  /** A shot leaving the hands. Says nothing about whether it will go in. */
+  shot?: { value: 2 | 3; dist: number; dunk: boolean; layup: boolean; oop: boolean; contest: number; fade: number };
 }
 
 export interface CareerOptions {
@@ -577,7 +583,7 @@ export class Match {
   events: MatchEvent[] = [];
   elapsed = 0;
   time = 0;
-  private lastPasser: Athlete | null = null;
+  lastPasser: Athlete | null = null;
   private lastPassTime = -10;
   /** The current throw-in, from the whistle until the inbound pass is touched. */
   inbound: InboundState | null = null;
@@ -2540,6 +2546,7 @@ export class Match {
       if (this.rng.chance(clamp(p, 0.03, 0.85))) {
         who.stunned = kind === 'stepback' ? 0.45 : kind === 'spin' || kind === 'cross' ? 0.8 : 0.6;
         if (this.userOf(a)) this.events.push({ type: 'tip', team: a.team, text: kind === 'stepback' ? 'CREATED SPACE' : 'ANKLES!' });
+        if (kind !== 'stepback') this.events.push({ type: 'call', kind: 'ankles', team: a.team, text: '', athlete: a, victim: who });
       }
     }
   }
@@ -2778,6 +2785,7 @@ export class Match {
       return;
     }
     this.ball.mode = 'shot';
+    this.events.push({ type: 'call', kind: 'shot', team: a.team, text: '', athlete: a, shot: { value: three ? 3 : 2, dist, dunk: type === 'dunk', layup: type === 'layup', oop: !!a.action.oop, contest, fade: a.action.fade ?? 0 } });
     this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false };
     const target = this.tmp2.set(basket.x, RIM_H + 0.02, 0);
     if (type === 'dunk') {
@@ -3096,6 +3104,7 @@ export class Match {
       o.bitUntil = this.time + 1.0;
       a.action.bit = true;
       this.events.push({ type: 'tip', team: a.team, text: `${o.def.last.toUpperCase()} BIT ON THE FAKE` });
+      if (primary) this.events.push({ type: 'call', kind: 'pumpfake', team: a.team, text: '', athlete: a, victim: o });
     }
   }
 
