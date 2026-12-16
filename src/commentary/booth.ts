@@ -512,13 +512,16 @@ export class Booth {
     const hype = !!LINES[hypeCat]?.hype && Math.random() < hypeP && this.t - this.lastHype > (ex >= 3 ? 0 : 6);
     if (ex >= 3) this.dropChat();
     const big = ex >= 3;
+    // Mid-sentence already? Then Juice's holler does not wait for the call.
+    const now = audio.voiceBus()?.ctx.currentTime ?? 0;
+    const midLine = this.playing.some((p) => p.u.speaker === 'pbp' && p.end - now > 0.2);
     const o: Opt = { prio: big ? 3 : 2, ttl: big ? 2.5 : 1.4 };
     const call = this.line('pbp', cat, who, o) ?? (cat !== hypeCat ? this.line('pbp', hypeCat, who, o) : null);
     if (hype) {
       if (big && Math.random() < 0.55) {
         // He cannot wait for Walt to finish: straight over the top, a beat into the call.
         const yell = this.pickLine('hype', INTERRUPTS, {});
-        if (yell) this.enqueue('hype', yell, { prio: 3, ttl: 1.2, over: true, after: call && this.waltFree() ? call : null, afterDelay: 0.25 });
+        if (yell) this.enqueue('hype', yell, { prio: 3, ttl: 1.2, over: true, after: call && !midLine ? call : null, afterDelay: 0.25 });
       }
       this.line('hype', hypeCat, who, { prio: big ? 3 : 2, ttl: 4, overlap: big ? 0.25 : 0.12, after: call });
       this.lastHype = this.t;
