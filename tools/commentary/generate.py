@@ -243,6 +243,10 @@ def record(spec, shard, limit):
                     nchar = len(c['text'])
                     lo, hi = 0.035 * nchar + 0.12, (0.1 * nchar + 0.55 if k == 'name' else 0.13 * nchar + 0.9)
                     gap_ok = (prev_end == 0 or gap0 >= 0.1) and (last or gap1 >= 0.1)
+                    # A clip that is already loud in its first or last few ms was cut inside a sound.
+                    e = int(0.012 * SR)
+                    rms = lambda x: float(np.sqrt(np.mean(x ** 2)))
+                    gap_ok = gap_ok and len(seg) > 2 * e and max(rms(seg[:e]), rms(seg[-e:])) <= 0.12 * float(np.abs(seg).max() + 1e-9)
                     ali = float(np.mean([w[3] for w in ws]))
                     heard = ears.hear(seg) if k != 'name' else ''
                     sim = similarity(c['expect'], heard) if c['expect'] else ali

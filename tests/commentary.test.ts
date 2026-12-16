@@ -66,5 +66,14 @@ describe('commentary', () => {
   it('does not have Juice saying everything twice', () => {
     const doubled = all.filter(([s, l]) => s === 'hype' && /^(.{3,}?)[!.,] \1[!.]?$/i.test(l.trim()));
     expect(doubled).toEqual([]);
+    // Echoing his own phrase ("At nothing! At NOTHING!") is a tic when it turns up all the time:
+    // a pair of words may come back within a line only in a handful of deliberate jokes.
+    const echoes = all.filter(([s, l]) => {
+      if (s !== 'hype') return false;
+      const w = l.toLowerCase().match(/[a-z']+/g) ?? [];
+      const pairs = w.slice(1).map((x, i) => `${w[i]} ${x}`);
+      return new Set(pairs).size < pairs.length;
+    });
+    expect(echoes.length).toBeLessThanOrEqual(4);
   });
 });
