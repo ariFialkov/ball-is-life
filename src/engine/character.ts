@@ -154,6 +154,24 @@ const GAZE_STATES = new Set<AnimState>(['idle', 'idleBall', 'run', 'dribble', 'd
  */
 const PLANK = 0.55;
 const _tq = new THREE.Quaternion();
+// Feet: sole contact points in the ankle's frame (height-normalised: heel, the ball of the foot
+// either side, the toe), and scratch for the grounding pass.
+const SOLE: [number, number, number][] = [
+  [0, -0.055, -0.045],
+  [-0.028, -0.055, 0.07],
+  [0.028, -0.055, 0.07],
+  [0, -0.05, 0.115],
+];
+const _UP = new THREE.Vector3(0, 1, 0);
+const _fH = new THREE.Vector3();
+const _fA = new THREE.Vector3();
+const _fT = new THREE.Vector3();
+const _fU = new THREE.Vector3();
+const _fP = new THREE.Vector3();
+const _fq = new THREE.Quaternion();
+const _fq2 = new THREE.Quaternion();
+const _fqA = new THREE.Quaternion();
+const _fqP = new THREE.Quaternion();
 const _tq2 = new THREE.Quaternion();
 const _tf = new THREE.Vector3();
 const _v = new THREE.Vector3();
@@ -636,6 +654,7 @@ export class Character {
     this.current.jump = target.jump;
     this.applyPose(this.current);
     this.torsoStep(dt);
+    this.groundFeet();
     this.dribbleStep(dt);
     // Dunk: each hand to its goal, the forearm rolled so the palm faces the ball (or the rim).
     if (this.state === 'dunk') {
@@ -1326,8 +1345,8 @@ export class Character {
     const m = this.moveBlend;
     this.root.updateMatrixWorld(true);
     // Where the ball goes, in the body frame: outside the hip on the ball side, further out front when running.
-    const lat = hand * 0.165 * h;
-    const fwd = (0.1 + 0.09 * m) * h;
+    const lat = hand * 0.195 * h;
+    const fwd = (0.115 + 0.09 * m) * h;
     const sh = this.root.worldToLocal(this.bones[`${side}Shoulder`].getWorldPosition(_v));
     const elbow = this.bones[`${side}Elbow`].position.length();
     const anchor = this.rHand.position;
@@ -1928,6 +1947,79 @@ export class Character {
     this.hips.position.set(this.shift, hh * Math.cos(pl) + p.jump, hh * Math.sin(pl));
     this.shadowBlob.scale.setScalar(1 - Math.min(0.6, p.jump * 0.6));
     (this.shadowBlob.material as THREE.MeshBasicMaterial).opacity = 0.25 - Math.min(0.15, p.jump * 0.2);
+  }
+
+  /** Lowest point of the sole (world y) for a foot at `A` turned `q`. */
+  private soleLow(A: THREE.Vector3, q: THREE.Quaternion): number {
+    let low = Infinity;
+    for (const p of SOLE) {
+      _fP.set(p[0] * this.h, p[1] * this.h, p[2] * this.h).applyQuaternion(q).add(A);
+      if (_fP.y < low) low = _fP.y;
+    }
+    return low;
+  }
+
+  /**
+   * Feet on the floor: whatever the pose above asks of the legs, no part of a sole goes below the
+   * court. A foot on or just over the floor is set down on it, its sole laid flat unless it is
+   * meant to be tipped well up (a push-off through the toes, a heel strike), and each leg reaches it
+   * by bending or straightening the knee and swinging the thigh (two-bone IK), keeping the foot's own
+   * turn. A foot clearly in the air is left alone, with a smooth hand-over between the two.
+   */
+  private groundFeet() {
+    const B = this.bones;
+    this.root.updateMatrixWorld(true);
+    const floor = this.root.getWorldPosition(_fT).y;
+    const pull = 1 - smooth(Math.min(1, this.vel.length() / 1.2));
+    for (const side of ['l', 'r'] as const) {
+      const hip = B[`${side}Hip`];
+      const knee = B[`${side}Knee`];
+      const ank = B[`${side}Ankle`];
+      const A = ank.getWorldPosition(_fA);
+      const qA = ank.getWorldQuaternion(_fqA);
+      // Lay a foot that's down flat (pitch and roll), keeping where it points.
+      const low0 = this.soleLow(A, qA) - floor;
+      const near = low0 <= 0 ? 1 : 1 - smooth(Math.min(1, low0 / 0.04));
+      _fU.set(0, 1, 0).applyQuaternion(qA);
+      const tilt = Math.acos(Math.max(-1, Math.min(1, _fU.y)));
+      const fw = near * (1 - smooth(Math.min(1, Math.max(0, (tilt - 0.12) / 0.3))));
+      if (fw > 0.001) {
+        _fq.setFromUnitVectors(_fU, _UP).multiply(qA);
+        qA.slerp(_fq, fw);
+      }
+      // Out of the floor on a soft floor (a foot coming down eases onto the court over the last
+      // couple of centimetres instead of stopping dead, so the knee takes the landing smoothly);
+      // standing, a foot hovering just over it is set down on it.
+      const low = this.soleLow(A, qA) - floor;
+      const S = 0.02;
+      let to = low >= S ? low : S * Math.exp((low - S) / S);
+      to *= 1 - pull * (1 - smooth(Math.min(1, to / 0.04)));
+      const dy = to - low;
+      if (Math.abs(dy) < 1e-5 && fw < 0.001) continue;
+      _fT.copy(A);
+      _fT.y += dy;
+      const H = hip.getWorldPosition(_fH);
+      const L1 = knee.position.length();
+      const L2 = ank.position.length();
+      if (Math.abs(dy) > 1e-5) {
+        const d = Math.max(Math.abs(L1 - L2) + 1e-4, Math.min((L1 + L2) * 0.9995, _fT.distanceTo(H)));
+        const c = (d * d - L1 * L1 - L2 * L2) / (2 * L1 * L2);
+        knee.rotation.x = Math.acos(Math.max(-1, Math.min(1, c)));
+        hip.updateMatrixWorld(true);
+        // Swing the thigh so the ankle lands on the target.
+        _fU.copy(ank.getWorldPosition(_fP)).sub(H).normalize();
+        _fP.copy(_fT).sub(H).normalize();
+        _fq.setFromUnitVectors(_fU, _fP);
+        hip.parent!.getWorldQuaternion(_fqP);
+        hip.getWorldQuaternion(_fq2);
+        _fq.multiply(_fq2).premultiply(_fqP.invert());
+        hip.quaternion.copy(_fq);
+        hip.updateMatrixWorld(true);
+      }
+      // The foot keeps the world turn chosen above.
+      knee.getWorldQuaternion(_fq2);
+      ank.quaternion.copy(_fq2.invert().multiply(qA));
+    }
   }
 
   /** Height of the body above the floor (jump). */
