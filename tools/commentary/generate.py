@@ -17,12 +17,14 @@ Output, in public/commentary/:
 
 Usage (from the repo root; `npm run commentary` does all of it):
   node --experimental-strip-types tools/commentary/export.ts > tools/commentary/.cache/clips.json
-  python tools/commentary/generate.py tools/commentary/.cache/clips.json [--shard i/n] [--no-pack]
+  python tools/commentary/generate.py tools/commentary/.cache/clips.json [--shard i/n] [--limit k] [--no-pack]
   python tools/commentary/generate.py tools/commentary/.cache/clips.json --pack-only
 Needs Python 3.11 with: pip install chatterbox-tts "setuptools<81" sherpa-onnx soundfile; ffmpeg on
 the PATH (set COMMENTARY_PYTHON to that interpreter for `npm run commentary`). Models are fetched once (Chatterbox from Hugging Face, set HF_HUB_DISABLE_XET=1 behind a
 strict proxy; the recogniser from the sherpa-onnx GitHub release). A full recording takes a few
-hours on four CPU cores; run two shards side by side (--shard 0/2 and 1/2) to use them well.
+hours on four CPU cores; run two shards side by side (--shard 0/2 and 1/2) to use them well. The
+process grows by a few GB an hour, so record in short runs: tools/commentary/record.sh does that
+(it reruns `--limit 120` until nothing is left, for each shard, then packs).
 """
 import difflib, hashlib, json, os, re, subprocess, sys, tarfile, time, urllib.request
 import numpy as np
@@ -176,7 +178,9 @@ def batches(todo, rnd):
     return out
 
 
-def record(spec, shard):
+def record(spec, shard, limit):
+    """Records this shard's missing clips (at most `limit` of them: the process grows by a few GB an
+    hour, so long recordings are done as a series of short runs). Returns how many are still to do."""
     import torch
     threads = max(1, (os.cpu_count() or 4) // shard[1])
     torch.set_num_threads(threads)
@@ -184,10 +188,15 @@ def record(spec, shard):
     sys.path.insert(0, HERE)
     from align import Aligner
     os.makedirs(TAKES, exist_ok=True)
-    todo = [c for c in spec if not os.path.exists(take_path(c) + '.wav')]
-    print(f'{len(todo)} clips to record', file=sys.stderr)
+    own = lambda c: int(hashlib.sha1(c['key'].encode()).hexdigest()[:8], 16) % shard[1] == shard[0]
+    todo = [c for c in spec if own(c) and not os.path.exists(take_path(c) + '.wav')]
+    rest = max(0, len(todo) - limit)
+    print(f'[{shard[0]}] {len(todo)} clips to record' + (f', {limit} of them in this run' if rest else ''), file=sys.stderr)
     if not todo:
-        return
+        return 0
+    # Whole groups at a time, so a short run still fills its generations.
+    todo.sort(key=lambda c: (c['speaker'], c['level'], kind(c)))
+    todo = todo[:limit]
     model = ChatterboxTTS.from_pretrained(device='cpu')
     ears = Recogniser(threads)
     al = Aligner()
@@ -201,9 +210,7 @@ def record(spec, shard):
         left = [c for c in todo if not best.get(c['key'], (0, False))[1]]
         if not left:
             break
-        bs = [b for i, b in enumerate(batches(left, rnd)) if i % shard[1] == shard[0]] if rnd == 0 else batches([c for c in left if c['key'] in mine], rnd)
-        if rnd == 0:
-            mine = {c['key'] for b in bs for c in b[3]}
+        bs = batches(left, rnd)
         print(f'[{shard[0]}] round {rnd}: {sum(len(b[3]) for b in bs)} clips in {len(bs)} generations', file=sys.stderr, flush=True)
         for bi, (s, lv, k, items) in enumerate(bs):
             ex, cfg = DELIVERY[s][lv]
@@ -261,9 +268,11 @@ def record(spec, shard):
                 el = time.time() - t0
                 print(f'[{shard[0]}] round {rnd}: {bi + 1}/{len(bs)} generations, {el / 60:.0f} min', file=sys.stderr, flush=True)
     # Anything that never produced a take at all (alignment failed every time).
-    missing = [c['key'] for c in todo if c['key'] in mine and not os.path.exists(take_path(c) + '.wav')]
+    missing = [c['key'] for c in todo if not os.path.exists(take_path(c) + '.wav')]
     if missing:
         print(f'[{shard[0]}] no take for: {missing}', file=sys.stderr)
+        return -1
+    return rest
 
 
 def pack(spec):
@@ -305,8 +314,12 @@ def main():
     if '--shard' in args:
         i, n = args[args.index('--shard') + 1].split('/')
         shard = (int(i), int(n))
+    limit = int(args[args.index('--limit') + 1]) if '--limit' in args else 10 ** 9
     if '--pack-only' not in args:
-        record(spec, shard)
+        rest = record(spec, shard, limit)
+        if rest:
+            # 3: more to record (run again); 1: some clips could not be recorded at all.
+            sys.exit(3 if rest > 0 else 1)
     if '--no-pack' not in args:
         pack(spec)
 

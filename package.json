@@ -10,7 +10,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "commentary": "mkdir -p tools/commentary/.cache && node --experimental-strip-types tools/commentary/export.ts > tools/commentary/.cache/clips.json && ${COMMENTARY_PYTHON:-python3} tools/commentary/generate.py tools/commentary/.cache/clips.json"
+    "commentary": "tools/commentary/record.sh"
   },
   "dependencies": {
     "@rollerz/framework": "0.2.1",
