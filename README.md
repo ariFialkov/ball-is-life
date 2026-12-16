@@ -26,26 +26,34 @@ series and to rosters that keep getting updated.
   from a rolling recording of the scene; the match is paused while one plays, so they never touch
   the game.
 - **Commentary**: a two-man booth calls every game (Settings → Commentary turns it off).
-  - **Walt Hammond** (play-by-play) is the old-school voice: measured, precise, all fundamentals,
-    and very dry. He calls the ball coming up, the shot as it leaves the hands ("Okafor for
-    three..."), the result, rebounds, fouls, runs, hot hands, the score and the breaks.
+  - **Walt Hammond** (play-by-play) is the old-school voice: gruff, measured, all fundamentals and
+    very dry, but he rises with the big moments. He calls the ball coming up, the shot as it leaves
+    the hands ("Okafor. For three..."), the result, rebounds, fouls, runs, hot hands, the score and
+    the breaks.
   - **Tre "Juice" Jarvis** (colour) is new school: he loves the game and knows almost nothing about
-    it. He erupts on the big plays (dunks, alley-oops, deep threes, blocks, broken ankles, clutch
-    shots). When one comes out of nowhere while Walt is mid-sentence, Juice talks straight over
-    him, Walt makes the call, and sometimes he picks his thread back up ("As I was saying.").
+    it (not even the players' names). He hollers on the big plays (dunks, alley-oops, deep threes,
+    blocks, broken ankles, clutch shots). When one comes out of nowhere while Walt is mid-sentence,
+    Juice talks straight over him, Walt makes the call, and sometimes he picks his thread back up
+    ("As I was saying.").
   - In dead time the two trade lines (intros at the open, banter at the line, at the half and at
     the final).
   - Calls only use what has already happened on the floor: a shot is called on the release and its
     result when it lands, so the booth never gives away how a play turns out.
-  - Every line is a recorded clip. Names, teams, margins ("lead by six") and points totals are
-    separate clips stitched in, as broadcast games do. The script is `src/commentary/lines.ts`; the
-    booth logic (who speaks, priorities, interruptions, no repeats) is `src/commentary/booth.ts`.
-  - The voices are made with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (open weights,
-    Apache-2.0, runs locally). Each voice is a blend of Kokoro's stock voices; no real person's
-    voice is cloned. After editing lines, re-record with `npm run commentary`. That needs Python
-    with `pip install kokoro-onnx soundfile numpy` and ffmpeg; the model is downloaded once. Only
-    new or changed lines are recorded. The clips are packed per voice and per team into
-    `public/commentary` (under 6 MB per game, cached by the service worker).
+  - Every line is a recorded clip. A player's name is its own clip, said as its own beat before the
+    call; team names are recorded inside whole phrases, once per team; margins ("by six") and
+    points totals are their own clips. The script is `src/commentary/lines.ts`; the booth logic
+    (who speaks, priorities, interruptions, no repeats) is `src/commentary/booth.ts`.
+  - The voices are made with [Chatterbox](https://github.com/resemble-ai/chatterbox) (open
+    weights, MIT licence, runs locally). It takes an emotion setting per line, which is what lets
+    Walt rise with a big play and Juice holler. Each commentator's timbre comes from a short
+    reference in `tools/commentary/voices`; both are synthetic voices, not recordings of a person,
+    and no real person's voice is cloned.
+  - Recording (`npm run commentary`, see `tools/commentary/generate.py` for the setup) records a
+    few lines per generation and cuts them apart with a forced aligner, because the model is
+    unreliable on one or two words said alone. Every clip is checked by transcribing it back with a
+    speech recogniser, and re-recorded if the words or the length are off. Only new or changed
+    lines are recorded; a full recording takes a few hours on four CPU cores. The clips are packed
+    per voice and per team into `public/commentary` and cached by the service worker.
 
 ## Asset catalog (for artists)
 

@@ -1,46 +1,48 @@
 /** Splitting booth lines into recorded pieces. Shared by the clip exporter and the runtime so both agree on clip keys. */
 import type { Speaker } from './lines.ts';
 
-export type Tok = 'P' | 'A' | 'D' | 'T' | 'O' | 'W' | 'LEAD' | 'TRAIL' | 'PTS' | 'AR';
-/** How a name is read: mid-sentence, shouted, or ending a sentence. */
-export type Var = 'n' | 'x' | 'e';
-export type Part = { text: string } | { tok: Tok; v: Var };
+/** Player names are their own clips, said as their own beat ("Okafor. Brings it up."). */
+export type NameTok = 'P' | 'A' | 'D';
+/** Team and arena names are recorded inside the whole phrase, once per team. */
+export type TeamTok = 'T' | 'O' | 'W' | 'AR';
+export type NumTok = 'BY' | 'PTS';
+/** How a name is said: as a statement, or shouted. */
+export type Var = 'n' | 'x';
+export type Part = { text: string } | { chunk: string; tok: TeamTok } | { name: NameTok; v: Var } | { num: NumTok };
 
-const TOKEN = /\{(P|A|D|T|O|W|LEAD|TRAIL|PTS|AR)\}([,!.?]?)/g;
+const SPLIT = /\{(P|A|D|BY|PTS)\}([,!.?]?)/g;
+const TEAM = /\{(T|O|W|AR)\}/g;
 
 export function parseLine(line: string): Part[] {
   const parts: Part[] = [];
+  const text = (s: string) => {
+    const t = s.replace(/^[\s,]+/, '').trim();
+    if (!t) return;
+    const toks = [...t.matchAll(TEAM)].map((m) => m[1] as TeamTok);
+    if (toks.length) parts.push({ chunk: t, tok: toks[0] });
+    else parts.push({ text: t });
+  };
   let at = 0;
-  for (const m of line.matchAll(TOKEN)) {
-    const before = clean(line.slice(at, m.index));
-    if (before) parts.push({ text: before });
-    const p = m[2];
-    parts.push({ tok: m[1] as Tok, v: p === '!' ? 'x' : p === '.' || p === '?' ? 'e' : 'n' });
+  for (const m of line.matchAll(SPLIT)) {
+    text(line.slice(at, m.index));
+    if (m[1] === 'BY' || m[1] === 'PTS') parts.push({ num: m[1] });
+    else parts.push({ name: m[1] as NameTok, v: m[2] === '!' ? 'x' : 'n' });
     at = m.index! + m[0].length;
   }
-  const rest = clean(line.slice(at));
-  if (rest) parts.push({ text: rest });
+  text(line.slice(at));
   return parts;
 }
 
-/** Leading punctuation belongs to the token before it; drop it with the spaces. */
-function clean(s: string): string {
-  return s.replace(/^[\s,]+/, '').trim();
+/** A team phrase as it is said for one team: "{T} with it." -> "The Krakens with it." */
+export function fillChunk(chunk: string, teamName: string, arena: string): string {
+  const s = chunk.replace(TEAM, (_, t: TeamTok) => (t === 'AR' ? arena : `the ${teamName}`));
+  // "the" opens a sentence at the start and after a full stop.
+  return s.replace(/(^|[.!?]\s+)the /g, (_, pre: string) => `${pre}The `);
 }
 
-export function tokensOf(line: string): Tok[] {
-  return parseLine(line).flatMap((p) => ('tok' in p ? [p.tok] : []));
-}
-
-/** Clip keys. Text clips are keyed by what is said; name clips by what they stand for. */
+/** Clip keys. */
 export const textKey = (s: Speaker, text: string) => `${s}|${text}`;
+export const chunkKey = (s: Speaker, chunk: string, teamId: string) => `${s}|chunk|${teamId}|${chunk}`;
 export const nameKey = (s: Speaker, last: string, v: Var) => `${s}|name|${last}|${v}`;
-export const teamKey = (s: Speaker, teamId: string, v: Var) => `${s}|team|${teamId}|${v}`;
-export const arenaKey = (s: Speaker, teamId: string, v: Var) => `${s}|arena|${teamId}|${v}`;
-export const marginKey = (s: Speaker, kind: 'lead' | 'trail', n: number, v: Var) => `${s}|${kind}|${n}|${v}`;
-export const ptsKey = (s: Speaker, n: number, v: Var) => `${s}|pts|${n}|${v}`;
-
-/** What a token piece is read as (the text the recording says). */
-export function spoken(word: string, v: Var): string {
-  return word + (v === 'x' ? '!' : v === 'e' ? '.' : ',');
-}
+export const byKey = (s: Speaker, n: number) => `${s}|by|${n}`;
+export const ptsKey = (s: Speaker, n: number) => `${s}|pts|${n}`;

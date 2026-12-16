@@ -1,97 +1,284 @@
 #!/usr/bin/env python3
 """Records the broadcast booth: every clip export.ts lists, in the two commentators' voices.
 
-Text to speech is Kokoro (open weights, Apache-2.0) run locally through kokoro-onnx; no service is
-called. Each voice is a blend of Kokoro's stock voices (no real person's voice is cloned).
+The voice model is Chatterbox (Resemble AI, MIT licence), run locally on the CPU. It takes an
+emotion setting per line, which is what lets Walt rise with a big play and Juice holler. Each
+commentator's voice comes from a short reference recording in tools/commentary/voices; both
+references are synthetic voices (blends of Kokoro's stock voices), not recordings of a person.
+
+Every clip is checked: it is transcribed back with a speech recogniser (Whisper base, through
+sherpa-onnx) and re-recorded with another seed if the words or the length are off; the best take
+is kept. Takes are cached by text and settings, so only new or changed lines are recorded.
 
 Output, in public/commentary/:
   <group>.<hash>.mp3  each clip is a complete MP3 file, packed back to back (a clip can be cut out
                       by its byte range and decoded on its own)
   index.json          clip key -> [group, byte offset, byte length, seconds]
 
-Usage (from the repo root; `npm run commentary` does both steps):
+Usage (from the repo root; `npm run commentary` does all of it):
   node --experimental-strip-types tools/commentary/export.ts > tools/commentary/.cache/clips.json
-  python3 tools/commentary/generate.py tools/commentary/.cache/clips.json
-Needs: pip install kokoro-onnx soundfile numpy; ffmpeg on the PATH. The model (~330 MB) is fetched
-once from the kokoro-onnx GitHub release into tools/commentary/.cache.
+  python tools/commentary/generate.py tools/commentary/.cache/clips.json [--shard i/n] [--no-pack]
+  python tools/commentary/generate.py tools/commentary/.cache/clips.json --pack-only
+Needs Python 3.11 with: pip install chatterbox-tts "setuptools<81" sherpa-onnx soundfile; ffmpeg on
+the PATH (set COMMENTARY_PYTHON to that interpreter for `npm run commentary`). Models are fetched once (Chatterbox from Hugging Face, set HF_HUB_DISABLE_XET=1 behind a
+strict proxy; the recogniser from the sherpa-onnx GitHub release). A full recording takes a few
+hours on four CPU cores; run two shards side by side (--shard 0/2 and 1/2) to use them well.
 """
-import hashlib, json, os, subprocess, sys, tempfile, urllib.request
+import difflib, hashlib, json, os, re, subprocess, sys, tarfile, time, urllib.request
 import numpy as np
 import soundfile as sf
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CACHE = os.path.join(ROOT, 'tools', 'commentary', '.cache')
+HERE = os.path.join(ROOT, 'tools', 'commentary')
+CACHE = os.path.join(HERE, '.cache')
+TAKES = os.path.join(CACHE, 'takes')
 OUT = os.path.join(ROOT, 'public', 'commentary')
-REL = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/'
-MODEL, VOICES = 'kokoro-v1.0.onnx', 'voices-v1.0.bin'
+ASR_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.en.tar.bz2'
+ASR_DIR = os.path.join(CACHE, 'sherpa-onnx-whisper-base.en')
 
-# The two voices. Walt: a deep, measured baritone. Juice: brighter, higher and quicker.
-VOICE = {
-    'pbp': {'blend': [('am_michael', 0.75), ('am_onyx', 0.25)], 'speed': 1.02, 'loud': -17.0},
-    'hype': {'blend': [('am_liam', 0.5), ('am_eric', 0.5)], 'speed': 1.12, 'loud': -15.0},
-}
-VERSION = 'v1'  # bump to re-record everything
+VERSION = 'v2'  # bump to re-record everything
 SR = 24000
-KBPS = 40
+KBPS = 48
+# (emotion exaggeration, guidance weight) by speaker and delivery level. More exaggeration with less
+# guidance is louder, higher and faster.
+DELIVERY = {
+    'pbp': {'calm': (0.5, 0.5), 'up': (0.7, 0.45), 'big': (0.9, 0.4), 'max': (1.1, 0.35)},
+    'hype': {'calm': (0.7, 0.45), 'up': (0.9, 0.4), 'big': (1.3, 0.3), 'max': (1.6, 0.28)},
+}
+VOICE = {'pbp': 'walt.flac', 'hype': 'juice.flac'}
+# Loudness (dB RMS of the voiced part): big calls sit above the chatter.
+LOUD = {'pbp': {'calm': -19.0, 'up': -17.5, 'big': -16.0, 'max': -15.0}, 'hype': {'calm': -18.0, 'up': -17.0, 'big': -15.0, 'max': -14.0}}
 
 
-def fetch(name):
-    path = os.path.join(CACHE, name)
-    if not os.path.exists(path):
-        print('downloading', name, file=sys.stderr)
-        urllib.request.urlretrieve(REL + name, path + '.part')
-        os.replace(path + '.part', path)
-    return path
+def take_path(c):
+    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], DELIVERY[c['speaker']][c['level']]]).encode()).hexdigest()[:16]
+    return os.path.join(TAKES, h)
 
 
-def trim(a, floor=0.012, pad=0.03):
+def trim(a, floor=0.015, pad=0.035):
     """Cut leading/trailing silence (keep a few ms so consonants are not clipped)."""
     env = np.convolve(np.abs(a), np.ones(240) / 240, mode='same')
     idx = np.where(env > floor * max(1e-6, env.max()))[0]
     if len(idx) == 0:
         return a
     p = int(pad * SR)
-    return a[max(0, idx[0] - p): min(len(a), idx[-1] + p)]
+    a = a[max(0, idx[0] - p): min(len(a), idx[-1] + p)].copy()
+    n = min(len(a) // 2, int(0.008 * SR))
+    if n > 0:
+        ramp = np.linspace(0, 1, n)
+        a[:n] *= ramp
+        a[-n:] *= ramp[::-1]
+    return a
 
 
 def level(a, target_db):
-    """Loudness by RMS of the voiced part, then a soft limit on peaks."""
-    voiced = a[np.abs(a) > 0.02 * np.abs(a).max()]
+    voiced = a[np.abs(a) > 0.05 * np.abs(a).max()]
     rms = np.sqrt(np.mean(voiced ** 2)) if len(voiced) else 1e-3
     a = a * (10 ** (target_db / 20) / max(rms, 1e-4))
-    return np.tanh(a * 1.2) / np.tanh(1.2)
+    return np.tanh(a * 1.1) / np.tanh(1.1)
 
 
-def main():
-    spec = json.load(open(sys.argv[1]))
-    os.makedirs(CACHE, exist_ok=True)
+def words(t):
+    t = t.lower().replace('-', ' ')
+    return re.sub(r"[^a-z0-9' ]", ' ', t).split()
+
+
+ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
+TENS = ' ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+
+
+def number(w):
+    """Digits as the recogniser writes them -> words ("22" -> "twenty two", "1987" -> "nineteen eighty seven")."""
+    if w == "5'9":
+        return 'five foot nine'
+    if not w.isdigit():
+        return w
+    n = int(w)
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + (' ' + ONES[n % 10] if n % 10 else '')
+    if 1000 <= n < 10000:
+        return number(str(n // 100)) + ' ' + (number(str(n % 100)) if n % 100 else 'hundred')
+    return w
+
+
+def similarity(ref, hyp):
+    """0..1: how much of what should be said was heard (character level, so near-homophones score well)."""
+    r = ' '.join(words(ref))
+    h = ' '.join(number(w) for w in words(hyp))
+    if not r:
+        return 1.0
+    return difflib.SequenceMatcher(None, r, h).ratio()
+
+
+class Recogniser:
+    def __init__(self, threads):
+        import sherpa_onnx
+        if not os.path.isdir(ASR_DIR):
+            print('downloading the recogniser', file=sys.stderr)
+            tmp = os.path.join(CACHE, 'asr.tar.bz2')
+            urllib.request.urlretrieve(ASR_URL, tmp)
+            with tarfile.open(tmp) as t:
+                t.extractall(CACHE)
+            os.remove(tmp)
+        d = ASR_DIR + '/'
+        self.rec = sherpa_onnx.OfflineRecognizer.from_whisper(encoder=d + 'base.en-encoder.int8.onnx', decoder=d + 'base.en-decoder.int8.onnx', tokens=d + 'base.en-tokens.txt', num_threads=threads)
+
+    def hear(self, a):
+        import librosa
+        y = librosa.resample(a.astype(np.float32), orig_sr=SR, target_sr=16000)
+        s = self.rec.create_stream()
+        s.accept_waveform(16000, y)
+        self.rec.decode_stream(s)
+        return s.result.text.strip()
+
+
+CARRIER = {
+    'pbp': {'calm': 'He puts the shot up.', 'up': 'He lets it fly from the wing!', 'big': 'He goes up with it, look out!', 'max': 'He goes up with it, look out!'},
+    'hype': {'calm': 'Oh my goodness, look at that!', 'up': 'Oh my goodness, look at that!', 'big': 'Oh my goodness, look at that!', 'max': 'Oh my goodness, look at that!'},
+}
+NAME_CARRIER = {'calm': 'Here they are.', 'big': 'Look at this!'}
+
+
+def kind(c):
+    k = c['key'].split('|')[1]
+    if k == 'name':
+        return 'name'
+    if k in ('by', 'pts'):
+        return 'num'
+    return 'short' if len(c['text']) < 16 or len(words(c['text'])) < 3 else 'long'
+
+
+def batches(todo, rnd):
+    """Clips recorded together (same voice and delivery), a few per generation: the model does far
+    better with some run-up than on two words alone, and the fixed cost per generation is shared."""
+    import random
+    rng = random.Random(rnd)
+    groups = {}
+    for c in todo:
+        groups.setdefault((c['speaker'], c['level'], kind(c)), []).append(c)
+    out = []
+    for (s, lv, k), items in sorted(groups.items()):
+        rng.shuffle(items)
+        if rnd >= 2:  # last resort: one at a time
+            size, budget = 1, 999
+        else:
+            size, budget = {'name': 5, 'num': 5, 'short': 4, 'long': 3}[k], 130
+        cur = []
+        for c in items:
+            if cur and (len(cur) >= size or sum(len(x['text']) for x in cur) + len(c['text']) > budget):
+                out.append((s, lv, k, cur))
+                cur = []
+            cur.append(c)
+        if cur:
+            out.append((s, lv, k, cur))
+    return out
+
+
+def record(spec, shard):
+    import torch
+    threads = max(1, (os.cpu_count() or 4) // shard[1])
+    torch.set_num_threads(threads)
+    from chatterbox.tts import ChatterboxTTS
+    sys.path.insert(0, HERE)
+    from align import Aligner
+    os.makedirs(TAKES, exist_ok=True)
+    todo = [c for c in spec if not os.path.exists(take_path(c) + '.wav')]
+    print(f'{len(todo)} clips to record', file=sys.stderr)
+    if not todo:
+        return
+    model = ChatterboxTTS.from_pretrained(device='cpu')
+    ears = Recogniser(threads)
+    al = Aligner()
+    conds = {}
+    for s, f in VOICE.items():
+        model.prepare_conditionals(os.path.join(HERE, 'voices', f), exaggeration=0.5)
+        conds[s] = model.conds
+    best = {}  # key -> (score, ok, audio, info)
+    t0 = time.time()
+    for rnd in range(4):
+        left = [c for c in todo if not best.get(c['key'], (0, False))[1]]
+        if not left:
+            break
+        bs = [b for i, b in enumerate(batches(left, rnd)) if i % shard[1] == shard[0]] if rnd == 0 else batches([c for c in left if c['key'] in mine], rnd)
+        if rnd == 0:
+            mine = {c['key'] for b in bs for c in b[3]}
+        print(f'[{shard[0]}] round {rnd}: {sum(len(b[3]) for b in bs)} clips in {len(bs)} generations', file=sys.stderr, flush=True)
+        for bi, (s, lv, k, items) in enumerate(bs):
+            ex, cfg = DELIVERY[s][lv]
+            model.conds = conds[s]
+            carrier = NAME_CARRIER[lv] if k == 'name' else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k == 'short' else ''
+            # A held "for three..." reads best as a trailing comma; the last one keeps a full stop.
+            said = [re.sub(r'\.\.\.$', ',', c['text']) for c in items]
+            said[-1] = re.sub(r',$', '.', said[-1])
+            text = ' '.join(([carrier] if carrier else []) + said)
+            torch.manual_seed(int(hashlib.sha1(f"{items[0]['key']}|{rnd}".encode()).hexdigest()[:8], 16))
+            wav = model.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=0.8 if rnd < 2 else 0.7)
+            a = wav.squeeze(0).numpy().astype(np.float32)
+            spans = al.align(a, SR, text)
+            if spans:
+                pos = len(al.norm(carrier)) if carrier else 0
+                for c, st in zip(items, said):
+                    n = len(al.norm(st))
+                    ws = spans[pos:pos + n]
+                    prev_end = spans[pos - 1][2] if pos > 0 else 0.0
+                    last = pos + n >= len(spans)
+                    nxt = len(a) / SR if last else spans[pos + n][1]
+                    pos += n
+                    if not ws:
+                        continue
+                    gap0, gap1 = ws[0][1] - prev_end, nxt - ws[-1][2]
+                    s0 = 0.0 if prev_end == 0 else max(prev_end + gap0 * 0.5, ws[0][1] - 0.15)
+                    s1 = len(a) / SR if last else min(ws[-1][2] + gap1 * 0.6, ws[-1][2] + 0.35)
+                    seg = trim(a[int(s0 * SR):int(s1 * SR)])
+                    dur = len(seg) / SR
+                    nchar = len(c['text'])
+                    lo, hi = 0.035 * nchar + 0.12, (0.1 * nchar + 0.55 if k == 'name' else 0.13 * nchar + 0.9)
+                    gap_ok = (prev_end == 0 or gap0 >= 0.1) and (last or gap1 >= 0.1)
+                    ali = float(np.mean([w[3] for w in ws]))
+                    heard = ears.hear(seg) if k != 'name' else ''
+                    sim = similarity(c['expect'], heard) if c['expect'] else ali
+                    if k == 'long':
+                        score, ok = sim, sim >= 0.8
+                    elif k == 'name':
+                        score, ok = ali, ali >= 0.4
+                    else:
+                        score, ok = 0.5 * ali + 0.5 * sim, ali >= 0.45 and (sim >= 0.6 or ali >= 0.75)
+                    ok = ok and gap_ok and lo <= dur <= hi
+                    score -= 0 if (gap_ok and lo <= dur <= hi) else 0.5
+                    if c['key'] not in best or score > best[c['key']][0]:
+                        best[c['key']] = (score, ok, seg, {'key': c['key'], 'text': c['text'], 'heard': heard, 'sim': round(sim, 2), 'align': round(ali, 2), 'dur': round(dur, 2), 'round': rnd, 'ok': bool(ok)})
+            # Save what is settled (good takes now, the best doubtful ones after the last round).
+            for c in items:
+                b = best.get(c['key'])
+                if b and (b[1] or rnd == 3):
+                    p = take_path(c)
+                    sf.write(p + '.tmp.wav', level(b[2], LOUD[c['speaker']][c['level']]), SR)
+                    os.replace(p + '.tmp.wav', p + '.wav')
+                    json.dump(b[3], open(p + '.json', 'w'))
+            if (bi + 1) % 5 == 0:
+                el = time.time() - t0
+                print(f'[{shard[0]}] round {rnd}: {bi + 1}/{len(bs)} generations, {el / 60:.0f} min', file=sys.stderr, flush=True)
+    # Anything that never produced a take at all (alignment failed every time).
+    missing = [c['key'] for c in todo if c['key'] in mine and not os.path.exists(take_path(c) + '.wav')]
+    if missing:
+        print(f'[{shard[0]}] no take for: {missing}', file=sys.stderr)
+
+
+def pack(spec):
     os.makedirs(OUT, exist_ok=True)
-    from kokoro_onnx import Kokoro
-    k = Kokoro(fetch(MODEL), fetch(VOICES))
-    styles = {s: sum(w * k.get_voice_style(n) for n, w in v['blend']) for s, v in VOICE.items()}
-    wav_dir = os.path.join(CACHE, 'wav')
-    os.makedirs(wav_dir, exist_ok=True)
-
-    packs = {}  # group -> list of (key, mp3 bytes, seconds)
-    for i, c in enumerate(spec):
-        v = VOICE[c['speaker']]
-        h = hashlib.sha1(json.dumps([VERSION, v, c['speaker'], c['text']]).encode()).hexdigest()[:16]
-        wav = os.path.join(wav_dir, h + '.wav')
-        mp3 = os.path.join(wav_dir, h + '.mp3')
-        if not os.path.exists(mp3):
-            text = c['text']
-            speed = v['speed'] * (1.06 if c['speaker'] == 'hype' and text.endswith('!') else 1.0)
-            a, sr = k.create(text, voice=styles[c['speaker']], speed=speed, lang='en-us')
-            assert sr == SR
-            a = level(trim(a.astype(np.float32)), v['loud'])
-            sf.write(wav, a, SR)
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', wav, '-ac', '1', '-ar', str(SR), '-b:a', f'{KBPS}k',
-                            '-id3v2_version', '0', mp3], check=True)
-            if (i + 1) % 50 == 0:
-                print(f'{i + 1}/{len(spec)}', file=sys.stderr)
-        secs = sf.info(wav).duration
-        packs.setdefault(c['group'], []).append((c['key'], open(mp3, 'rb').read(), secs))
-
+    packs, report = {}, []
+    for c in spec:
+        p = take_path(c)
+        if not os.path.exists(p + '.wav'):
+            raise SystemExit(f"not recorded yet: {c['key']}")
+        if not os.path.exists(p + '.mp3'):
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', p + '.wav', '-ac', '1', '-ar', str(SR), '-b:a', f'{KBPS}k', '-id3v2_version', '0', p + '.mp3'], check=True)
+        info = json.load(open(p + '.json'))
+        if not info['ok']:
+            report.append(info)
+        packs.setdefault(c['group'], []).append((c['key'], open(p + '.mp3', 'rb').read(), info['dur']))
     for f in os.listdir(OUT):
         if f.endswith('.mp3'):
             os.remove(os.path.join(OUT, f))
@@ -107,6 +294,21 @@ def main():
             off += len(b)
         print(f'{name}: {len(items)} clips, {len(blob) / 1e6:.2f} MB', file=sys.stderr)
     json.dump(index, open(os.path.join(OUT, 'index.json'), 'w'), separators=(',', ':'))
+    json.dump(report, open(os.path.join(CACHE, 'doubtful.json'), 'w'), indent=1)
+    print(f'{len(report)} doubtful takes listed in tools/commentary/.cache/doubtful.json', file=sys.stderr)
+
+
+def main():
+    args = sys.argv[1:]
+    spec = json.load(open(args[0]))
+    shard = (0, 1)
+    if '--shard' in args:
+        i, n = args[args.index('--shard') + 1].split('/')
+        shard = (int(i), int(n))
+    if '--pack-only' not in args:
+        record(spec, shard)
+    if '--no-pack' not in args:
+        pack(spec)
 
 
 if __name__ == '__main__':

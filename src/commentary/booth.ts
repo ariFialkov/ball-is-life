@@ -13,7 +13,7 @@
 import type { Athlete, Match, MatchEvent } from '../match/match.ts';
 import { audio } from '../engine/audio.ts';
 import { EXCHANGES, INTERRUPTS, LINES, MAX_BY, MAX_PTS, MIN_PTS, RESUMES, type Exchange, type Speaker } from './lines.ts';
-import { arenaKey, marginKey, nameKey, parseLine, ptsKey, teamKey, textKey } from './parse.ts';
+import { byKey, chunkKey, nameKey, parseLine, ptsKey, textKey } from './parse.ts';
 
 interface Index {
   version: string;
@@ -546,35 +546,14 @@ export class Booth {
     for (const p of parseLine(text)) {
       let k: string | null = null;
       if ('text' in p) k = textKey(s, p.text);
-      else {
-        const v = p.v;
-        switch (p.tok) {
-          case 'P':
-          case 'A':
-          case 'D': {
-            const a = who[p.tok];
-            k = a ? nameKey(s, a.def.last, v) : null;
-            break;
-          }
-          case 'T':
-          case 'O':
-          case 'W': {
-            const t = who[p.tok];
-            k = t === undefined ? null : teamKey(s, teams[t].id, v);
-            break;
-          }
-          case 'LEAD':
-          case 'TRAIL':
-            k = who.BY && who.BY >= 1 && who.BY <= MAX_BY ? marginKey(s, p.tok === 'LEAD' ? 'lead' : 'trail', who.BY, v) : null;
-            break;
-          case 'PTS':
-            k = who.PTS && who.PTS >= MIN_PTS && who.PTS <= MAX_PTS ? ptsKey(s, who.PTS, v) : null;
-            break;
-          case 'AR':
-            k = arenaKey(s, teams[this.match.opts.homeIndex].id, v);
-            break;
-        }
-      }
+      else if ('chunk' in p) {
+        const t = p.tok === 'AR' ? this.match.opts.homeIndex : who[p.tok];
+        k = t === undefined ? null : chunkKey(s, p.chunk, teams[t].id);
+      } else if ('name' in p) {
+        const a = who[p.name];
+        k = a ? nameKey(s, a.def.last, p.v) : null;
+      } else if (p.num === 'BY') k = who.BY && who.BY >= 1 && who.BY <= MAX_BY ? byKey(s, who.BY) : null;
+      else k = who.PTS && who.PTS >= MIN_PTS && who.PTS <= MAX_PTS ? ptsKey(s, who.PTS) : null;
       if (!k || !idx.clips[k]) return null;
       keys.push(k);
     }
@@ -680,7 +659,8 @@ export class Booth {
       src.connect(gain);
       src.start(at);
       srcs.push(src);
-      at += b.duration + 0.03;
+      // A name is its own beat ("Okafor. For three..."); other pieces join closely.
+      at += b.duration + (u.keys[srcs.length - 1].includes('|name|') ? 0.1 : 0.04);
     }
     this.playing.push({ u, gain, srcs, start: now + 0.02, end: at });
     this.transcript.push({ t: +this.t.toFixed(2), clock: +this.match.clock.toFixed(1), s: u.speaker, text: u.text, over: this.playing.length > 1 || !!u.cuts, dur: +(at - now).toFixed(2) });
