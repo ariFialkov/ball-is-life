@@ -146,6 +146,16 @@ export interface HandGoal {
 
 /** States in which the body is on its feet and moving, so it reacts to the forces on it. */
 const GROUNDED_STATES = new Set<AnimState>(['idle', 'idleBall', 'run', 'dribble', 'defense', 'catch', 'screen', 'fake']);
+/** States where the head keeps the eyes level and on the play, whatever the torso is doing. */
+const GAZE_STATES = new Set<AnimState>(['idle', 'idleBall', 'run', 'dribble', 'defense', 'catch', 'screen']);
+/**
+ * How much of the whole-body lean into an acceleration tips the body from the ankles as one piece;
+ * the rest bends the spine, so a hard start curves the back instead of tilting a plank.
+ */
+const PLANK = 0.55;
+const _tq = new THREE.Quaternion();
+const _tq2 = new THREE.Quaternion();
+const _tf = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
@@ -408,6 +418,22 @@ export class Character {
   private recentSpeed = 0;
   /** 0..1: how hard the player is driving forward (arm pump, forward lean). */
   private drive = 0;
+  // --- Torso dynamics (see torsoStep): the upper body has its own inertia and the head its own aim.
+  /** How much the head is holding the eyes level (eased in and out with the state). */
+  private gazeW = 0;
+  private yawPrev = 0;
+  /** Smoothed turn rate of the body (rad/s, + = turning toward +yaw). */
+  private yawRate = 0;
+  /** Sideways sway of the upper body lagging an acceleration (rad, + tips toward -X like spine z). */
+  private sway = 0;
+  private swayV = 0;
+  /** Forward fold of the upper body carried on by its momentum (rad, + = forward). */
+  private fold = 0;
+  private foldV = 0;
+  private idleClock = Math.random() * 20;
+  /** How far the eyes lead the body into a turn (rad), eased (critically damped) so it never flickers. */
+  private turnLead = 0;
+  private turnLeadV = 0;
 
   // --- Dribble: the hand pushes and receives the ball (see dribble.ts); the arm reaches it with IK.
   /** Set by the caller each frame: a live dribble with no hand switch in progress. */
@@ -579,6 +605,7 @@ export class Character {
     this.current.hipsYaw += (target.hipsYaw - this.current.hipsYaw) * k;
     this.current.jump = target.jump;
     this.applyPose(this.current);
+    this.torsoStep(dt);
     this.dribbleStep(dt);
     // Dunk: each hand to its goal, the forearm rolled so the palm faces the ball (or the rim).
     if (this.state === 'dunk') {
@@ -936,6 +963,7 @@ export class Character {
     const p = this.root.position;
     if (!this.kInit || dt <= 0) {
       this.kPrev.copy(p);
+      this.yawPrev = this.root.rotation.y;
       this.kInit = true;
       return;
     }
@@ -981,7 +1009,11 @@ export class Character {
     // Lean into the acceleration about the feet (forward to speed up, back to brake), and shift the
     // hips over the inside leg in a turn, through lightly underdamped springs so they settle cleanly.
     const pitchT = Math.max(-0.13, Math.min(0.17, af * 0.018)) * kin;
-    const shiftT = Math.max(-0.1, Math.min(0.1, al * 0.0055 + this.lean * 0.28)) * kin;
+    // Standing around, the weight drifts slowly from one leg to the other.
+    const still = kin * Math.max(0, 1 - speed / 0.6) * (this.state === 'idle' || this.state === 'idleBall' || this.state === 'defense' ? 1 : 0);
+    this.idleClock += dt;
+    const drift = still * (Math.sin(this.idleClock * 0.55) * 0.016 + Math.sin(this.idleClock * 1.37 + 1.1) * 0.006);
+    const shiftT = Math.max(-0.1, Math.min(0.1, al * 0.0055 + this.lean * 0.28)) * kin + drift;
     const K = 150;
     const C = 2 * Math.sqrt(K) * 0.65;
     this.pitchV += ((pitchT - this.pitch) * K - this.pitchV * C) * dt;
@@ -1003,6 +1035,20 @@ export class Character {
     this.plant = Math.max(0, this.plant - dt * 4.2);
     this.settle = Math.max(0, this.settle - dt * 3);
     this.drive += (Math.max(0, Math.min(1, af / 12)) * kin - this.drive) * Math.min(1, dt * 8);
+    // The upper body is carried by its own momentum: it lags a sideways shove and rocks back, folds
+    // forward over a stop, and settles through a soft (underdamped) spring rather than holding rigid.
+    const axb = this.acc.x * cy - this.acc.z * sy;
+    const swayT = Math.max(-0.13, Math.min(0.13, axb * 0.009)) * kin;
+    const foldT = Math.max(-0.07, Math.min(0.13, -af * 0.0075)) * kin;
+    const Ks = 85;
+    const Cs = 2 * Math.sqrt(Ks) * 0.42;
+    this.swayV += ((swayT - this.sway) * Ks - this.swayV * Cs) * dt;
+    this.sway += this.swayV * dt;
+    this.foldV += ((foldT - this.fold) * Ks - this.foldV * Cs) * dt;
+    this.fold += this.foldV * dt;
+    const yr = wrapPi(yaw - this.yawPrev) / dt;
+    this.yawPrev = yaw;
+    this.yawRate += (Math.max(-12, Math.min(12, yr)) - this.yawRate) * Math.min(1, dt * 10);
   }
 
   /** Additive reactions on top of the authored pose: pumping arms, the plant on a cut, the hop-stop. */
@@ -1010,10 +1056,10 @@ export class Character {
     if (!GROUNDED_STATES.has(this.state)) return;
     const b = p.bones;
     // Braking: the legs brace out in front while the hips flex and keep the chest tall (the frame
-    // doesn't tip back as a block). Then keep the eyes level against whatever lean the torso has.
+    // doesn't tip back as a block). (The eyes are kept level by torsoStep.)
     const brace = this.pitch < 0 ? -this.pitch * 0.65 : 0;
     b.spine[0] += brace;
-    b.head[0] -= (this.pitch + brace) * 0.8;
+    if (!GAZE_STATES.has(this.state)) b.head[0] -= (this.pitch + brace) * 0.8;
     // A turning load goes into the legs: the inside knee sinks and takes it, the hips drop a little.
     const load = Math.max(-1, Math.min(1, this.shift / 0.08));
     if (Math.abs(load) > 0.01) {
@@ -1064,6 +1110,65 @@ export class Character {
       b.lHip[2] -= 0.08 * this.settle;
       b.rHip[2] += 0.08 * this.settle;
       b.spine[0] += 0.12 * sink;
+    }
+  }
+
+  /**
+   * The torso as a chain, not a block, on top of the authored pose: the pelvis drops over the swinging
+   * leg (the thighs stay where they are), the spine bends back against it and twists against the
+   * stride, dips at each footstrike, takes the part of an acceleration lean the ankles don't and
+   * carries the upper body's own momentum (sway, fold); the head and chest lead into a turn; and the
+   * neck holds the eyes level and on the play however the trunk is bent.
+   */
+  private torsoStep(dt: number) {
+    const B = this.bones;
+    const grounded = GROUNDED_STATES.has(this.state) && this.current.jump < 0.03 ? 1 : 0;
+    this.gazeW += ((GAZE_STATES.has(this.state) ? 1 : 0) - this.gazeW) * Math.min(1, dt * 6);
+    const gw = this.gazeW;
+    const g = grounded * this.moveBlend;
+    const s = Math.sin(this.phase);
+    const c = Math.cos(this.phase);
+    // Pelvis: drops on the side of the swinging leg (the left swings forward through phase 0).
+    const list = 0.065 * g * c;
+    if (Math.abs(list) > 1e-5) {
+      _tq.copy(this.hips.quaternion);
+      this.hips.rotation.z += list;
+      // (Thighs held where they were: only the pelvis tips.)
+      _tq2.copy(this.hips.quaternion).invert().multiply(_tq);
+      B.lHip.quaternion.premultiply(_tq2);
+      B.rHip.quaternion.premultiply(_tq2);
+    }
+    const lean = this.pitch * (1 - PLANK);
+    // Lumbar takes most of the list back out, the thoracic the rest; sway and fold ride on both.
+    B.spine.rotation.z += -0.7 * list + 0.4 * this.sway;
+    B.spine.rotation.x += 0.5 * lean + 0.35 * this.fold;
+    B.chest.rotation.z += -0.2 * list + 0.6 * this.sway;
+    // A small dip of the chest as each foot lands, and the shoulders turning against the hips.
+    B.chest.rotation.x += 0.5 * lean + 0.65 * this.fold + 0.035 * g * Math.max(0, -Math.cos(2 * this.phase));
+    B.chest.rotation.y += -s * 0.06 * g;
+    // Into a turn the eyes go first, then the shoulders; the hips follow.
+    const leadT = Math.max(-0.3, Math.min(0.3, this.yawRate * 0.05)) * gw * grounded;
+    const Kl = 120;
+    this.turnLeadV += ((leadT - this.turnLead) * Kl - this.turnLeadV * 2 * Math.sqrt(Kl)) * dt;
+    this.turnLead += this.turnLeadV * dt;
+    B.chest.rotation.y += 0.45 * this.turnLead;
+    B.neck.rotation.y += 0.5 * this.turnLead;
+    B.head.rotation.y += 0.7 * this.turnLead;
+    if (gw > 0.001) {
+      // Eyes level: undo the trunk's pitch and roll at the neck (a little forward pitch is let
+      // through, more when down in a stance), split over the neck and the head.
+      _tq.copy(this.hips.quaternion).multiply(B.spine.quaternion).multiply(B.chest.quaternion);
+      _tf.set(0, 0, 1).applyQuaternion(_tq);
+      const pt = Math.asin(Math.max(-1, Math.min(1, -_tf.y)));
+      _tf.set(1, 0, 0).applyQuaternion(_tq);
+      const rt = Math.asin(Math.max(-1, Math.min(1, _tf.y)));
+      const allow = this.state === 'dribble' || this.state === 'defense' || this.state === 'idleBall' ? 0.14 : 0.05;
+      const cp = gw * 0.85 * (pt - allow);
+      const cr = gw * 0.85 * rt;
+      B.neck.rotation.x -= 0.45 * cp;
+      B.head.rotation.x -= 0.55 * cp;
+      B.neck.rotation.z -= 0.45 * cr;
+      B.head.rotation.z -= 0.55 * cr;
     }
   }
 
@@ -1678,13 +1783,14 @@ export class Character {
       const knee = b[`${side}Knee`];
       const extra = b[`${side}Ankle`];
       const flat = -(hip[0] + knee[0]);
-      const pitch = flat * (1 - air) + 0.55 * air + extra[0] - this.pitch * (1 - air);
+      const pitch = flat * (1 - air) + 0.55 * air + extra[0] - this.pitch * PLANK * (1 - air);
       B[`${side}Ankle`].rotation.set(Math.min(0.95, Math.max(-0.75, pitch)), extra[1], -(hip[2] + legComp) * (1 - air) + extra[2]);
     }
     // Forward/back lean is about the feet (tilt the hips forward and slide them so the feet stay put);
     // there is no sideways roll of the frame.
-    this.hips.rotation.set(this.pitch, p.hipsYaw, 0);
-    this.hips.position.set(this.shift, hh * Math.cos(this.pitch) + p.jump, hh * Math.sin(this.pitch));
+    const pl = this.pitch * PLANK;
+    this.hips.rotation.set(pl, p.hipsYaw, 0);
+    this.hips.position.set(this.shift, hh * Math.cos(pl) + p.jump, hh * Math.sin(pl));
     this.shadowBlob.scale.setScalar(1 - Math.min(0.6, p.jump * 0.6));
     (this.shadowBlob.material as THREE.MeshBasicMaterial).opacity = 0.25 - Math.min(0.15, p.jump * 0.2);
   }
@@ -1790,7 +1896,7 @@ export class Character {
       case 'dribble': {
         const amp = Math.max(0.25, m);
         locomotion(amp);
-        b.spine = [0.2 + 0.15 * amp, 0, 0];
+        b.spine = [0.17 + 0.13 * amp, 0, 0];
         // Dribbling hand pumps with the ball; off hand guards.
         const pump = Math.sin(this.dribblePhase) * 0.5 + 0.5;
         b[R] = [-0.35 - pump * 0.25, 0, -hand * 0.3];

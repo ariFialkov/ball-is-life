@@ -4144,6 +4144,7 @@ export class Match {
         const half = u < 0.5;
         const v = half ? u / 0.5 : (u - 0.5) / 0.5;
         const P = half ? S : E;
+        const y = BALL_R + (P.y - BALL_R) * (half ? 1 - v * v : 1 - (1 - v) * (1 - v));
         if (m.kind === 'behind' || m.kind === 'spin') {
           // Round the body, never through it: out on the side of the hand it leaves, round the back,
           // and in on the side of the hand that takes it.
@@ -4154,11 +4155,12 @@ export class Match {
           const ang = half ? lerp(Math.atan2(S.x, S.z), aF, v) : lerp(aF, aE, v);
           const r0 = half ? Math.hypot(S.x, S.z) : Math.abs(fo);
           const r1 = half ? Math.abs(fo) : Math.hypot(E.x, E.z);
-          const r = Math.max(lerp(r0, r1, v), 0.38);
+          // (Wider down by the floor, clear of the feet, which are spread through the move.)
+          const r = Math.max(lerp(r0, r1, v), 0.38 + 0.14 * clamp(1 - (y - BALL_R) / 0.4, 0, 1));
           o.set(Math.sin(ang) * r, 0, Math.cos(ang) * r);
         } else if (half) o.set(lerp(S.x, 0, v), 0, lerp(S.z, fo, v));
         else o.set(lerp(0, E.x, v), 0, lerp(fo, E.z, v));
-        o.y = BALL_R + (P.y - BALL_R) * (half ? 1 - v * v : 1 - (1 - v) * (1 - v));
+        o.y = y;
         return o;
       };
       path(u, out);
