@@ -254,6 +254,8 @@ const UPPER_ARM: [number, number][] = [[0.15, 0.037], [0.3, 0.038], [0.5, 0.035]
 const FOREARM: [number, number][] = [[0.2, 0.031], [0.4, 0.029], [0.6, 0.026], [0.8, 0.023], [1, 0.021]];
 const _bp = new THREE.Vector3();
 const _dv = new THREE.Vector3();
+const _fa = new THREE.Vector3();
+const _fp = new THREE.Vector3();
 const _bp0 = new THREE.Vector3();
 const _bA = new THREE.Vector3();
 const _bB = new THREE.Vector3();
@@ -421,9 +423,35 @@ export class Character {
   private dribTop = 0;
   private dribRel = 0;
   private dribInit = false;
-  private dribLag = new THREE.Vector3();
-  private dribRelVel = new THREE.Vector3();
   private dribInFlight = false;
+  /** Set by the caller each frame before update: where the ball is now (world). */
+  readonly ballAt = new THREE.Vector3();
+  ballAtValid = false;
+  /** The dribble picked up from where the ball (and hand) actually were: body-frame offset easing out by the release. */
+  private readonly entryOff = new THREE.Vector3();
+  private entryT = 0;
+  private entryDur = 0;
+  private entryCarry = false;
+  /** On a pickup, where the ball was against the hand that takes it (his own frame), eased out by entryW. */
+  private readonly entryBall = new THREE.Vector3();
+  private entryBallPending = false;
+  private entryW = 0;
+  /** Where the ball left the hand relative to where the dribble had it (body frame), easing out on the way to the floor. */
+  private readonly flightOff = new THREE.Vector3();
+  private readonly flightVel = new THREE.Vector3();
+  private readonly bounceOff = new THREE.Vector3();
+  private dribWasContact = false;
+  private flightT = 0;
+  private dribDown = 0.2;
+  /** This frame's dribble: the planned ball and palm (world), and how far through the flight. */
+  private readonly dribPlanBall = new THREE.Vector3();
+  private readonly dribPlanPalm = new THREE.Vector3();
+  private dribContact = true;
+  private dribFlight = 0;
+  private dribBounceFrac = 0.5;
+  private dribOn = false;
+  /** A hand switch was under way last frame (the dribble resumes with the new hand catching it). */
+  private wasSwitch = false;
 
   /** Dribbling with the ball in the hand right now (not on its way to or from the floor). */
   get ballInHand(): boolean {
@@ -574,6 +602,8 @@ export class Character {
     // ...and no joint moves faster than a real one can.
     this.limitArms(dt);
     this.recordArms();
+    this.finishDribble(dt);
+    this.wasSwitch = this.switchFrom !== null;
     // (A jumper's ball stays on the palm wherever that left it.)
     if (this.pocketW > 0 && this.hold) {
       const u = this.pocketW * this.pocketW * (3 - 2 * this.pocketW);
@@ -1041,14 +1071,15 @@ export class Character {
   private dribbleStep(dt: number) {
     this.dribbleBounce = false;
     const on = this.dribbling && this.state === 'dribble' && this.switchFrom === null && this.current.jump < 0.05;
+    this.dribOn = on;
     if (!on) {
       this.dribbleWeight = 0;
       this.dribInit = false;
       this.dribInFlight = false;
-      this.dribLag.set(0, 0, 0);
       return;
     }
-    this.dribbleWeight = Math.min(1, this.dribbleWeight + dt * 6);
+    // (The hand goes straight to it: the arm limiter makes the move a real arm's.)
+    this.dribbleWeight = 1;
     const h = this.h;
     const hand = this.handedness;
     const side = hand > 0 ? 'r' : 'l';
@@ -1066,12 +1097,15 @@ export class Character {
     // Heights follow the shoulders: a low, crouched dribble is a lower, quicker dribble.
     const topT = sh.y - 0.5 * drop;
     const relT = sh.y - 0.93 * drop;
+    let starting = false;
     if (!this.dribInit) {
-      // A dribble always starts with the hand on top of the ball.
+      // A dribble starts with the hand on top of the ball; after a hand switch, with the new hand
+      // meeting it on its way up from the floor.
       this.dribbleU = 0;
       this.dribTop = topT;
       this.dribRel = relT;
       this.dribInit = true;
+      starting = true;
     }
     const ks = Math.min(1, dt * 7);
     this.dribTop += (topT - this.dribTop) * ks;
@@ -1086,35 +1120,118 @@ export class Character {
     const tm = dribbleTiming(params);
     this.dribParams = params;
     this.dribTiming = tm;
+    if (starting && this.wasSwitch) this.dribbleU = (params.push + tm.down + tm.up) / tm.period - dt / tm.period;
     const u0 = this.dribbleU;
-    let u1 = u0 + dt / tm.period;
+    // (While a ball picked up from far off is carried to where the dribble starts, the dribble waits.)
+    const carrying = !starting && this.entryCarry && this.entryT + dt < this.entryDur;
+    let u1 = carrying ? u0 : u0 + dt / tm.period;
     if (u0 < tm.bounceAt && u1 >= tm.bounceAt) this.dribbleBounce = true;
     if (u1 >= 1) u1 -= 1;
     this.dribbleU = u1;
     const smp = dribbleAt(params, tm, u1);
-    // Inertia: once it leaves the hand the ball keeps the velocity it was pushed with, so on a hard
-    // cut it carries on the old way and the hand goes and gets it (the offset fades out by the catch).
-    if (!smp.contact) {
-      if (!this.dribInFlight) this.dribRelVel.copy(this.vel);
-      this.dribInFlight = true;
-      this.dribLag.x += (this.dribRelVel.x - this.vel.x) * dt;
-      this.dribLag.z += (this.dribRelVel.z - this.vel.z) * dt;
-      this.dribLag.clampLength(0, 0.38);
-    } else {
-      this.dribInFlight = false;
-      this.dribLag.set(0, 0, 0);
+    this.dribInFlight = !smp.contact;
+    if (starting) {
+      // Picked up from where the ball is (in his hands, or coming up into the new hand after a
+      // switch): hand and ball ease from there onto the dribble by the time it is let go.
+      this.entryOff.set(0, 0, 0);
+      if (this.ballAtValid) {
+        this.root.worldToLocal(this.entryOff.copy(this.ballAt)).sub(_v.set(lat, smp.ball, fwd));
+        this.entryOff.clampLength(0, 0.8);
+      }
+      const tau = (((u1 % 1) + 1) % 1) * tm.period;
+      // (Eased over the push and the way down: the ball lands where the dribble has it, not sooner.
+      // From further off, overhead or behind him, it is first brought to where the push starts.)
+      const far = this.entryOff.length();
+      this.entryCarry = far > 0.25 && smp.contact && tau < params.push;
+      this.entryDur = this.entryCarry
+        ? Math.max(0.15, far / 2.5)
+        : Math.max(0.2, (tau < params.push ? params.push - tau : tm.period - tau + params.push) + tm.down);
+      this.entryT = 0;
+    } else this.entryT += dt;
+    const ew = this.entryT < this.entryDur ? 1 - smooth(this.entryT / this.entryDur) : 0;
+    this.entryW = ew;
+    if (starting) {
+      this.entryBallPending = this.ballAtValid;
+      this.entryBall.set(0, 0, 0);
     }
-    const fade = smp.contact ? 0 : 1 - smp.flight * smp.flight * (3 - 2 * smp.flight);
-    this.root.localToWorld(this.dribbleBall.set(lat, smp.ball, fwd));
-    this.dribbleBall.addScaledVector(this.dribLag, fade);
+    this.dribContact = smp.contact;
+    this.dribFlight = smp.flight;
+    this.dribBounceFrac = tm.down / Math.max(1e-3, tm.down + tm.up);
+    this.dribDown = tm.down;
+    if (starting) {
+      this.flightOff.set(0, 0, 0);
+      this.flightVel.set(0, 0, 0);
+      this.bounceOff.set(0, 0, 0);
+      this.dribWasContact = false;
+    }
+    this.root.localToWorld(this.dribPlanBall.set(lat, smp.ball, fwd).addScaledVector(this.entryOff, ew));
     // A stride or a hard cut can bring a leg into its path: it goes round the leg, never through.
-    _dv.copy(this.dribbleBall);
-    this.ballDepth(this.dribbleBall, BALL_R, true);
-    _dv.subVectors(this.dribbleBall, _dv);
+    _dv.copy(this.dribPlanBall);
+    this.ballDepth(this.dribPlanBall, BALL_R, true);
+    _dv.subVectors(this.dribPlanBall, _dv);
     // The palm sits on top of the ball while in contact; in flight it follows its own path above it.
-    this.root.localToWorld(_w.set(lat, smp.palm, fwd));
-    if (smp.contact) _w.addScaledVector(this.dribLag, fade).add(_dv);
+    // (dribPlanPalm is where the palm would be on the ball, for the ball to be put under the palm as drawn.)
+    this.root.localToWorld(this.dribPlanPalm.set(lat, smp.palm, fwd).addScaledVector(this.entryOff, ew)).add(_dv);
+    if (!smp.contact) _w.subVectors(this.dribPlanPalm, _dv);
+    else _w.copy(this.dribPlanPalm);
     this.reachArm(side, _w, smp.wrist, this.dribbleWeight);
+  }
+
+  /**
+   * The dribbled ball, once the arms are final: in contact it is under the palm as drawn (so it is
+   * never out of the hand while the hand has it, however the arm was slowed or held off the body);
+   * in flight it goes on from wherever it left the hand, onto the dribble's own path by the floor.
+   */
+  private finishDribble(dt: number) {
+    if (!this.dribOn) {
+      this.dribWasContact = false;
+      return;
+    }
+    const side = this.handedness > 0 ? 'r' : 'l';
+    // Under the palm as drawn, and where the dribble has it, in his own frame.
+    const att = this.root.worldToLocal(this.handWorld(_fa, side).add(_w.subVectors(this.dribPlanBall, this.dribPlanPalm)));
+    const plan = this.root.worldToLocal(_fp.copy(this.dribPlanBall));
+    const b = this.dribbleBall;
+    if (this.entryBallPending) {
+      // (The hand that takes it may not be on it yet: the ball goes from where it was into it.)
+      this.root.worldToLocal(this.entryBall.copy(this.ballAt)).sub(att).clampLength(0, 1);
+      this.entryBallPending = false;
+    }
+    if (this.entryW > 0) att.addScaledVector(this.entryBall, this.entryW);
+    if (this.dribContact) {
+      b.subVectors(att, plan);
+      // (How fast it is leaving that path, for the ball to carry on with when it is let go.)
+      if (this.dribWasContact && dt > 0) this.flightVel.subVectors(b, this.flightOff).divideScalar(dt).clampLength(0, 3);
+      else this.flightVel.set(0, 0, 0);
+      this.flightOff.copy(b);
+      this.flightT = 0;
+      b.copy(att);
+    } else {
+      const bf = Math.max(0.05, this.dribBounceFrac);
+      if (this.dribFlight < bf) {
+        // Down: it goes on from the hand as it was let go (where and how fast) to the floor, where
+        // the push sends it: a hand pushed further out sends it further out.
+        // (Timed from the last frame it was in the hand, so it goes on at the hand's speed.)
+        this.flightT += dt;
+        const T = this.flightT + (this.dribDown * (bf - this.dribFlight)) / bf;
+        const t = this.flightT / Math.max(1e-3, T);
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const o1 = this.bounceOff.copy(this.flightVel).multiplyScalar(0.5 * T).add(this.flightOff);
+        o1.y = 0;
+        o1.clampLength(0, 0.35);
+        b.copy(this.flightOff).multiplyScalar(2 * t3 - 3 * t2 + 1);
+        b.addScaledVector(this.flightVel, T * (t3 - 2 * t2 + t));
+        b.addScaledVector(o1, 3 * t2 - 2 * t3).add(plan);
+      } else {
+        // Up: off the floor into the hand, wherever the hand is.
+        const k = smooth(Math.min(1, (this.dribFlight - bf) / Math.max(0.05, 1 - bf)));
+        b.copy(plan).addScaledVector(this.bounceOff, 1 - k).addScaledVector(att.sub(plan), k);
+      }
+    }
+    this.root.localToWorld(b);
+    this.ballDepth(b, BALL_R, true);
+    this.dribWasContact = this.dribContact;
   }
 
   /**

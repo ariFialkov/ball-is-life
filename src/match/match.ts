@@ -143,6 +143,10 @@ interface DribbleMove {
   spin: number;
   /** Automatic hand switch while driving: no burst, normal steering continues. */
   auto: boolean;
+  /** Where the ball was as a hand switch began (his own frame). */
+  ball0?: THREE.Vector3;
+  /** How fast it was going then (his own frame): the move takes it on from that, no lurch. */
+  vel0?: THREE.Vector3;
 }
 
 export type InboundReason = 'score' | 'oob' | 'violation' | 'period' | 'sub' | 'foul';
@@ -497,6 +501,8 @@ export function catchRadius(h: number): number {
 }
 const wrapAngle = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
 const _bo = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _pd = new THREE.Vector3();
 const _bn = new THREE.Vector3();
 const _bs = new THREE.Vector3();
 const _cc = new THREE.Vector3();
@@ -593,6 +599,10 @@ export class Match {
   private ballOffDur = 0.15;
   private ballOffOf: Athlete | null = null;
   private ballOffAt = -1;
+  /** The held ball's velocity in its holder's own frame, and where it was in that frame last frame. */
+  private readonly ballVelL = new THREE.Vector3();
+  private readonly ballLocPrev = new THREE.Vector3();
+  private ballLocOf: Athlete | null = null;
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
   private readonly tmpR = new THREE.Vector3();
@@ -2555,7 +2565,6 @@ export class Match {
     a.move = null;
     a.lastMoveEnd = this.time;
     a.char.dribblePhase = 0;
-    a.char.dribbleU = 0;
   }
 
   /** Advance a dribble move. Returns true while the move's canned motion drives the player. */
@@ -3877,6 +3886,9 @@ export class Match {
     const fwd = a.vel.x * Math.sin(a.yaw) + a.vel.z * Math.cos(a.yaw);
     c.strideDir = speed > 0.6 && fwd < -0.35 * speed ? -1 : 1;
     c.root.position.set(a.pos.x, 0, a.pos.z);
+    // (Where the ball is now, for a dribble to pick up from.)
+    c.ballAtValid = this.holder === a;
+    if (c.ballAtValid) c.ballAt.copy(this.ball.pos);
     if (act === 'dunk' && a.action.dunk && a.dunkFrame) {
       const f = a.dunkFrame;
       Object.assign(c.dk, f.body);
@@ -4036,25 +4048,33 @@ export class Match {
    * going to a pass or a jumper's set point, a loose ball picked up), it is carried there from where
    * it was over a few frames instead. `p` (the ball's new place) is moved in place.
    */
-  private smoothBall(a: Athlete, p: THREE.Vector3, dt: number) {
+  private smoothBall(a: Athlete, p: THREE.Vector3, dt: number, detect = true) {
     const off = this.ballOff;
     if (this.ballOffOf !== a) {
       this.ballOff0.set(0, 0, 0);
       this.ballOffOf = a;
     }
+    if (!detect) {
+      // (A dribble picks the ball up from where it was drawn, so there is nothing to ease out.)
+      this.ballOff0.set(0, 0, 0);
+      this.ballOff.set(0, 0, 0);
+      return;
+    }
     if (this.ballOffAt !== this.time) {
       this.ballOffT += dt;
       this.ballOffAt = this.time;
     }
-    // The carry eases in and out (no lurch at the start, no snap at the end).
+    // The carry eases in and out (no lurch at the start, no snap at the end). It is kept in his own
+    // frame, so it turns with him: a ball easing back into his hand never swings off him as he spins.
+    const yaw = a.char.root.rotation.y;
     const u = Math.min(1, this.ballOffT / this.ballOffDur);
-    off.copy(this.ballOff0).multiplyScalar(1 - u * u * (3 - 2 * u));
+    off.copy(this.ballOff0).multiplyScalar(1 - u * u * (3 - 2 * u)).applyAxisAngle(_up, yaw);
     _bo.copy(p).add(off);
     const jump = _bo.distanceTo(this.ballPrev);
     // (Faster than a ball moves in anyone's hands; a far one is a reset, not a pop.)
     if (jump > Math.max(0.2, 13 * dt) && jump < 2.5) {
       off.subVectors(this.ballPrev, p);
-      this.ballOff0.copy(off);
+      this.ballOff0.copy(off).applyAxisAngle(_up, -yaw);
       this.ballOffT = 0;
       this.ballOffDur = clamp(off.length() / 4, 0.1, 0.28);
     }
@@ -4096,8 +4116,11 @@ export class Match {
     return moved;
   }
 
-  /** Ball position while dribbling, including the path across the body during a hand switch. */
-  private dribbleBall(a: Athlete, out: THREE.Vector3, dt: number, live: boolean) {
+  /**
+   * Ball position while dribbling, including the path across the body during a hand switch. True if
+   * the ball is in (or going on from) the dribbling hand, continuous with where it was.
+   */
+  private dribbleBall(a: Athlete, out: THREE.Vector3, dt: number, live: boolean): boolean {
     const c = a.char;
     const yaw = c.root.rotation.y;
     const fx = Math.sin(yaw);
@@ -4105,30 +4128,58 @@ export class Match {
     const m = a.move;
     if (m && m.from !== m.to) {
       const u = clamp(m.t / m.dur, 0, 1);
-      const S = c.handWorld(this.tmpA, m.from > 0 ? 'r' : 'l');
-      const E = c.handWorld(this.tmpB, m.to > 0 ? 'r' : 'l');
+      // From wherever the ball was as the move began (in his own frame, so it comes with him), down
+      // to the floor and up into the other hand, under its palm.
+      if (!m.ball0) {
+        m.ball0 = c.root.worldToLocal(out.clone());
+        m.vel0 = (this.ballLocOf === a ? this.ballVelL.clone() : new THREE.Vector3()).clampLength(0, 6);
+      }
+      // All in his own frame (x out to his right, z ahead), so the ball comes round with him.
+      const S = this.tmpA.copy(m.ball0);
+      const E = c.root.worldToLocal(c.handWorld(this.tmpB, m.to > 0 ? 'r' : 'l'));
+      E.y -= BALL_R;
       // Where the ball hits the floor: in front (crossover), between the feet, or behind the body.
       const fo = m.kind === 'cross' ? 0.42 : m.kind === 'legs' ? 0.02 : m.kind === 'behind' ? -0.34 : -0.15;
-      const Fx = a.pos.x + fx * fo;
-      const Fz = a.pos.z + fz * fo;
-      if (u < 0.5) {
+      const path = (u: number, o: THREE.Vector3) => {
+        const half = u < 0.5;
+        const v = half ? u / 0.5 : (u - 0.5) / 0.5;
+        const P = half ? S : E;
+        if (m.kind === 'behind' || m.kind === 'spin') {
+          // Round the body, never through it: out on the side of the hand it leaves, round the back,
+          // and in on the side of the hand that takes it.
+          const dir = m.from > 0 ? 1 : -1;
+          const aF = Math.PI * dir;
+          let aE = Math.atan2(E.x, E.z);
+          if ((aE - aF) * dir < 0) aE += 2 * Math.PI * dir;
+          const ang = half ? lerp(Math.atan2(S.x, S.z), aF, v) : lerp(aF, aE, v);
+          const r0 = half ? Math.hypot(S.x, S.z) : Math.abs(fo);
+          const r1 = half ? Math.abs(fo) : Math.hypot(E.x, E.z);
+          const r = Math.max(lerp(r0, r1, v), 0.38);
+          o.set(Math.sin(ang) * r, 0, Math.cos(ang) * r);
+        } else if (half) o.set(lerp(S.x, 0, v), 0, lerp(S.z, fo, v));
+        else o.set(lerp(0, E.x, v), 0, lerp(fo, E.z, v));
+        o.y = BALL_R + (P.y - BALL_R) * (half ? 1 - v * v : 1 - (1 - v) * (1 - v));
+        return o;
+      };
+      path(u, out);
+      if (u < 0.5 && m.vel0) {
+        // On down to the floor from how it was moving as the move began (eased onto the move's own
+        // path by the bounce).
+        const T = m.dur * 0.5;
+        const d = path(0.005, this.tmpC).sub(path(0, _pd)).divideScalar(0.01 * T);
         const v = u / 0.5;
-        const top = Math.max(0.65, S.y - 0.05);
-        out.set(lerp(S.x, Fx, v), BALL_R + (top - BALL_R) * (1 - v * v), lerp(S.z, Fz, v));
-      } else {
-        const w = (u - 0.5) / 0.5;
-        const top = Math.max(0.65, E.y - 0.05);
-        out.set(lerp(Fx, E.x, w), BALL_R + (top - BALL_R) * (1 - (1 - w) * (1 - w)), lerp(Fz, E.z, w));
+        out.addScaledVector(d.subVectors(m.vel0, d).clampLength(0, 4), T * (v * v * v - 2 * v * v + v));
+        out.y = Math.max(BALL_R, out.y);
       }
+      c.root.localToWorld(out);
       if (live && m.t - dt < m.dur * 0.5 && m.t >= m.dur * 0.5) audio.bounce(0.6);
-      return;
+      return true;
     }
     if (c.dribbleWeight > 0) {
-      // The hand pushes and receives the ball (character dribble physics); ease in from wherever the ball was.
-      if (c.dribbleWeight >= 1) out.copy(c.dribbleBall);
-      else out.lerp(c.dribbleBall, Math.min(1, dt * 11));
+      // The hand pushes and receives the ball (character dribble physics, picked up from wherever the ball was).
+      out.copy(c.dribbleBall);
       if (c.dribbleBounce && live) audio.bounce(0.5);
-      return;
+      return true;
     }
     const hp = c.handWorld(this.tmpA, a.ballHand > 0 ? 'r' : 'l');
     const ph = (c.dribblePhase / (Math.PI * 2)) % 1;
@@ -4144,6 +4195,7 @@ export class Match {
     const adj = a.ballHand > 0 ? Math.max(0, need) : Math.min(0, need);
     out.set(px + side.x * adj, top - (top - BALL_R) * bounce, pz + side.z * adj);
     if (ph < 0.52 && ph + (dt * 10.5) / (Math.PI * 2) >= 0.5 && live) audio.bounce(0.5);
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -4167,12 +4219,17 @@ export class Match {
         if (act === 'shoot' || act === 'layup' || act === 'pass') {
           // In the hand (a layup's gather): sitting on the palm.
           a.char.palmBall(a.ballHand > 0 ? 'r' : 'l', BALL_R * 0.97, b.pos);
-        } else this.dribbleBall(a, b.pos, dt, live);
-        this.smoothBall(a, b.pos, dt);
+          this.smoothBall(a, b.pos, dt);
+        } else this.smoothBall(a, b.pos, dt, !this.dribbleBall(a, b.pos, dt, live));
       }
       // Never through anyone: his own body or one pressed up against him.
       this.clearBall(b.pos, null, a);
       this.ballPrev.copy(b.pos);
+      const loc = a.char.root.worldToLocal(this.tmpM.copy(b.pos));
+      if (this.ballLocOf === a && dt > 0) this.ballVelL.subVectors(loc, this.ballLocPrev).divideScalar(dt);
+      else this.ballVelL.set(0, 0, 0);
+      this.ballLocPrev.copy(loc);
+      this.ballLocOf = a;
       b.mode = this.phase === 'live' ? 'dribble' : 'held';
       b.vel.set(0, 0, 0);
       b.syncVisual();
@@ -4183,6 +4240,7 @@ export class Match {
     if (this.clearBall(b.pos, b.mode === 'pass' ? null : b.vel)) b.syncVisual();
     this.ballPrev.copy(b.pos);
     this.ballOffOf = null;
+    this.ballLocOf = null;
     if (!live && this.phase !== 'end' && this.phase !== 'freethrow') return;
     // Catch / intercept / rebound.
     if (b.mode === 'pass' && b.pass) {
