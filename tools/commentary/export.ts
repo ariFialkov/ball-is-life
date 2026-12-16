@@ -1,7 +1,7 @@
 // Lists every clip the booth needs (JSON on stdout) for generate.py.
 // Run with: node --experimental-strip-types tools/commentary/export.ts
-import { LINES, INTERRUPTS, RESUMES, EXCHANGES, SAY, numberWords, MAX_BY, MIN_PTS, MAX_PTS, type Speaker, type Level } from '../../src/commentary/lines.ts';
-import { parseLine, fillChunk, textKey, chunkKey, nameKey, byKey, ptsKey } from '../../src/commentary/parse.ts';
+import { LINES, INTERRUPTS, EXCHANGES, SAY, numberWords, MAX_BY, MIN_PTS, MAX_PTS, type Speaker, type Level } from '../../src/commentary/lines.ts';
+import { parseLine, fillChunk, nameText, textKey, leadKey, chunkKey, nameKey, byKey, ptsKey, type Var } from '../../src/commentary/parse.ts';
 import { TEAMS } from '../../src/data/teams.ts';
 
 interface Clip {
@@ -11,6 +11,8 @@ interface Clip {
   text: string;
   /** What it should be heard as (for the speech-recognition check); empty = not checked (names). */
   expect: string;
+  /** Read on after the text, then cut off: a lead-in is recorded running into "to Jackson." */
+  tail?: string;
   group: string;
   level: Level;
 }
@@ -25,7 +27,8 @@ const names = new Set<string>(); // speaker|var
 const nums = new Set<string>(); // speaker|BY or PTS
 const take = (s: Speaker, line: string, level: Level) => {
   for (const p of parseLine(line)) {
-    if ('text' in p) add({ key: textKey(s, p.text), speaker: s, text: p.text, expect: p.text, group: s, level: bump(level, p.text) });
+    if ('text' in p && p.lead) add({ key: leadKey(s, p.text, p.lead), speaker: s, text: p.text, expect: p.text, tail: `${p.lead} Jackson.`, group: s, level: bump(level, line) });
+    else if ('text' in p) add({ key: textKey(s, p.text), speaker: s, text: p.text, expect: p.text, group: s, level: bump(level, p.text) });
     else if ('chunk' in p) {
       for (const t of TEAMS) {
         const text = fillChunk(p.chunk, t.name, t.arena.name);
@@ -39,15 +42,14 @@ for (const cat of Object.values(LINES)) {
   for (const s of ['pbp', 'hype'] as Speaker[]) for (const l of cat[s] ?? []) take(s, l, cat.level?.[s] ?? (s === 'pbp' ? 'calm' : 'big'));
 }
 for (const l of INTERRUPTS) take('hype', l, 'big');
-for (const l of RESUMES) take('pbp', l, 'calm');
-for (const ex of EXCHANGES) for (const [s, l] of ex.lines) take(s, l, s === 'pbp' ? 'calm' : 'up');
+for (const ex of EXCHANGES) for (const [s, l] of [...ex.lines, ...(ex.tail ?? [])]) take(s, l, s === 'pbp' ? 'calm' : 'up');
 
 for (const u of names) {
-  const [s, v] = u.split('|') as [Speaker, 'n' | 'x'];
+  const [s, v] = u.split('|') as [Speaker, Var];
   for (const t of TEAMS) {
     for (const p of t.roster) {
       const say = SAY[p.last] ?? p.last;
-      add({ key: nameKey(s, p.last, v), speaker: s, text: say + (v === 'x' ? '!' : '.'), expect: '', group: `team-${t.id}`, level: v === 'x' ? 'big' : 'calm' });
+      add({ key: nameKey(s, p.last, v), speaker: s, text: nameText(say, v), expect: '', group: `team-${t.id}`, level: v === 'x' ? 'big' : 'calm' });
     }
   }
 }

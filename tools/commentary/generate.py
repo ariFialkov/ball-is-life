@@ -53,11 +53,11 @@ LOUD = {'pbp': {'calm': -19.0, 'up': -17.5, 'big': -16.0, 'max': -15.0}, 'hype':
 
 
 def take_path(c):
-    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], DELIVERY[c['speaker']][c['level']]]).encode()).hexdigest()[:16]
+    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], DELIVERY[c['speaker']][c['level']]] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
     return os.path.join(TAKES, h)
 
 
-def trim(a, floor=0.015, pad=0.035):
+def trim(a, floor=0.015, pad=0.035, tail=0.008):
     """Cut leading/trailing silence (keep a few ms so consonants are not clipped)."""
     env = np.convolve(np.abs(a), np.ones(240) / 240, mode='same')
     idx = np.where(env > floor * max(1e-6, env.max()))[0]
@@ -67,9 +67,10 @@ def trim(a, floor=0.015, pad=0.035):
     a = a[max(0, idx[0] - p): min(len(a), idx[-1] + p)].copy()
     n = min(len(a) // 2, int(0.008 * SR))
     if n > 0:
-        ramp = np.linspace(0, 1, n)
-        a[:n] *= ramp
-        a[-n:] *= ramp[::-1]
+        a[:n] *= np.linspace(0, 1, n)
+    n = min(len(a) // 2, int(tail * SR))
+    if n > 0:
+        a[-n:] *= np.linspace(1, 0, n)
     return a
 
 
@@ -141,12 +142,18 @@ CARRIER = {
     'hype': {'calm': 'Oh my goodness, look at that!', 'up': 'Oh my goodness, look at that!', 'big': 'Oh my goodness, look at that!', 'max': 'Oh my goodness, look at that!'},
 }
 NAME_CARRIER = {'calm': 'Here they are.', 'big': 'Look at this!'}
+# Names said other ways: mid-sentence ("Okafor," as one of a list, which keeps the voice up), at
+# the end of a pass ("To Okafor.") and as who did it ("By Okafor.").
+FORM_CARRIER = {'namec': 'Here they come.', 'namet': 'He swings it around.', 'nameb': 'Here it is.'}
 
 
 def kind(c):
     k = c['key'].split('|')[1]
     if k == 'name':
-        return 'name'
+        v = c['key'].rsplit('|', 1)[1]
+        return 'name' + (v if v in 'ctb' else '')
+    if k == 'lead':
+        return 'lead'
     if k in ('by', 'pts'):
         return 'num'
     return 'short' if len(c['text']) < 16 or len(words(c['text'])) < 3 else 'long'
@@ -166,7 +173,7 @@ def batches(todo, rnd):
         if rnd >= 2:  # last resort: one at a time
             size, budget = 1, 999
         else:
-            size, budget = {'name': 5, 'num': 5, 'short': 4, 'long': 3}[k], 130
+            size, budget = {'name': 5, 'namec': 5, 'namet': 5, 'nameb': 5, 'num': 5, 'lead': 3, 'short': 4, 'long': 3}[k], 130
         cur = []
         for c in items:
             if cur and (len(cur) >= size or sum(len(x['text']) for x in cur) + len(c['text']) > budget):
@@ -215,11 +222,16 @@ def record(spec, shard, limit):
         for bi, (s, lv, k, items) in enumerate(bs):
             ex, cfg = DELIVERY[s][lv]
             model.conds = conds[s]
-            carrier = NAME_CARRIER[lv] if k == 'name' else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k == 'short' else ''
+            name = k.startswith('name')
+            carrier = NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
             # A held "for three..." reads best as a trailing comma; the last one keeps a full stop.
-            said = [re.sub(r'\.\.\.$', ',', c['text']) for c in items]
-            said[-1] = re.sub(r',$', '.', said[-1])
-            text = ' '.join(([carrier] if carrier else []) + said)
+            # A lead-in is read with something to run into ("Swings it to Jackson."), which is cut off.
+            said = [re.sub(r'\.\.\.$', ',', c['text']) + (' ' + c['tail'] if c.get('tail') else '') for c in items]
+            # Mid-sentence names are read as a list, which has to end on something else.
+            trail = 'and the others.' if k == 'namec' else ''
+            if not trail:
+                said[-1] = re.sub(r',$', '.', said[-1])
+            text = ' '.join(([carrier] if carrier else []) + said + ([trail] if trail else []))
             torch.manual_seed(int(hashlib.sha1(f"{items[0]['key']}|{rnd}".encode()).hexdigest()[:8], 16))
             wav = model.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=0.8 if rnd < 2 else 0.7)
             a = wav.squeeze(0).numpy().astype(np.float32)
@@ -227,32 +239,40 @@ def record(spec, shard, limit):
             if spans:
                 pos = len(al.norm(carrier)) if carrier else 0
                 for c, st in zip(items, said):
-                    n = len(al.norm(st))
+                    total = len(al.norm(st))
+                    n = len(al.norm(c['text']))
                     ws = spans[pos:pos + n]
                     prev_end = spans[pos - 1][2] if pos > 0 else 0.0
                     last = pos + n >= len(spans)
                     nxt = len(a) / SR if last else spans[pos + n][1]
-                    pos += n
+                    pos += total
                     if not ws:
                         continue
+                    lead = bool(c.get('tail'))
                     gap0, gap1 = ws[0][1] - prev_end, nxt - ws[-1][2]
                     s0 = 0.0 if prev_end == 0 else max(prev_end + gap0 * 0.5, ws[0][1] - 0.15)
-                    s1 = len(a) / SR if last else min(ws[-1][2] + gap1 * 0.6, ws[-1][2] + 0.35)
-                    seg = trim(a[int(s0 * SR):int(s1 * SR)])
+                    if lead:
+                        # Cut right after its last word: the name follows at once.
+                        s1 = ws[-1][2] + min(0.05, max(0.0, gap1 * 0.5))
+                    else:
+                        s1 = len(a) / SR if last else min(ws[-1][2] + gap1 * 0.6, ws[-1][2] + 0.35)
+                    seg = trim(a[int(s0 * SR):int(s1 * SR)], tail=0.02 if lead else 0.008)
                     dur = len(seg) / SR
                     nchar = len(c['text'])
-                    lo, hi = 0.035 * nchar + 0.12, (0.1 * nchar + 0.55 if k == 'name' else 0.13 * nchar + 0.9)
-                    gap_ok = (prev_end == 0 or gap0 >= 0.1) and (last or gap1 >= 0.1)
+                    lo, hi = 0.035 * nchar + (0.05 if lead else 0.12), (0.1 * nchar + 0.55 if name else 0.13 * nchar + 0.9)
+                    # A pause on both sides, so the cut is in silence (commas in a list are short ones).
+                    need1 = 0.0 if lead else 0.05 if k == 'namec' else 0.1
+                    gap_ok = (prev_end == 0 or gap0 >= 0.1) and (last or gap1 >= need1)
                     # A clip that is already loud in its first or last few ms was cut inside a sound.
                     e = int(0.012 * SR)
                     rms = lambda x: float(np.sqrt(np.mean(x ** 2)))
-                    gap_ok = gap_ok and len(seg) > 2 * e and max(rms(seg[:e]), rms(seg[-e:])) <= 0.12 * float(np.abs(seg).max() + 1e-9)
+                    gap_ok = gap_ok and len(seg) > 2 * e and max(rms(seg[:e]), 0.0 if lead else rms(seg[-e:])) <= 0.12 * float(np.abs(seg).max() + 1e-9)
                     ali = float(np.mean([w[3] for w in ws]))
-                    heard = ears.hear(seg) if k != 'name' else ''
+                    heard = ears.hear(seg) if not name else ''
                     sim = similarity(c['expect'], heard) if c['expect'] else ali
                     if k == 'long':
                         score, ok = sim, sim >= 0.8
-                    elif k == 'name':
+                    elif name:
                         score, ok = ali, ali >= 0.4
                     else:
                         score, ok = 0.5 * ali + 0.5 * sim, ali >= 0.45 and (sim >= 0.6 or ali >= 0.75)

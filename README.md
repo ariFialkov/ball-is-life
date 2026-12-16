@@ -27,22 +27,28 @@ series and to rosters that keep getting updated.
   the game.
 - **Commentary**: a two-man booth calls every game (Settings → Commentary turns it off).
   - **Walt Hammond** (play-by-play) is the old-school voice: gruff, measured, all fundamentals and
-    very dry, but he rises with the big moments. He calls the ball coming up, the shot as it leaves
-    the hands ("Okafor. For three..."), the result, rebounds, fouls, runs, hot hands, the score and
-    the breaks.
+    very dry, but he rises with the big moments. He follows the ball in whole sentences: who brings
+    it up ("Okafor, walks it up the floor."), where each pass goes ("Swings it to Redmond." "To
+    Eaton, in the corner." or just the name), a man sizing up his defender, a screen, a drive, a
+    step-back that makes room, the shot as it leaves the hands, the result, who pulled down the
+    rebound, and what it did to the score.
   - **Tre "Juice" Jarvis** (colour) is new school: he loves the game and knows almost nothing about
-    it (not even the players' names). He hollers on the big plays (dunks, alley-oops, deep threes,
-    blocks, broken ankles, clutch shots). When one comes out of nowhere while Walt is mid-sentence,
-    Juice talks straight over him, Walt makes the call, and sometimes he picks his thread back up
-    ("As I was saying.").
-  - In dead time the two trade lines (intros at the open, banter at the line, at the half and at
-    the final).
+    it (not even the players' names). On the big plays (dunks, alley-oops, deep threes, blocks,
+    broken ankles, clutch shots) he hollers straight over Walt's call and has his say as Walt
+    finishes.
+  - The two overlap the way a booth does instead of taking strict turns: a reaction starts under
+    the tail of the call, and when the play needs calling whoever is mid-thought trails off rather
+    than being chopped.
+  - In dead time Walt talks basketball and Juice runs with it. Walt does not answer him back,
+    except on the odd night Juice gets a rise out of him (once a game at the very most).
   - Calls only use what has already happened on the floor: a shot is called on the release and its
     result when it lands, so the booth never gives away how a play turns out.
-  - Every line is a recorded clip. A player's name is its own clip, said as its own beat before the
-    call; team names are recorded inside whole phrases, once per team; margins ("by six") and
-    points totals are their own clips. The script is `src/commentary/lines.ts`; the booth logic
-    (who speaks, priorities, interruptions, no repeats) is `src/commentary/booth.ts`.
+  - Every line is a recorded clip. A player's name is recorded five ways (said on its own,
+    shouted, carrying on into a sentence, "to Okafor", "by Okafor") and joined to the phrase around
+    it; team names are recorded inside whole phrases, once per team; margins ("by six") and points
+    totals are their own clips. The script is `src/commentary/lines.ts` (its header explains how
+    to write a line); the booth logic (what gets called, who speaks, overlaps, no repeats) is
+    `src/commentary/booth.ts`.
   - The voices are made with [Chatterbox](https://github.com/resemble-ai/chatterbox) (open
     weights, MIT licence, runs locally). It takes an emotion setting per line, which is what lets
     Walt rise with a big play and Juice holler. Each commentator's timbre comes from a short
@@ -51,7 +57,8 @@ series and to rosters that keep getting updated.
   - Recording (`npm run commentary`, see `tools/commentary/generate.py` for the setup) records a
     few lines per generation and cuts them apart with a forced aligner, because the model is
     unreliable on one or two words said alone. Every clip is checked by transcribing it back with a
-    speech recogniser, and re-recorded if the words or the length are off. Only new or changed
+    speech recogniser, and re-recorded if the words or the length are off. A phrase that runs into
+    a name ("Swings it" + "to Okafor") is recorded running into one and cut at the join. Only new or changed
     lines are recorded; a full recording takes a few hours on four CPU cores. The clips are packed
     per voice and per team into `public/commentary` and cached by the service worker.
 

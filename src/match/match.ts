@@ -253,9 +253,14 @@ export interface MatchEvent {
   points?: number;
   athlete?: Athlete;
   /** 'call' events (for the commentary, never shown): what happened. */
-  kind?: 'shot' | 'ankles' | 'pumpfake';
-  /** The defender on the wrong end of it (ankles, pump fake). */
+  kind?: 'shot' | 'ankles' | 'pumpfake' | 'catch' | 'move' | 'stepback' | 'screen';
+  /** The defender on the wrong end of it (ankles, pump fake, step-back). */
   victim?: Athlete;
+  /** A pass caught: who threw it, and whether it was the throw-in. */
+  from?: Athlete;
+  inbound?: boolean;
+  /** A dribble move starting. */
+  move?: MoveKind;
   /** A shot leaving the hands. Says nothing about whether it will go in. */
   shot?: { value: 2 | 3; dist: number; dunk: boolean; layup: boolean; oop: boolean; contest: number; fade: number };
 }
@@ -2546,9 +2551,11 @@ export class Match {
       if (this.rng.chance(clamp(p, 0.03, 0.85))) {
         who.stunned = kind === 'stepback' ? 0.45 : kind === 'spin' || kind === 'cross' ? 0.8 : 0.6;
         if (this.userOf(a)) this.events.push({ type: 'tip', team: a.team, text: kind === 'stepback' ? 'CREATED SPACE' : 'ANKLES!' });
-        if (kind !== 'stepback') this.events.push({ type: 'call', kind: 'ankles', team: a.team, text: '', athlete: a, victim: who });
+        this.events.push({ type: 'call', kind: kind === 'stepback' ? 'stepback' : 'ankles', team: a.team, text: '', athlete: a, victim: who });
+        return;
       }
     }
+    this.events.push({ type: 'call', kind: 'move', team: a.team, text: '', athlete: a, move: kind });
   }
 
   /** While driving, switch to the hand on the side the player is attacking. */
@@ -3688,6 +3695,7 @@ export class Match {
   /** Plant a screen where the player stands. */
   setScreen(a: Athlete, forWho: Athlete | null, manual: boolean) {
     a.screen = { phase: 'set', for: forWho, spot: a.pos.clone(), until: this.time + (manual ? 4 : 2.2), used: false, read: null, manual };
+    this.events.push({ type: 'call', kind: 'screen', team: a.team, text: '', athlete: a });
     a.vel.set(0, 0, 0);
     a.char.setState('screen');
   }
@@ -4415,6 +4423,8 @@ export class Match {
   }
 
   private catchBall(m: Athlete) {
+    const pass = this.ball.pass;
+    if (pass && pass.fromTeam === m.team && !pass.oop) this.events.push({ type: 'call', kind: 'catch', team: m.team, text: '', athlete: m, from: this.lastPasser ?? undefined, inbound: !!this.inbound });
     this.meetHands(m);
     this.giveBall(m);
     m.action = { type: 'catch', t: 0, dur: 0.3, releaseAt: 0, released: true, quality: 0 };

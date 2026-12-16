@@ -2,17 +2,23 @@
  * The broadcast booth's script: every line the two commentators can say, by situation.
  *
  * Walt Hammond (play-by-play) is the old-school voice: decades on the call, gruff, measured,
- * fundamentals-minded and dry, but he rises with the big moments. Tre "Juice" Jarvis (colour) is
- * new generation: loves the game, knows very little about it (he does not even know the players'
- * names), and hollers when something wild happens.
+ * fundamentals-minded and dry, but he rises with the big moments. He calls the game as it moves:
+ * who has it, where it goes next, who is looking for what. Tre "Juice" Jarvis (colour) is new
+ * generation: loves the game, knows very little about it (he does not even know the players'
+ * names), and hollers when something wild happens. Walt mostly lets him be.
  *
  * Lines are audio clips made ahead of time (tools/commentary). Tokens in braces:
  *   {P} the player the call is about, {A} the passer, {D} the defender on the wrong end of it.
- *       Names are their own clips, said as their own beat, so write them as one: "{P}. Brings it
- *       up." or "What a move! {P}!" ("!" = shouted). Never mid-phrase ("pass from {A} to...").
+ *       Names are their own clips, and how one is written picks how it is said:
+ *         "{P}, brings it up."     carrying on into the sentence
+ *         "{P}. For three..."      a statement on its own
+ *         "{P}! With the hammer!"  shouted
+ *         "Swings it to {P}."      "to Okafor." (the words before it run straight into the name)
+ *         "Pulled down by {P}."    "by Okafor." (likewise)
+ *       Nothing else comes between a phrase and a name ("pass from {A}" has no recording).
  *   {T} that player's team, {O} the other team, {W} the team in front, {AR} the arena. These are
  *       recorded inside the whole phrase, once per team ("The Krakens with it."), so they can sit
- *       anywhere, but only one of them per phrase.
+ *       anywhere, but only one of them per phrase and not right before "to/by {P}".
  *   {BY} "by six." and {PTS} "twenty-two points.": their own clips, at the end of a phrase.
  * Every category keeps lines with no player name, so a call still works for a name with no clip
  * (a career rookie's custom name). Only Walt says names.
@@ -38,15 +44,17 @@ interface Cat {
 
 /** Single lines by situation and speaker. */
 export const LINES: Record<string, Cat> = {
-  // ---- Possession flow (Walt, conversational) ----
+  // ---- Bringing it up ----
   bringUp: {
     pbp: [
-      '{P}. Brings it across the timeline.',
-      '{P}. Walks it up the floor.',
-      '{P}. Out top, looking it over.',
-      '{P}. Into the frontcourt.',
-      '{P}. Sets the table.',
-      '{P}. Dribbling out front, in no hurry.',
+      '{P}, brings it across the timeline.',
+      '{P}, walks it up the floor.',
+      '{P}, out top, looking it over.',
+      '{P}, into the frontcourt.',
+      '{P}, sets the table.',
+      '{P}, dribbling out front, in no hurry.',
+      '{P}, brings it up for them.',
+      '{P}, gets them into their offense.',
       '{T} set it up in the half court.',
       'Here come {T}.',
       '{T} with the basketball.',
@@ -57,6 +65,10 @@ export const LINES: Record<string, Cat> = {
       'Up the floor they come.',
     ],
   },
+  pushBreak: {
+    level: { pbp: 'up' },
+    pbp: ['{P}, pushing it up the floor in a hurry!', '{P}, out on the break!', 'Here they come the other way!', '{T} are off and running!', 'They push the pace.', 'Quickly up the floor.'],
+  },
   bringUpTrailing: {
     pbp: ['{T} need a bucket here. They trail {BY}', 'Down {BY}', '{T}, looking to cut into it. They are down {BY}'],
   },
@@ -66,22 +78,109 @@ export const LINES: Record<string, Cat> = {
     hype: ['Somebody, anybody, shoot the ball!', 'Walt, the little clock is almost out of numbers!'],
   },
 
+  // ---- The ball moving: short notes between the fuller calls ----
+  passShort: { pbp: ['To {P}.', '{P}.'] },
+  passLead: {
+    pbp: ['Over to {P}.', 'Swings it to {P}.', 'Back to {P}.', 'Across to {P}.', 'Now to {P}.', 'It goes to {P}.', 'Moves it along to {P}.', 'Reverses it to {P}.', 'On to {P}.', 'Quick pass to {P}.'],
+  },
+  /** After a few passes in a row: the whole picture rather than one more name. */
+  passWhole: {
+    pbp: ['They swing it around the perimeter.', 'Good ball movement here.', 'Side to side they go.', 'They keep it moving.', 'The ball is really moving now.', 'Everybody is touching it on this trip.'],
+  },
+  /** From inside the arc back out to a shooter. */
+  passOut: {
+    pbp: ['Kicks it out to {P}.', 'Back outside to {P}.', 'Out to {P}.', 'Kicked out to {P}, behind the arc.', 'He finds the open man outside.'],
+  },
+  /** Into the paint. */
+  passIn: {
+    pbp: ['Inside to {P}.', 'Down low to {P}.', 'Gets it in to {P}.', 'Dumps it down to {P}.', 'Feeds it inside to {P}.', 'They work it inside.'],
+  },
+  /** Where he caught it: said right after "to {P}." now and then. */
+  whereCorner: { pbp: ['In the corner.', 'Deep in the corner.'] },
+  whereWing: { pbp: ['On the wing.', 'Out on the wing.'] },
+  whereTop: { pbp: ['At the top of the key.', 'Out top.'] },
+  wherePost: { pbp: ['On the low block.', 'Down in the paint.'] },
+  whereElbow: { pbp: ['At the elbow.', 'At the free throw line.'] },
+  open: {
+    level: { pbp: 'up', hype: 'big' },
+    pbp: ['He is wide open!', 'Nobody near him!', 'They left him all alone!'],
+    hype: ['Hello?! Is anybody going to guard that man?!'],
+  },
+  /** Holding the ball, reading the defense. */
+  dwell: {
+    pbp: [
+      '{P}, sizes up his man.',
+      '{P}, looking for an opening.',
+      '{P}, surveys the floor.',
+      '{P}, waits for the play to develop.',
+      '{P}, with the dribble out top.',
+      'He is looking for a lane to the basket.',
+      'Nothing there yet.',
+      'He probes the defense.',
+      'Patient with the basketball.',
+      'Looking for a cutter.',
+      'The defense is holding its ground.',
+      'He keeps his dribble alive.',
+    ],
+  },
+  post: {
+    pbp: ['{P}, backs his man down.', '{P}, goes to work in the post.', 'He has good position down low.', 'Working on the low block.'],
+  },
+  screen: {
+    pbp: ['{P}, comes up to set the screen.', 'Screen set by {P}.', 'Here comes the screen.', 'A screen comes up top.', 'They run the pick and roll.', 'He calls for the pick.'],
+  },
+  moveCross: { pbp: ['Crosses over.', 'Quick crossover.', 'Changes hands with the dribble.'] },
+  moveLegs: { pbp: ['Between the legs.', 'Goes through his legs with it.'] },
+  moveBehind: { pbp: ['Behind the back.', 'Wraps it behind his back.'] },
+  moveSpin: { pbp: ['Spins away from his man.', 'Spin move.'] },
+  moveHesi: { pbp: ['A little hesitation.', 'Hesitation dribble.'] },
+  /** A step-back that shook the defender. */
+  stepback: {
+    pbp: ['Steps back, and creates some room.', 'He creates space for himself.', 'Steps back, gets some daylight.', 'Shakes free with the step back.'],
+  },
+  drive: {
+    level: { pbp: 'up' },
+    pbp: [
+      '{P}, drives the lane.',
+      '{P}, puts it on the floor.',
+      '{P}, attacks the basket.',
+      '{P}, turns the corner.',
+      '{P}, takes it hard to the rim.',
+      'He gets a step on his man.',
+      'Into the paint he goes.',
+      'He knifes through the defense.',
+      'Finds a lane, and takes it.',
+    ],
+  },
+
   // ---- Shot release (never says whether it goes in) ----
   shotThree: {
     level: { pbp: 'up' },
-    pbp: ['{P}. For three...', '{P}. From downtown...', '{P}. Lets it fly...', '{P}. Fires from the wing...', '{P}. Launches...', 'Three ball, on the way...', 'Steps back, puts up a three...', 'From the corner...', 'Catch and shoot...', 'Pulls the trigger from deep...'],
+    pbp: ['{P}, for three...', '{P}, from downtown...', '{P}, lets it fly...', '{P}, fires from deep...', '{P}, launches...', 'Three ball, on the way...', 'Pulls the trigger from deep...', 'Puts up the three...'],
+  },
+  shotCorner: {
+    level: { pbp: 'up' },
+    pbp: ['{P}, from the corner...', '{P}, corner three...', 'From the corner...'],
   },
   shotDeep: {
     level: { pbp: 'up', hype: 'big' },
-    pbp: ['{P}. From way downtown...', 'From thirty feet...', 'Oh, that is a long one...'],
+    pbp: ['{P}, from way downtown...', 'From thirty feet...', 'Oh, that is a long one...'],
     hype: ['From WHERE?!', 'Whoa, whoa, that is way too far! Unless...'],
   },
   shotMid: {
-    pbp: ['{P}. Pulls up...', '{P}. Jumper...', '{P}. Rises and fires...', '{P}. Fading away...', 'Elbow jumper...', 'Fifteen footer...', 'Stops and pops...', 'Turnaround jumper...', 'Leaning in...', 'Baseline jumper...'],
+    pbp: ['{P}, pulls up...', '{P}, jumper...', '{P}, rises and fires...', 'Fifteen footer...', 'Stops and pops...', 'Leaning in...', 'Pull up jumper...', 'From mid range...'],
+  },
+  shotFade: {
+    pbp: ['{P}, fading away...', 'Turnaround jumper...', 'Falling away from the basket...'],
   },
   shotDrive: {
     level: { pbp: 'up' },
-    pbp: ['{P}. Drives...', '{P}. Into the lane...', '{P}. Attacks the basket...', '{P}. Takes it right at him...', 'Goes hard to the rim...', 'Knifes into the paint...', 'Puts it up in traffic...', 'Floats one up...'],
+    pbp: ['{P}, drives...', '{P}, into the lane...', '{P}, attacks the basket...', '{P}, takes it right at him...', 'Goes hard to the rim...', 'Knifes into the paint...', 'Puts it up in traffic...', 'Floats one up...'],
+  },
+  /** The shot at the end of a drive Walt has already called. */
+  shotFinish: {
+    level: { pbp: 'up' },
+    pbp: ['Puts it up in traffic...', 'Floats one up...', 'Goes up with it...', 'Lays it up...', 'Up and under...'],
   },
   shotDunk: {
     level: { pbp: 'big', hype: 'max' },
@@ -102,7 +201,30 @@ export const LINES: Record<string, Cat> = {
   // ---- Results ----
   make2: {
     level: { pbp: 'up' },
-    pbp: ['Good.', 'Got it.', 'Knocks it down.', 'Yes.', 'Buries it.', 'Bottom of the net.', 'Count it.', 'Drills it.', 'Rattles it home.', 'Right on target.', 'Nothing but the bottom of the net.', 'It is good!', 'He hits!', 'Puts it in!'],
+    pbp: [
+      'Good.',
+      'Knocks it down.',
+      'Buries it.',
+      'Bottom of the net.',
+      'Count it.',
+      'Drills it.',
+      'Rattles it home.',
+      'Right on target.',
+      'Nothing but the bottom of the net.',
+      'It is good!',
+      'He hits!',
+      'Puts it in!',
+      'And he knocks it down.',
+      'That one is good.',
+      'He gets it to fall.',
+      'Good shot by {P}.',
+      'Another bucket by {P}.',
+    ],
+  },
+  /** The make when nobody called the shot going up: the whole thing in one sentence. */
+  make2Named: {
+    level: { pbp: 'up' },
+    pbp: ['{P}, knocks down the jumper.', '{P}, hits from mid range.', '{P}, gets it to fall.', '{P}, with the bucket.'],
   },
   make2Roll: {
     level: { pbp: 'up', hype: 'big' },
@@ -111,8 +233,25 @@ export const LINES: Record<string, Cat> = {
   },
   make3: {
     level: { pbp: 'big', hype: 'max' },
-    pbp: ['Got it!', 'Good!', 'Yes!', 'Buries the three!', 'Knocks it down from long range!', 'Rips the net!', 'Three pointer, good!', 'Hits from downtown!', 'Oh, he drills it!', 'How about that! Three!', 'And he connects from deep!'],
+    pbp: [
+      'Got it!',
+      'Good!',
+      'Buries the three!',
+      'Knocks it down from long range!',
+      'Rips the net!',
+      'Three pointer, good!',
+      'Hits from downtown!',
+      'Oh, he drills it!',
+      'How about that! Three!',
+      'And he connects from deep!',
+      'A big three by {P}!',
+      'That is three more by {P}!',
+    ],
     hype: ['Splash! Get the lifeguard, somebody is drowning out there!', 'Cash money! Put it in the bank!', 'Ohh, that is WET!', 'Ring the bell! School is in session!', 'Somebody get a mop, it is raining in here!', 'Pass the hot sauce, because that man is cooking!', 'Grandma, turn on the TV! You have got to see this!', 'Bing, bang, boom, baby!', 'Three! That is the big one! I know that one!', 'Whoo! From way out yonder!'],
+  },
+  make3Named: {
+    level: { pbp: 'big' },
+    pbp: ['{P}, buries the three!', '{P}, knocks it down from deep!', '{P}, hits from downtown!', '{P}, connects from long range!'],
   },
   make3Deep: {
     level: { pbp: 'big', hype: 'max' },
@@ -123,6 +262,10 @@ export const LINES: Record<string, Cat> = {
     level: { pbp: 'up', hype: 'big' },
     pbp: ['Lays it up and in.', 'Off the glass, good.', 'Kisses it off the window.', 'Finishes at the rim.', 'Scoops it up and in.', 'Tough finish in traffic!', 'With the left hand, good.', 'Gets it to go.', 'Floater, good.', 'Drops it in.', 'Goes up strong, and scores!'],
     hype: ['Too easy! He did not even break a sweat!', 'Right through the front door! Did nobody lock it?'],
+  },
+  makeDriveNamed: {
+    level: { pbp: 'up' },
+    pbp: ['{P}, lays it in.', '{P}, finishes at the rim.', '{P}, scores inside.', '{P}, gets to the rim and scores.'],
   },
   makeDunk: {
     level: { pbp: 'max', hype: 'max' },
@@ -165,8 +308,31 @@ export const LINES: Record<string, Cat> = {
     level: { pbp: 'up' },
     pbp: ['And {T} take the lead.', 'That puts {T} in front.', '{T} back on top.', 'We have a lead change.'],
   },
+  /** The scoring team is still behind. */
+  trailBy: {
+    pbp: ['{T} now trail {BY}', 'That brings {T} a little closer. They are down {BY}'],
+  },
   miss: {
-    pbp: ['No good.', 'Off the mark.', 'Misses.', 'Rims out.', 'Won\'t go.', 'In and out.', 'Off the back iron.', 'Front rim.', 'Long.', 'Short.', 'Can\'t get it to fall.', 'Not this time.', 'Too strong.', 'Bounces away.'],
+    pbp: [
+      'No good.',
+      'Off the mark.',
+      'Rims out.',
+      'Won\'t go.',
+      'In and out.',
+      'Off the back iron.',
+      'Can\'t get it to fall.',
+      'Not this time.',
+      'Bounces away.',
+      'He left it short.',
+      'That one is long.',
+      'It will not go.',
+      'Front rim, no good.',
+      'Too strong, off the back rim.',
+      'That one rims out.',
+    ],
+  },
+  missNamed: {
+    pbp: ['{P}, cannot get it to go.', '{P}, off the mark.', '{P}, no good.', '{P}, misses.'],
   },
   missDunk: {
     level: { pbp: 'big', hype: 'max' },
@@ -180,24 +346,26 @@ export const LINES: Record<string, Cat> = {
     pbp: ['Good.', 'Knocks it down.', 'Makes it.', 'Got it.', 'Nothing but net.', 'Hits it.'],
   },
   ftSetup: {
-    pbp: ['{P}. To the line he goes.', '{P}. At the stripe.', 'Free throws coming.', 'To the line for two.'],
+    pbp: ['{P}, to the line he goes.', '{P}, at the stripe.', 'Free throws coming.', 'To the line for two.'],
   },
   rebound: {
-    pbp: ['{P}. With the rebound.', '{P}. Cleans the glass.', '{P}. Pulls it down.', 'Rebound.', 'Board, {T}.', 'They control the rebound.'],
+    pbp: ['{P}, with the rebound.', '{P}, cleans the glass.', '{P}, pulls it down.', 'Pulled down by {P}.', 'Rebound, grabbed by {P}.', 'Hauled in by {P}.', 'The rebound is taken by {P}.', 'Board, {T}.', 'They control the rebound.'],
   },
   offRebound: {
     level: { pbp: 'up', hype: 'big' },
-    pbp: ['{P}! Offensive rebound!', 'Second chance, {T}!', 'They keep it alive!', 'Offensive board!'],
+    pbp: ['{P}! Offensive rebound!', 'Second chance, {T}!', 'They keep it alive!', 'Offensive board!', 'Kept alive by {P}!'],
     hype: ['He said, that one is MINE!', 'He wanted that more than I want tacos!'],
   },
   assist: {
-    pbp: ['{A}. With the dime.', '{A}. Great feed.', '{A}. Found him.', 'Beautiful pass.', 'Unselfish basketball.', 'That is how you share the ball.', 'What a look.'],
+    level: { hype: 'up' },
+    pbp: ['{A}, with the dime.', '{A}, great feed.', '{A}, found him.', 'Set up by {A}.', 'A nice find by {A}.', 'Beautiful pass.', 'Unselfish basketball.', 'That is how you share the ball.', 'What a look.'],
+    hype: ['Sharing is caring, baby!', 'Now that is teamwork! Somebody frame that pass!'],
   },
 
   // ---- Defense and mistakes ----
   block: {
     level: { pbp: 'big', hype: 'max' },
-    pbp: ['Blocked!', 'Rejected!', 'Swatted away!', 'Denied at the rim!', 'Sends it back!', 'Gets a piece of it!', 'Not today!', '{P}! With the rejection!', '{P}! Says no!'],
+    pbp: ['Blocked!', 'Rejected!', 'Swatted away!', 'Denied at the rim!', 'Sends it back!', 'Gets a piece of it!', 'Not today!', '{P}! With the rejection!', '{P}! Says no!', 'Blocked by {P}!', 'Sent back by {P}!'],
     hype: [
       'Get that weak stuff OUT of here!',
       'Not in his house! Wipe your feet on the way out!',
@@ -210,7 +378,7 @@ export const LINES: Record<string, Cat> = {
   },
   steal: {
     level: { pbp: 'big', hype: 'max' },
-    pbp: ['Stolen!', 'Picked off!', 'Taken away!', 'Intercepted!', 'Poked away, and they have it!', 'Jumps the passing lane!', '{P}! With the steal!', '{P}! Picks his pocket!'],
+    pbp: ['Stolen!', 'Picked off!', 'Taken away!', 'Intercepted!', 'Poked away, and they have it!', 'Jumps the passing lane!', '{P}! With the steal!', '{P}! Picks his pocket!', 'Picked off by {P}!', 'Stolen by {P}!'],
     hype: ['Pickpocket! Check your wallets, everybody!', 'Robbery! Somebody call the police!', 'That is grand theft basketball!', 'Yoink! Thank you very much!', 'He took that man\'s lunch money!', 'Caught him with his hand in the cookie jar!'],
   },
   turnover: {
@@ -231,7 +399,7 @@ export const LINES: Record<string, Cat> = {
   },
   foul: {
     level: { hype: 'up' },
-    pbp: ['Whistle. Foul.', 'And there is a foul.', 'They got him on the arm.', '{P}. Called for the foul.', '{P}. Reaches in, and gets caught.', 'Foul on the floor.'],
+    pbp: ['Whistle. Foul.', 'And there is a foul.', 'They got him on the arm.', '{P}, called for the foul.', '{P}, reaches in, and gets caught.', 'Foul on the floor.', 'The foul is committed by {P}.'],
     hype: ['What?! He barely touched him! Oh wait, no, he touched him.', 'Boo! Boo! Wait, which team do we like?'],
   },
   ankles: {
@@ -256,11 +424,11 @@ export const LINES: Record<string, Cat> = {
   // ---- Situations ----
   heatingUp: {
     level: { pbp: 'up', hype: 'max' },
-    pbp: ['{P}. Is heating up.', '{P}. Has it going tonight.', '{P}. Feeling it.', '{P}. Again!', 'He cannot miss right now.', 'He is in a rhythm.', 'They have got to find him on defense.'],
+    pbp: ['{P}, is heating up.', '{P}, has it going tonight.', '{P}, feeling it.', '{P}! Again!', 'He cannot miss right now.', 'He is in a rhythm.', 'They have got to find him on defense.'],
     hype: ['He is on FIRE! Stop, drop, and roll!', 'He is cooking! Somebody get that man an apron!', 'Somebody guard him! My mom could do better than that!', 'He is the main character tonight!', 'They cannot stop him! And believe me, I could not either!'],
   },
   pointsUpdate: {
-    pbp: ['{P}. Now with {PTS}', '{P}. That gives him {PTS}', 'He is up to {PTS}'],
+    pbp: ['{P}, now with {PTS}', '{P}, that gives him {PTS}', 'He is up to {PTS}'],
   },
   run: {
     level: { pbp: 'up', hype: 'big' },
@@ -312,7 +480,7 @@ export const LINES: Record<string, Cat> = {
   },
 };
 
-/** Juice cutting in over Walt: short and loud, hollered the instant something wild happens. */
+/** Juice hollering over the call: short and loud, the instant something wild happens. */
 export const INTERRUPTS: string[] = [
   'OH!',
   'Whoa!',
@@ -332,82 +500,90 @@ export const INTERRUPTS: string[] = [
   'Shut the front door!',
 ];
 
-/** Walt picking his thread back up after being talked over. */
-export const RESUMES: string[] = [
-  'As I was saying.',
-  'Anyway.',
-  'Thank you, Juice.',
-  'Yes. That was something.',
-  'If I may continue.',
-  'Juice, please.',
-  'My ears, Juice.',
-  'Indeed.',
-  'Settle down, son.',
-  'That is one way to put it.',
-  'You done?',
-];
-
-/** Back-and-forths for dead time (free throws, inbounds, breaks): alternating speakers. */
+/**
+ * Back-and-forths for dead time (free throws, inbounds, breaks).
+ *
+ * Walt talks basketball and Juice runs with it; Walt does not answer back. `tail` is Walt finally
+ * biting, and `rare` marks an exchange that only works with Walt answering him: both are saved
+ * for the odd night when Juice gets to him (the booth allows one a game, at most).
+ */
 export interface Exchange {
   /** When it can be used. */
   when: 'dead' | 'intro' | 'halftime' | 'blowout' | 'close' | 'final' | 'afterDunk' | 'afterThree' | 'afterBlock' | 'afterMiss' | 'afterAnkles';
   lines: [Speaker, string][];
+  tail?: [Speaker, string][];
+  rare?: boolean;
 }
 
 export const EXCHANGES: Exchange[] = [
   // Openers.
-  { when: 'intro', lines: [['pbp', 'Good evening, everybody, and welcome to {AR}. I\'m Walt Hammond, alongside Tre Jarvis.'], ['hype', 'It is Juice, Walt! Everybody calls me Juice!'], ['pbp', 'Nobody calls you Juice.']] },
-  { when: 'intro', lines: [['pbp', 'A packed house tonight at {AR}.'], ['hype', 'It is so loud in here, Walt! I love it!'], ['pbp', 'I am sitting right next to you.']] },
-  { when: 'intro', lines: [['pbp', 'Welcome to {AR}, everybody. We have got a good one for you tonight.'], ['hype', 'I have been waiting for this all day! I skipped breakfast!'], ['pbp', 'That is not healthy.']] },
-  { when: 'intro', lines: [['pbp', 'Here we go from {AR}. Walt Hammond, with Juice Jarvis.'], ['hype', 'He said it! Did everybody hear that? Juice!'], ['pbp', 'I regret it already.']] },
-  { when: 'intro', lines: [['pbp', 'Hello again, everybody, from {AR}. Should be a dandy.'], ['hype', 'Which ones are we rooting for?'], ['pbp', 'We are impartial, Juice.'], ['hype', 'Then I am rooting for everybody!']] },
+  { when: 'intro', lines: [['pbp', 'Good evening, everybody, and welcome to {AR}. I\'m Walt Hammond, alongside Tre Jarvis.'], ['hype', 'It is Juice, Walt! Everybody calls me Juice!']], tail: [['pbp', 'Nobody calls you Juice.']] },
+  { when: 'intro', lines: [['pbp', 'A packed house tonight at {AR}.'], ['hype', 'It is so loud in here, Walt! I love it!']], tail: [['pbp', 'I am sitting right next to you.']] },
+  { when: 'intro', lines: [['pbp', 'Welcome to {AR}, everybody. We have got a good one for you tonight.'], ['hype', 'I have been waiting for this all day! I skipped breakfast!']], tail: [['pbp', 'That is not healthy.']] },
+  { when: 'intro', lines: [['pbp', 'Here we go from {AR}. Walt Hammond, with Juice Jarvis.'], ['hype', 'He said it! Did everybody hear that? Juice!']], tail: [['pbp', 'I regret it already.']] },
+  { when: 'intro', lines: [['pbp', 'Hello again, everybody, from {AR}. Should be a dandy.'], ['hype', 'I am rooting for everybody tonight! Every last one of them!']] },
 
-  // Dead time.
-  { when: 'dead', lines: [['hype', 'Hey Walt, how many points is a dunk worth?'], ['pbp', 'Two, Juice.'], ['hype', 'Two?! That is a crime!']] },
+  // Dead time: Walt on the game, Juice on whatever that reminds him of.
   { when: 'dead', lines: [['pbp', 'Back in my day, we called that a set shot.'], ['hype', 'Back in your day, they had a basketball?']] },
-  { when: 'dead', lines: [['hype', 'If I was out there, I would dunk it every single time.'], ['pbp', 'You are five foot nine.'], ['hype', 'In my heart, I am seven feet tall!']] },
   { when: 'dead', lines: [['pbp', 'Fundamentals win basketball games.'], ['hype', 'So do dunks, Walt!']] },
-  { when: 'dead', lines: [['hype', 'Walt, who is your favorite player?'], ['pbp', 'I appreciate anybody who boxes out.'], ['hype', 'That is the saddest thing I have ever heard.']] },
-  { when: 'dead', lines: [['pbp', 'They have got to take care of the basketball.'], ['hype', 'Hold it like a little baby!'], ['pbp', 'That would be a travel.']] },
-  { when: 'dead', lines: [['hype', 'Is the ball bigger tonight? It looks bigger.'], ['pbp', 'It is the same ball, Juice.']] },
-  { when: 'dead', lines: [['pbp', 'I have called over four thousand games.'], ['hype', 'And this is the best one, right? Right, Walt?'], ['pbp', 'It is a game.']] },
-  { when: 'dead', lines: [['hype', 'I bet you I could guard him.'], ['pbp', 'You could not guard a vending machine.'], ['hype', 'Me and that vending machine have history!']] },
-  { when: 'dead', lines: [['pbp', 'Good ball movement on that last trip.'], ['hype', 'It got me moving too, Walt! Look at me go!'], ['pbp', 'Please stay in your seat.']] },
-  { when: 'dead', lines: [['hype', 'Walt, what is a pick and roll?'], ['pbp', 'One man sets a screen for the ball handler, then rolls to the basket.'], ['hype', 'Oh! Like a sandwich!'], ['pbp', 'No.']] },
+  { when: 'dead', lines: [['pbp', 'They have got to take care of the basketball.'], ['hype', 'Hold it like a little baby!']], tail: [['pbp', 'That would be a travel.']] },
+  { when: 'dead', lines: [['pbp', 'I have called over four thousand games.'], ['hype', 'And this is the best one, right? Right, Walt?']], tail: [['pbp', 'It is a game.']] },
+  { when: 'dead', lines: [['pbp', 'Good ball movement on that last trip.'], ['hype', 'It got me moving too, Walt! Look at me go!']], tail: [['pbp', 'Please stay in your seat.']] },
   { when: 'dead', lines: [['pbp', 'They call it a free throw for a reason.'], ['hype', 'Because it is free! Just like my advice!']] },
-  { when: 'dead', lines: [['hype', 'My uncle says he played in this league.'], ['pbp', 'Did he?'], ['hype', 'No.']] },
-  { when: 'dead', lines: [['pbp', 'You want to establish the post early.'], ['hype', 'Post! Like on my phone! Post it! Like it! Share it!'], ['pbp', 'A different kind of post.']] },
-  { when: 'dead', lines: [['hype', 'Walt, do you ever get excited?'], ['pbp', 'I was excited once. Nineteen eighty-seven.'], ['hype', 'What happened?'], ['pbp', 'Heck of a box out.']] },
+  { when: 'dead', lines: [['pbp', 'You want to establish the post early.'], ['hype', 'Post! Like on my phone! Post it! Like it! Share it!']], tail: [['pbp', 'A different kind of post.']] },
   { when: 'dead', lines: [['pbp', 'A lot of basketball left to be played.'], ['hype', 'Good! I want all of it! Give me every last drop!']] },
-  { when: 'dead', lines: [['hype', 'These seats are so close, I can smell the sneakers.'], ['pbp', 'Please do not describe that.']] },
-  { when: 'dead', lines: [['pbp', 'The bench is engaged tonight.'], ['hype', 'Engaged? Congratulations to them!'], ['pbp', 'Not that kind of engaged.']] },
-  { when: 'dead', lines: [['hype', 'Walt, did you see? They put me on the kiss cam!'], ['pbp', 'They did not.'], ['hype', 'Well, in my heart they did.']] },
-  { when: 'dead', lines: [['hype', 'Who is that guy? The tall one!'], ['pbp', 'They are all tall, Juice.'], ['hype', 'The REALLY tall one!']] },
+  { when: 'dead', lines: [['pbp', 'The bench is engaged tonight.'], ['hype', 'Engaged? Congratulations to them!']], tail: [['pbp', 'Not that kind of engaged.']] },
   { when: 'dead', lines: [['pbp', 'Good defensive stance. Feet apart, hands active.'], ['hype', 'That is how I stand at the buffet!']] },
+  { when: 'dead', lines: [['pbp', 'Both teams are getting good looks tonight.'], ['hype', 'I am getting a good look too! Front row, baby!']] },
+  { when: 'dead', lines: [['pbp', 'The pace has really picked up.'], ['hype', 'So has my heart rate!']] },
+  { when: 'dead', lines: [['pbp', 'That is textbook spacing on the floor.'], ['hype', 'I never read the textbook, but I love the pictures!']] },
+  { when: 'dead', lines: [['pbp', 'You have to box out on every possession.'], ['hype', 'I box out at the grocery store! Nobody gets my parking spot!']] },
+  { when: 'dead', lines: [['pbp', 'Defense travels, as they say.'], ['hype', 'I travel too! Mostly to the snack bar!']] },
+  { when: 'dead', lines: [['pbp', 'They are moving well without the ball.'], ['hype', 'I move great without the ball! I have never once had it!']] },
+  { when: 'dead', lines: [['pbp', 'Conditioning becomes a factor late in games like this.'], ['hype', 'I am worn out just watching them run!']] },
+  { when: 'dead', lines: [['pbp', 'Both coaches will want better shot selection.'], ['hype', 'I select every shot! Shoot them all, I say!']] },
+  // Juice on his own; Walt lets it go by.
+  { when: 'dead', lines: [['hype', 'These seats are so close, I can smell the sneakers.']], tail: [['pbp', 'Please do not describe that.']] },
+  { when: 'dead', lines: [['hype', 'If I was out there, I would dunk it every single time.']], tail: [['pbp', 'You are five foot nine.'], ['hype', 'In my heart, I am seven feet tall!']] },
+  { when: 'dead', lines: [['hype', 'I bet you I could guard him.']], tail: [['pbp', 'You could not guard a vending machine.'], ['hype', 'Me and that vending machine have history!']] },
+  { when: 'dead', lines: [['hype', 'Is the ball bigger tonight? It looks bigger.']], tail: [['pbp', 'It is the same ball, Juice.']] },
+  { when: 'dead', lines: [['hype', 'I love this game so much, I would watch it for free! Wait, am I getting paid for this?']] },
+  { when: 'dead', lines: [['hype', 'Somebody tell my mama I am on TV!']] },
+  { when: 'dead', lines: [['hype', 'Look at all these tall people! Where do they even buy their pants?']] },
+  { when: 'dead', lines: [['hype', 'I still do not know what a zone defense is, and now I am too scared to ask.']] },
+  // Only when Walt is in the mood to answer him.
+  { when: 'dead', rare: true, lines: [['hype', 'Hey Walt, how many points is a dunk worth?'], ['pbp', 'Two, Juice.'], ['hype', 'Two?! That is a crime!']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Walt, who is your favorite player?'], ['pbp', 'I appreciate anybody who boxes out.'], ['hype', 'That is the saddest thing I have ever heard.']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Walt, what is a pick and roll?'], ['pbp', 'One man sets a screen for the ball handler, then rolls to the basket.'], ['hype', 'Oh! Like a sandwich!'], ['pbp', 'No.']] },
+  { when: 'dead', rare: true, lines: [['hype', 'My uncle says he played in this league.'], ['pbp', 'Did he?'], ['hype', 'No.']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Walt, do you ever get excited?'], ['pbp', 'I was excited once. Nineteen eighty-seven.'], ['hype', 'What happened?'], ['pbp', 'Heck of a box out.']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Walt, did you see? They put me on the kiss cam!'], ['pbp', 'They did not.'], ['hype', 'Well, in my heart they did.']] },
+  { when: 'dead', rare: true, lines: [['hype', 'Who is that guy? The tall one!'], ['pbp', 'They are all tall, Juice.'], ['hype', 'The REALLY tall one!']] },
 
-  // Big plays: Juice reacts, Walt responds.
-  { when: 'afterDunk', lines: [['hype', 'Walt, did you SEE that?!'], ['pbp', 'I saw it, Juice. I have eyes.']] },
-  { when: 'afterDunk', lines: [['hype', 'Walt, I am going to need a minute.'], ['pbp', 'Take all the time you need.']] },
+  // After big plays.
+  { when: 'afterDunk', lines: [['hype', 'Walt, did you SEE that?!']], tail: [['pbp', 'I saw it, Juice. I have eyes.']] },
+  { when: 'afterDunk', lines: [['hype', 'Walt, I am going to need a minute.']], tail: [['pbp', 'Take all the time you need.']] },
   { when: 'afterDunk', lines: [['pbp', 'A very athletic finish.'], ['hype', 'Athletic?! That was a crime against that poor rim!']] },
-  { when: 'afterDunk', lines: [['hype', 'Walt, I think we have to stop the game after that.'], ['pbp', 'We are not stopping the game.']] },
+  { when: 'afterDunk', lines: [['hype', 'Walt, I think we have to stop the game after that.']], tail: [['pbp', 'We are not stopping the game.']] },
   { when: 'afterThree', lines: [['pbp', 'Good shooting form on that one.'], ['hype', 'Good form?! That was art, Walt! Hang it in a museum!']] },
-  { when: 'afterThree', lines: [['hype', 'I would like to formally request that one be worth five points.'], ['pbp', 'Request denied.']] },
+  { when: 'afterThree', lines: [['hype', 'I would like to formally request that one be worth five points.']], tail: [['pbp', 'Request denied.']] },
   { when: 'afterThree', lines: [['pbp', 'Feet set, elbow in, follow through.'], ['hype', 'Walt, you sound like a cooking show.']] },
   { when: 'afterBlock', lines: [['pbp', 'Good verticality on the contest.'], ['hype', 'Verticality! I do not know what that means, but YES!']] },
-  { when: 'afterBlock', lines: [['hype', 'He sent that ball to another dimension!'], ['pbp', 'He sent it out of bounds.']] },
-  { when: 'afterMiss', lines: [['hype', 'He will make the next one! I believe in him!'], ['pbp', 'Statistically, perhaps.']] },
+  { when: 'afterBlock', lines: [['hype', 'He sent that ball to another dimension!']], tail: [['pbp', 'He sent it out of bounds.']] },
+  { when: 'afterMiss', lines: [['hype', 'He will make the next one! I believe in him!']], tail: [['pbp', 'Statistically, perhaps.']] },
   { when: 'afterMiss', lines: [['pbp', 'Just a little strong with that one.'], ['hype', 'The rim moved! I saw it move!']] },
-  { when: 'afterAnkles', lines: [['hype', 'Is he okay down there? Somebody go check on his ankles.'], ['pbp', 'His ankles are fine.'], ['hype', 'Well, his pride is not!']] },
+  { when: 'afterAnkles', lines: [['hype', 'Is he okay down there? Somebody go check on his ankles.']], tail: [['pbp', 'His ankles are fine.'], ['hype', 'Well, his pride is not!']] },
   { when: 'afterAnkles', lines: [['pbp', 'A quick change of direction there.'], ['hype', 'Change of direction?! He changed that man\'s whole life!']] },
 
   // Game states.
-  { when: 'blowout', lines: [['hype', 'Walt, is it over? Can it please be over?'], ['pbp', 'There is still time, Juice.'], ['hype', 'Not for them, there is not!']] },
+  { when: 'blowout', lines: [['hype', 'Walt, is it over? Can it please be over?']], tail: [['pbp', 'There is still time, Juice.'], ['hype', 'Not for them, there is not!']] },
   { when: 'blowout', lines: [['pbp', 'This one has gotten away from them.'], ['hype', 'Far away! Like, different area code away!']] },
-  { when: 'close', lines: [['pbp', 'A tight one. Both sides trading baskets.'], ['hype', 'I chewed off all my fingernails! I am starting on yours, Walt!'], ['pbp', 'Do not touch my hands.']] },
-  { when: 'close', lines: [['hype', 'I cannot take this, Walt! I am a fragile man!'], ['pbp', 'Then breathe, Juice.']] },
-  { when: 'halftime', lines: [['pbp', 'A well played first half.'], ['hype', 'Well played? That was the greatest half in human history!'], ['pbp', 'It was fine.']] },
-  { when: 'halftime', lines: [['hype', 'Walt, what do they need to fix at halftime?'], ['pbp', 'Defensive rotations, and shot selection.'], ['hype', 'Huh. I was going to say vibes.']] },
-  { when: 'final', lines: [['hype', 'Walt, that was the best game I have ever seen!'], ['pbp', 'You say that every night.'], ['hype', 'And every night, I am right!']] },
+  { when: 'close', lines: [['pbp', 'A tight one. Both sides trading baskets.'], ['hype', 'I chewed off all my fingernails! I am starting on yours, Walt!']], tail: [['pbp', 'Do not touch my hands.']] },
+  { when: 'close', lines: [['hype', 'I cannot take this, Walt! I am a fragile man!']], tail: [['pbp', 'Then breathe, Juice.']] },
+  { when: 'halftime', lines: [['pbp', 'A well played first half.'], ['hype', 'Well played? That was the greatest half in human history!']], tail: [['pbp', 'It was fine.']] },
+  { when: 'halftime', lines: [['pbp', 'Both sides will want to clean up the defensive rotations.'], ['hype', 'And the vibes, Walt! Do not forget those!']] },
+  { when: 'halftime', rare: true, lines: [['hype', 'Walt, what do they need to fix at halftime?'], ['pbp', 'Defensive rotations, and shot selection.'], ['hype', 'Huh. I was going to say vibes.']] },
+  { when: 'final', lines: [['hype', 'Walt, that was the best game I have ever seen!']], tail: [['pbp', 'You say that every night.'], ['hype', 'And every night, I am right!']] },
   { when: 'final', lines: [['pbp', 'For Juice Jarvis, I\'m Walt Hammond. Good night, everybody.'], ['hype', 'Good night! Go hug somebody! Not Walt though, he does not like it!']] },
 ];
 
@@ -445,7 +621,7 @@ export const SAY: Record<string, string> = {
   Ujiri: 'Oojeery',
   Uzoma: 'Oozoma',
   Umoh: 'Oomo',
-  Yildiz: 'Yilldiz',
+  Yildiz: 'Yildeez',
   Vucevic: 'Voochevitch',
   Vukovic: 'Vookovitch',
   Jovanovic: 'Yovanovitch',
