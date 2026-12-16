@@ -48,6 +48,7 @@ type BoneName =
   | 'rHip'
   | 'rKnee'
   | 'rAnkle';
+const LEG_BONES: BoneName[] = ['lHip', 'lKnee', 'lAnkle', 'rHip', 'rKnee', 'rAnkle'];
 const BONES: BoneName[] = ['spine', 'chest', 'neck', 'head', 'lShoulder', 'lElbow', 'lWrist', 'rShoulder', 'rElbow', 'rWrist', 'lHip', 'lKnee', 'lAnkle', 'rHip', 'rKnee', 'rAnkle'];
 
 interface Pose {
@@ -473,6 +474,12 @@ export class Character {
   private landHard = 0;
   private prevJump = 0;
   private catchK = 0;
+  /** Locomotion legs this frame, and how far the legs follow the stride directly (eased in). */
+  private locoNow = false;
+  private locoW = 0;
+  /** How much each foot is meant to be tipped this frame (a stride's toe-off and heel strike), eased. */
+  private readonly tiltWant = { l: 0, r: 0 };
+  private readonly tiltKeep = { l: 0, r: 0 };
   private lookChest = 1;
   /** How far the eyes lead the body into a turn (rad), eased (critically damped) so it never flickers. */
   private turnLead = 0;
@@ -603,6 +610,8 @@ export class Character {
     this.phase += dt * (6.5 + this.moveBlend * 6) * (this.moveBlend > 0.03 ? 1 : 0) * this.strideDir;
     this.dribblePhase += dt * 10.5;
     this.sense(dt);
+    this.locoNow = false;
+    this.tiltWant.l = this.tiltWant.r = 0;
     let target: Pose;
     if (this.switchFrom !== null && this.state === 'dribble') {
       // Hand switch: blend the dribble pose for the old hand into the mirrored one.
@@ -637,6 +646,11 @@ export class Character {
     // Quick blend for transitions, snappier when entering explosive actions.
     const rate = this.state === 'freestyle' ? 22 : this.state === 'shoot' || this.state === 'fake' || this.state === 'dunk' || this.state === 'layup' || this.state === 'pass' || this.state === 'block' ? 20 : 12;
     const k = Math.min(1, dt * rate);
+    // A stride's legs follow it closely (the ordinary blend would round off and delay the quick knee
+    // fold that lifts the foot clear), eased in as he gets moving and handed straight back to the
+    // ordinary blend once the legs are doing anything else.
+    this.locoW = this.locoNow ? Math.min(1, this.locoW + dt / 0.2) : 0;
+    const kLeg = k + (Math.min(1, dt * 40) - k) * smooth(this.locoW);
     for (const b of BONES) {
       const c = this.current.bones[b];
       const t = target.bones[b];
@@ -645,9 +659,10 @@ export class Character {
         slerpEuler(c, _qB1.setFromEuler(_eu.set(t[0], t[1], t[2], o)), k, o);
         continue;
       }
-      c[0] += (t[0] - c[0]) * k;
-      c[1] += (t[1] - c[1]) * k;
-      c[2] += (t[2] - c[2]) * k;
+      const kb = LEG_BONES.includes(b) ? kLeg : k;
+      c[0] += (t[0] - c[0]) * kb;
+      c[1] += (t[1] - c[1]) * kb;
+      c[2] += (t[2] - c[2]) * kb;
     }
     this.current.hipsY += (target.hipsY - this.current.hipsY) * k;
     this.current.hipsYaw += (target.hipsYaw - this.current.hipsYaw) * k;
@@ -1970,8 +1985,10 @@ export class Character {
     const B = this.bones;
     this.root.updateMatrixWorld(true);
     const floor = this.root.getWorldPosition(_fT).y;
-    const pull = 1 - smooth(Math.min(1, this.vel.length() / 1.2));
+    // (Only standing: mid-stride a foot just over the floor is on its way up or down.)
+    const pull = (1 - smooth(Math.min(1, this.vel.length() / 1.2))) * (1 - this.locoW);
     for (const side of ['l', 'r'] as const) {
+      this.tiltKeep[side] += (this.tiltWant[side] - this.tiltKeep[side]) * Math.min(1, this.dtNow * 20);
       const hip = B[`${side}Hip`];
       const knee = B[`${side}Knee`];
       const ank = B[`${side}Ankle`];
@@ -1982,7 +1999,7 @@ export class Character {
       const near = low0 <= 0 ? 1 : 1 - smooth(Math.min(1, low0 / 0.04));
       _fU.set(0, 1, 0).applyQuaternion(qA);
       const tilt = Math.acos(Math.max(-1, Math.min(1, _fU.y)));
-      const fw = near * (1 - smooth(Math.min(1, Math.max(0, (tilt - 0.12) / 0.3))));
+      const fw = near * (1 - smooth(Math.min(1, Math.max(0, (tilt - 0.12) / 0.3)))) * (1 - this.tiltKeep[side]);
       if (fw > 0.001) {
         _fq.setFromUnitVectors(_fU, _UP).multiply(qA);
         qA.slerp(_fq, fw);
@@ -2043,22 +2060,47 @@ export class Character {
     const breathe = Math.sin(this.breathPh) * (0.02 + 0.02 * this.exert);
 
     const locomotion = (amp: number) => {
+      this.locoNow = this.moveBlend > 0.03;
       const s = Math.sin(ph);
       const c = Math.cos(ph);
-      b.lHip = [-s * 0.75 * amp, 0, -0.03];
-      b.rHip = [s * 0.75 * amp, 0, 0.03];
-      b.lKnee = [(0.25 + 0.9 * Math.max(0, -c)) * amp + 0.08, 0, 0];
-      b.rKnee = [(0.25 + 0.9 * Math.max(0, c)) * amp + 0.08, 0, 0];
+      // Each leg's own stride (0 = heel strike with the thigh fully forward, stance to toe-off at
+      // 0.5, then the swing). The step is not one motion run forwards and back: the heel peels up
+      // and the toes push off, the knee folds quickly to lift the foot clear as it comes through,
+      // then unfolds more slowly to reach out for the next heel strike, toes up; landing, the knee
+      // gives a little as the weight comes on.
+      for (const [side, off] of [['l', 0], ['r', Math.PI]] as const) {
+        const u = (((ph + off - Math.PI / 2) / (2 * Math.PI)) % 1 + 1) % 1;
+        // The thigh (forward +): from the heel strike it goes back steadily under the weight to the
+        // toe-off, then drives up through the swing (the knee lifted, so the foot swings through
+        // clear of the floor) and settles back a little into the next heel strike.
+        // (The drive up keeps enough height at any pace for the foot to come through clear.)
+        const lift = Math.min(1, amp / 0.35);
+        const c0 = 0.55 * amp;
+        const t0 = -0.6 * amp;
+        const pk = (0.45 + 0.45 * amp) * lift;
+        const th = u < 0.5 ? ease(c0, t0, u / 0.5) : u < 0.86 ? ease(t0, pk, (u - 0.5) / 0.36) : ease(pk, c0, (u - 0.86) / 0.14);
+        b[`${side}Hip`] = [-th, 0, side === 'l' ? -0.03 : 0.03];
+        // (Overlapping the end of the reach, so the knee turns from straightening to giving smoothly.)
+        const load = bump(u, -0.1, 0.15, 0.4) + bump(u, 0.9, 1.15, 1.4);
+        // The knee folds quickly at the toe-off, stays folded while the thigh comes through, and
+        // unfolds to nearly straight just before the heel strike.
+        const swing = u < 0.4 || u > 0.99 ? 0 : u < 0.62 ? bump(u, 0.4, 0.62, 0.84) : u < 0.8 ? 1 : bump(u, 0.61, 0.8, 0.99);
+        b[`${side}Knee`] = [0.08 + (0.15 + 0.3 * load) * amp + (0.45 + 0.55 * amp) * lift * swing, 0, 0];
+        // The heel peels up and the toes push off; reaching for the heel strike the toes come up.
+        const push = bump(u, 0.3, 0.48, 0.6);
+        const reach = bump(u, 0.8, 0.96, 1.06) + bump(u, -0.2, -0.04, 0.06);
+        b[`${side}Ankle`] = [(0.4 * push - 0.2 * reach) * amp, 0, 0];
+        // (Meant: the feet keep these tips rather than being laid flat on the floor.)
+        this.tiltWant[side] = Math.max(this.tiltWant[side], Math.max(push, reach) * Math.min(1, amp / 0.25));
+      }
       b.spine = [0.08 + 0.22 * amp, 0, 0];
       // The pelvis turns with the stride; the spine takes it out, the shoulders counter-rotate a
       // little against it (driven by the arm swing) and the neck keeps the head pointed straight on.
       p.hipsYaw = s * 0.1 * amp;
       b.chest = [0, -s * 0.07 * amp, 0];
       b.neck = [0, s * 0.07 * amp, 0];
-      // Push off through the toes at the back of each stride.
-      b.lAnkle = [0.35 * Math.max(0, s) * amp, 0, 0];
-      b.rAnkle = [0.35 * Math.max(0, -s) * amp, 0, 0];
-      p.hipsY = -0.02 - Math.abs(Math.sin(ph)) * 0.026 * amp - 0.05 * amp;
+      // Lowest at mid-stance, as the leg under him takes the weight.
+      p.hipsY = -0.02 - Math.abs(c) * 0.026 * amp - 0.05 * amp;
     };
     // Arms hang just off the sides (in this rig +z swings the l arm toward the midline, -z the r
     // arm), elbows clear of the waist.
@@ -2660,3 +2702,8 @@ function blendPose(a: Pose, b: Pose, t: number): Pose {
   return out;
 }
 const smooth = (v: number) => v * v * (3 - 2 * v);
+/** From a to b over t = 0..1, easing in and out (cosine). */
+const ease = (a: number, b: number, t: number) => a + (b - a) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t))));
+/** Smooth 0→1→0 over [a, b], peaking at p (cosine flanks: no kink anywhere, including the ends). */
+const bump = (u: number, a: number, p: number, b: number) =>
+  u <= a || u >= b ? 0 : u < p ? 0.5 - 0.5 * Math.cos((Math.PI * (u - a)) / (p - a)) : 0.5 + 0.5 * Math.cos((Math.PI * (u - p)) / (b - p));
