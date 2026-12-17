@@ -200,8 +200,9 @@ function createScreen(app: App): Screen {
 
 /**
  * What the pick means for the bets ahead, from the platform's own lines: a rookie's team is the
- * underdog more often the earlier it picks, so a win pays more and comes less often. The return
- * to the player is the same on every line; only the shape differs.
+ * underdog more often the earlier it picks, so a win pays more and comes less often. These are
+ * the platform's published numbers for the lines the team will be offered, shown for information:
+ * the draft decides no result, and every round is still decided and paid by the platform.
  */
 function outlook(team: TeamDef): { odds: number; chance: number } | null {
   const lines = TEAMS.filter((t) => t !== team).map((o) => platform.lineFor(matchupChance(team.ovr, o.ovr)));
