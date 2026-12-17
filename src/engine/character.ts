@@ -182,6 +182,7 @@ const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _g1 = new THREE.Vector3();
+const _gripAxis = new THREE.Vector3();
 const _g2 = new THREE.Vector3();
 const _g3 = new THREE.Vector3();
 const _g4 = new THREE.Vector3();
@@ -335,7 +336,7 @@ export class Character {
   private built: BuiltBody;
   private disposed = false;
   /** The modelled body and head (absent while the models are not in memory: the built-in body is drawn). */
-  private clip: { c: Clip; t: number; fade: number; from: THREE.Quaternion[]; fromHips: THREE.Vector3 } | null = null;
+  private clip: { c: Clip; t: number; fade: number; from: THREE.Quaternion[]; fromHips: THREE.Vector3; mirror: boolean } | null = null;
   /** The clip playing started over on the last update (the moment to change to another without a jump). */
   clipLooped = false;
   private modelBody: ModelBody | null = null;
@@ -756,20 +757,61 @@ export class Character {
 
   /**
    * Plays a ready-made clip in place of the coded animation (a menu idle), from `at` seconds in;
-   * null goes back to the coded animation. Returns whether the clip exists.
+   * null goes back to the coded animation. The clip is named (one of the game's own, see
+   * anim/clips.ts) or handed over as it is. Returns whether the clip exists.
    */
-  playClip(name: string | null, at = 0): boolean {
-    const c = name ? getClip(name) : null;
+  playClip(name: string | Clip | null, at = 0, mirror = false): boolean {
+    const c = typeof name === 'string' ? getClip(name) : name;
     if (!c) {
       this.clip = null;
       return false;
     }
-    if (this.clip?.c === c) return true;
+    if (this.clip?.c === c && this.clip.mirror === mirror) return true;
     // Ease in from wherever the bones are now.
     const from = SKELETON_BONES.map((b) => this.bones[b].quaternion.clone());
-    this.clip = { c, t: at % c.duration, fade: this.clip || this.tick > 1 ? 0 : 1, from, fromHips: this.hips.position.clone() };
+    this.clip = { c, t: at % c.duration, fade: this.clip || this.tick > 1 ? 0 : 1, from, fromHips: this.hips.position.clone(), mirror };
     this.clipLooped = false;
     return true;
+  }
+
+  /** How far into the clip playing he is (seconds; 0 with none), so another player can pick up where this one was. */
+  get clipTime(): number {
+    return this.clip?.t ?? 0;
+  }
+
+  /** The point half way between the palms (world). */
+  handsMid(out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    this.lHand.getWorldPosition(_g4);
+    return this.rHand.getWorldPosition(out).add(_g4).multiplyScalar(0.5);
+  }
+
+  /**
+   * Both hands onto something round held between them while a clip plays (the bowl of a trophy):
+   * each palm flat on its own side of it, `r` from the middle `centre` (world), along the line the
+   * clip has the hands on. `w` (0..1) eases the hands on from where the clip has them. Call after
+   * update(): a clip knows nothing of what is in the hands, so left alone they wander off it.
+   */
+  gripProp(centre: THREE.Vector3, r: number, w = 1) {
+    if (w <= 0) return;
+    this.root.updateMatrixWorld(true);
+    this.lHand.getWorldPosition(_g4);
+    this.rHand.getWorldPosition(_g5);
+    // (Its own vector: the arm solver uses the shared ones.)
+    const axis = _gripAxis.subVectors(_g5, _g4);
+    if (axis.lengthSq() < 1e-8) return;
+    axis.normalize();
+    const g = this.holdGoal;
+    for (const side of ['l', 'r'] as const) {
+      const s = side === 'r' ? 1 : -1;
+      g.normal.copy(axis).multiplyScalar(-s);
+      g.target.copy(centre).addScaledVector(axis, s * r);
+      g.flex = 0.1;
+      g.w = w;
+      // (Unguarded: the guard that keeps a reach out of the chest takes a target over the head for one through it.)
+      this.solveHand(side, g, false);
+    }
+    this.followHelpers();
   }
 
   /** The clip playing: null when the coded animation is running. */
@@ -777,20 +819,24 @@ export class Character {
     return this.clip?.c ?? null;
   }
 
-  /** Sets the bones and hips to one moment of a clip (`f` in frames, any fraction). */
-  private poseClip(c: Clip, f: number) {
+  /** Sets the bones and hips to one moment of a clip (`f` in frames, any fraction), as it is or seen in a mirror (left and right changed over). */
+  private poseClip(c: Clip, f: number, mirror = false) {
     const i0 = Math.floor(f) % c.frames;
     const i1 = (i0 + 1) % c.frames;
     const a = f - Math.floor(f);
     const N = SKELETON_BONES.length;
     SKELETON_BONES.forEach((b, n) => {
-      _qc0.fromArray(c.rot, (i0 * N + n) * 4);
-      _qc1.fromArray(c.rot, (i1 * N + n) * 4);
-      this.bones[b].quaternion.copy(_qc0.slerp(_qc1, a).normalize());
+      const src = mirror ? MIRROR_BONE[n] : n;
+      _qc0.fromArray(c.rot, (i0 * N + src) * 4);
+      _qc1.fromArray(c.rot, (i1 * N + src) * 4);
+      _qc0.slerp(_qc1, a).normalize();
+      // In a mirror stood on the body's centre line the turn about the sideways axis is kept and the other two reversed.
+      if (mirror) _qc0.set(_qc0.x, -_qc0.y, -_qc0.z, _qc0.w);
+      this.bones[b].quaternion.copy(_qc0);
     });
     const h = this.h;
     _gd.set(c.hips[i0 * 3] + (c.hips[i1 * 3] - c.hips[i0 * 3]) * a, c.hips[i0 * 3 + 1] + (c.hips[i1 * 3 + 1] - c.hips[i0 * 3 + 1]) * a, c.hips[i0 * 3 + 2] + (c.hips[i1 * 3 + 2] - c.hips[i0 * 3 + 2]) * a);
-    this.hips.position.set(_gd.x * h, this.standHipY + _gd.y * h, _gd.z * h);
+    this.hips.position.set((mirror ? -_gd.x : _gd.x) * h, this.standHipY + _gd.y * h, _gd.z * h);
   }
 
   private stepClip(dt: number) {
@@ -801,7 +847,7 @@ export class Character {
     this.clipLooped = s.t < before;
     s.fade = Math.min(1, s.fade + dt / 0.35);
     const k = s.fade * s.fade * (3 - 2 * s.fade);
-    this.poseClip(c, (s.t / c.duration) * c.frames);
+    this.poseClip(c, (s.t / c.duration) * c.frames, s.mirror);
     if (k < 1) {
       SKELETON_BONES.forEach((b, n) => this.bones[b].quaternion.copy(_qc1.copy(s.from[n]).slerp(this.bones[b].quaternion, k)));
       this.hips.position.lerpVectors(s.fromHips, _gd.copy(this.hips.position), k);
@@ -824,7 +870,8 @@ export class Character {
     if (d === undefined) DRIBBLES.set(s.c, (d = this.findDribble(s.c)));
     if (!d) return false;
     this.root.updateMatrixWorld(true);
-    (d.side === 'l' ? this.lHand : this.rHand).getWorldPosition(out);
+    // (In a mirror the other hand has it.)
+    ((d.side === 'l') !== s.mirror ? this.lHand : this.rHand).getWorldPosition(out);
     const floor = this.root.position.y + BALL_R;
     const held = out.y - BALL_R * 0.9;
     let away = 0;
@@ -2923,6 +2970,8 @@ interface Dribble {
   flights: { t0: number; len: number; floor: number }[];
 }
 const DRIBBLES = new WeakMap<Clip, Dribble | null>();
+/** For each bone, the one on the other side of the body (itself, down the middle). */
+const MIRROR_BONE = SKELETON_BONES.map((b) => SKELETON_BONES.indexOf((/^l[A-Z]/.test(b) ? `r${b.slice(1)}` : /^r[A-Z]/.test(b) ? `l${b.slice(1)}` : b) as (typeof SKELETON_BONES)[number]));
 const _qc0 = new THREE.Quaternion();
 const _qc1 = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);

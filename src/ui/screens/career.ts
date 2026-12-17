@@ -117,7 +117,7 @@ function createScreen(app: App): Screen {
   /** The 3D rookie follows the build, a moment after the typing stops. */
   const model = (now = false) => {
     clearTimeout(modelTimer);
-    modelTimer = window.setTimeout(() => f.el.isConnected && app.showFaceoff({ player: player(), team: DRAFT_TEAM, kit: DRAFT_TEAM.kits.away }), now ? 0 : 450);
+    modelTimer = window.setTimeout(() => f.el.isConnected && app.showFaceoff({ player: player(), team: DRAFT_TEAM, kit: DRAFT_TEAM.kits.away, role: b.archetype }), now ? 0 : 450);
   };
   const best = (a: (typeof ARCHETYPES)[number]) => Object.entries(a.boost).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => RATING_CELLS.find(([key]) => key === k)?.[1] ?? k.toUpperCase());
   /** Everything but the archetype plate (which slides only when the archetype changes). */

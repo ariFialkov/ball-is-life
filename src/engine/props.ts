@@ -227,3 +227,73 @@ export function makeBallRack(team: TeamDef, len: number): THREE.Group {
   }
   return g;
 }
+
+/**
+ * Where the trophy is held: how far above its foot, and how far out from its middle, each palm
+ * goes (Character.gripProp). The hands are closed fists: the palm point is on the inside of the
+ * fist near its top, so the fist itself is a little further out and lower, round the handle.
+ */
+export const TROPHY_GRIP_Y = 0.205;
+export const TROPHY_GRIP_R = 0.115;
+
+/**
+ * The championship trophy: a gold cup with a handle either side (along its own X) on a short stem
+ * and a dark foot, a gold basketball sitting in it. Short below the handles, so held overhead its
+ * foot clears the head. Stands on y = 0.
+ */
+export function makeTrophy(): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'trophy';
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffc233, metalness: 0.5, roughness: 0.25, emissive: 0x6b4200, emissiveIntensity: 0.7 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x17181c, metalness: 0.2, roughness: 0.5 });
+  // Profiles from the bottom up: (radius, height), turned round the vertical axis.
+  const prof = (pts: [number, number][]) => pts.map(([r, y]) => new THREE.Vector2(r, y));
+  const foot = new THREE.Mesh(new THREE.LatheGeometry(prof([[0, 0], [0.085, 0], [0.085, 0.028], [0.05, 0.04], [0, 0.04]]), 28), dark);
+  foot.name = 'trophyFoot';
+  const cup = new THREE.Mesh(
+    new THREE.LatheGeometry(
+      prof([
+        [0, 0.04], [0.046, 0.04], [0.03, 0.054], [0.027, 0.07], [0.036, 0.084],
+        [0.066, 0.098], [0.096, 0.135], [0.113, 0.19], [0.122, 0.255], [0.136, 0.298], [0.145, 0.31], [0.13, 0.309], [0.112, 0.265], [0, 0.225],
+      ]),
+      40,
+    ),
+    gold,
+  );
+  cup.name = 'trophyCup';
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.102, 28, 20), gold);
+  ball.name = 'trophyBall';
+  ball.position.y = 0.338;
+  // The ball's seams, as raised bands.
+  const band = new THREE.MeshStandardMaterial({ color: 0x8a5a0c, metalness: 0.5, roughness: 0.4 });
+  for (const rot of [[0, 0, 0], [Math.PI / 2, 0, 0], [0, 0, Math.PI / 2]] as const) {
+    const t = new THREE.Mesh(new THREE.TorusGeometry(0.1025, 0.004, 6, 44), band);
+    t.rotation.set(rot[0], rot[1], rot[2]);
+    ball.add(t);
+  }
+  g.add(foot, cup, ball);
+  // The handles: out from low on the bowl, up, and back in under the rim. The fist goes round the upright part.
+  for (const side of [1, -1]) {
+    const path = new THREE.CatmullRomCurve3(([[0.07, 0.102], [0.15, 0.088], [0.196, 0.122], [0.2, 0.19], [0.172, 0.24], [0.118, 0.25]] as [number, number][]).map(([r, y]) => new THREE.Vector3(r * side, y, 0)));
+    const handle = new THREE.Mesh(new THREE.TubeGeometry(path, 28, 0.0115, 10), gold);
+    handle.name = side > 0 ? 'trophyHandleR' : 'trophyHandleL';
+    g.add(handle);
+  }
+  g.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o as THREE.Mesh).castShadow = true) : null));
+  return g;
+}
+
+/** The stand the trophy waits on: a slim dark column, `h` tall, trimmed in the team's second colour. */
+export function makeTrophyStand(team: TeamDef, h: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'trophyStand';
+  const trim = new THREE.MeshStandardMaterial({ color: team.colors.secondary, roughness: 0.4, metalness: 0.2 });
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, h - 0.06, 24), new THREE.MeshStandardMaterial({ color: 0x16171c, roughness: 0.55 }));
+  col.position.y = 0.03 + (h - 0.06) / 2;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.03, 24), trim);
+  base.position.y = 0.015;
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.11, 0.03, 24), trim);
+  top.position.y = h - 0.015;
+  g.add(col, base, top);
+  return g;
+}

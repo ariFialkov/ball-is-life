@@ -88,6 +88,8 @@ export interface Captain {
   player: PlayerDef;
   team: TeamDef;
   kit: Kit;
+  /** What he is, where the same player can be shown as one thing or another (a rookie's archetype): a new role comes on in a new animation. */
+  role?: string;
 }
 
 interface ShowcaseScene {
@@ -103,6 +105,29 @@ interface ShowcaseScene {
 
 const _ballAt = new THREE.Vector3();
 
+/** One player of a face-off: who he is, and the animation he was given when he came on. */
+interface DuoSlot {
+  /** Everything he is drawn from: a change here builds him again. */
+  key: string;
+  /** Who he is and what he plays as (not his name or number): a change here is a new player, and a new animation. */
+  who: string;
+  char: Character;
+  accent: string;
+  clip: string;
+  /** Played as in a mirror (a dribble on the right, so the ball is in the outside hand there too). */
+  mirror: boolean;
+}
+
+const isDribble = (name: string | undefined) => !!name && (DRIBBLE_CLIPS as readonly string[]).includes(name);
+/**
+ * The order each side goes through its animations, one step every time the player on that side
+ * changes. The two sides are out of step, so they are seldom alike (and never two dribbles at once).
+ */
+const TURN_ORDER: readonly (readonly string[])[] = [
+  ['idle', 'dribble2', 'ready', 'dribble', 'proud'],
+  ['proud', 'idle', 'dribble', 'ready', 'dribble2'],
+];
+
 /** The idle 3D subject of the selection screens: a team's starting five in its arena, or one player. */
 class Showcase {
   readonly group = new THREE.Group();
@@ -114,7 +139,11 @@ class Showcase {
   solo = false;
   /** A matchup is on show (see showDuo). */
   isDuo = false;
-  private duo: ({ key: string; char: Character; accent: string; dribbles: boolean } | null)[] = [null, null, null, null];
+  private duo: (DuoSlot | null)[] = [null, null, null, null];
+  /** How many times each side (left, right) and the lone player have changed who is on show: picks the next animation. */
+  private turns = [0, 0, 0];
+  /** The animation each player of a line-up (or the lone player) stands in. */
+  private standing: string[] = [];
   private balls = new Map<Character, Ball>();
   private rightCount = 0;
   private rightAccent = '#2f7bff';
@@ -149,11 +178,23 @@ class Showcase {
       const c = cast[i] ?? null;
       const face = c && modelsReady() ? headNameFor(c.player, faces) : null;
       if (face) faces.push(face);
-      // The player on the left has a ball if he can handle one.
-      const dribbles = !!c && i === 0 && c.player.ratings.handle >= 80;
-      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}:${face}:${dribbles}` : '';
+      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}:${face}` : '';
+      const who = c ? `${c.team.id}:${c.player.id}:${c.player.pos}:${c.role ?? ''}` : '';
       const had = this.duo[i];
+      if (had && c && had.key === key) {
+        // He looks the same but plays as something else (a rookie's archetype): he goes over to his next animation as he stands.
+        if (had.who !== who) {
+          had.who = who;
+          had.clip = this.nextClip(i, c.player);
+          had.mirror = i > 0 && isDribble(had.clip);
+        }
+        continue;
+      }
       if (had && had.key === key) continue;
+      // The same man in a new shirt (a name or a number typed in) carries on as he was; anyone
+      // else comes on in the next animation of his side.
+      const same = had && had.who === who;
+      const carry = same ? { clip: had.clip, mirror: had.mirror, at: had.char.clipTime } : null;
       if (had) {
         this.dropBall(had.char);
         this.group.remove(had.char.root);
@@ -164,7 +205,10 @@ class Showcase {
       const char = new Character(c.player, c.kit, { lowDetail: this.mobile, head: face ?? undefined });
       char.setState('idle');
       char.stateTime = i * 1.3;
-      this.duo[i] = { key, char, accent: teamAccent(c.team), dribbles };
+      const clip = carry?.clip ?? this.nextClip(i, c.player);
+      const mirror = carry?.mirror ?? (i > 0 && isDribble(clip));
+      char.playClip(clip, carry?.at ?? i * 1.7, mirror);
+      this.duo[i] = { key, who, char, accent: teamAccent(c.team), clip, mirror };
       this.group.add(char.root);
     }
     this.layoutDuo();
@@ -200,35 +244,44 @@ class Showcase {
   }
 
   /**
-   * Stands a player in one of the ready-made idles, moving on to another every so often (each
-   * player at his own time, so a line of them never moves as one). False when the clips are not there.
+   * The animation a player coming on to one side of a face-off gets: the next in that side's
+   * order, passing over any that will not do. A dribble needs a ball handler (handle 80 or better)
+   * who stands alone on his side, with nobody dribbling opposite, on a screen wide enough to show it
+   * (an upright phone's picture ends at the waist); and nobody stands as the man opposite does.
    */
-  private idle(c: Character, i: number, t: number): boolean {
-    // (Not on an upright phone: there the picture ends at his waist, and a dribble happens below it.)
-    if (this.isDuo && i === 0 && this.duo[0]?.dribbles && window.innerWidth >= window.innerHeight && this.dribble(c, t)) return true;
-    const turn = Math.floor(t / 11 + i * 0.37);
-    return c.playClip(IDLE_CLIPS[(turn + i) % IDLE_CLIPS.length], i * 1.7);
+  private nextClip(i: number, player: PlayerDef): string {
+    const side = i === 0 ? 0 : 1;
+    const order = TURN_ORDER[side];
+    const others = this.duo.filter((d, k) => d && k !== i).map((d) => d!.clip);
+    const ball = player.ratings.handle >= 80 && (i === 0 || this.rightCount === 1) && window.innerWidth >= window.innerHeight && !others.some(isDribble);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let k = 0; k < order.length; k++) {
+        const name = order[this.turns[side]++ % order.length];
+        if (!getClip(name) && getClip('idle')) continue;
+        if (isDribble(name) ? !ball : pass === 0 && others.includes(name)) continue;
+        return name;
+      }
+    }
+    return 'idle';
   }
 
   /**
-   * The player on the left with a ball: he dribbles on the spot, upright for a while and then low,
-   * squared up to whoever is across from him with the ball in his outside hand. He goes from one to
-   * the other as a dribble starts over, with the ball in his hand. False without the clips.
+   * Keeps a player in the ready-made animation he was given (see nextClip, and `standing` for a
+   * line-up). False when the clips are not there: he falls back on the coded poses.
    */
-  private dribble(c: Character, t: number): boolean {
-    if (!DRIBBLE_CLIPS.every((n) => getClip(n))) return false;
-    const playing = c.clipPlaying;
-    const now = playing ? DRIBBLE_CLIPS.findIndex((n) => getClip(n) === playing) : -1;
-    const want = Math.floor(t / 6.5) % DRIBBLE_CLIPS.length;
-    if (now < 0 || (now !== want && c.clipLooped)) c.playClip(DRIBBLE_CLIPS[want], 0);
-    return true;
+  private idle(c: Character, i: number): boolean {
+    const d = this.isDuo ? this.duo[i] : null;
+    if (!d) return c.playClip(this.standing[i] ?? IDLE_CLIPS[i % IDLE_CLIPS.length], i * 1.7);
+    // (Turned upright while he dribbles, a phone shows him only to the waist: he stands instead.)
+    if (isDribble(d.clip) && window.innerWidth < window.innerHeight) return c.playClip('idle', 0);
+    return c.playClip(d.clip, i * 1.7, d.mirror);
   }
 
   /** Puts a ball with a player whose clip has a dribble in it, and takes it away again when it has not. */
-  private ballFor(c: Character, dribbles: boolean) {
+  private ballFor(c: Character) {
     let b = this.balls.get(c);
     const playing = c.clipPlaying;
-    if (!dribbles || !DRIBBLE_CLIPS.some((n) => getClip(n) === playing) || !c.clipBall(_ballAt)) {
+    if (!DRIBBLE_CLIPS.some((n) => getClip(n) === playing) || !c.clipBall(_ballAt)) {
       if (b) this.dropBall(c);
       return;
     }
@@ -287,6 +340,9 @@ class Showcase {
     this.solo = o.players.length === 1;
     const rng = new Rng(`showcase:${o.key}`);
     const mid = (o.players.length - 1) / 2;
+    // Each time someone new is on show he stands in the next idle (a line-up: each in his own).
+    const first = this.turns[2]++;
+    this.standing = o.players.map((_, i) => IDLE_CLIPS[(first + i) % IDLE_CLIPS.length]);
     o.players.forEach((p, i) => {
       const c = new Character(p, o.kit, { lowDetail: this.mobile });
       c.root.position.set((i - mid) * 1.45 + this.offsetX, 0, Math.abs(i - mid) * -0.6);
@@ -305,18 +361,18 @@ class Showcase {
       const dist = this.layoutDuo();
       this.duo.forEach((d, i) => {
         if (!d) return;
-        if (!this.idle(d.char, i, t) && Math.floor(t / 5 + i * 0.5) !== Math.floor((t - dt) / 5 + i * 0.5)) {
+        if (!this.idle(d.char, i) && Math.floor(t / 5 + i * 0.5) !== Math.floor((t - dt) / 5 + i * 0.5)) {
           const states = ['idle', 'defense', 'idle', 'celebrate', 'idle', 'idle'] as const;
           d.char.setState(states[(Math.floor(t / 5 + i * 0.5) + i * 2) % states.length]);
         }
         d.char.update(dt, 0);
-        this.ballFor(d.char, d.dribbles);
+        this.ballFor(d.char);
       });
       return dist;
     }
     for (const [i, c] of this.chars.entries()) {
       // A ready-made idle where there is one; otherwise the coded poses, changed now and then.
-      if (this.idle(c, i, t)) {
+      if (this.idle(c, i)) {
         c.update(dt, 0);
         continue;
       }

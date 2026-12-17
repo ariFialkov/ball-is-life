@@ -303,6 +303,8 @@ const assets: AssetDef[] = [
       ['station-sign', 'Station sign', 'Camera-facing sprite sign for each station (number badge + title, 512 x 128 canvas).', true, (ctx: BuildCtx) => P.makeSign('1', 'CHAIRS', ctx.team.colors.primary), 'makeSign', ['sprite', 'sign', 'skills', 'canvas texture'], [0, 0, 1]],
       ['ball-rack', '3-point ball rack', 'Rack holding five balls at each 3-Point Contest station (team-coloured top).', true, (ctx: BuildCtx) => P.makeBallRack(ctx.team, 1.45), 'makeBallRack', ['rack', '3-point', 'stand'], [0.6, 0.6, 1]],
       ['money-stand', 'Money-ball stand', 'Short stand for the money ball between the racks.', true, (ctx: BuildCtx) => P.makeBallRack(ctx.team, 0.45), 'makeBallRack', ['rack', '3-point', 'stand'], [0.6, 0.6, 1]],
+      ['trophy', 'Championship trophy', 'Gold cup with a handle either side and a gold basketball in it, held by the handles. Seen in the Playoffs film on the main menu (tools/menu-video), where the captain lifts it.', false, () => P.makeTrophy(), 'makeTrophy', ['trophy', 'cup', 'playoffs', 'menu film'], [0.5, 0.3, 1]],
+      ['trophy-stand', 'Trophy stand', 'The slim column the trophy waits on before it is lifted (trimmed in the team\'s second colour).', true, (ctx: BuildCtx) => P.makeTrophyStand(ctx.team, 0.63), 'makeTrophyStand', ['stand', 'playoffs', 'menu film'], [0.6, 0.4, 1]],
     ] as [string, string, string, boolean, (ctx: BuildCtx) => THREE.Object3D, string, string[], [number, number, number]][]
   ).map(
     ([id, name, description, teamColored, make, fn, tags, view]): AssetDef => ({

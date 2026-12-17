@@ -6,7 +6,7 @@
  *   <scene>.mp4  a short loop (H.264, no sound), the end cross-faded into the start
  *   <scene>.jpg  its poster
  *
- * Usage (the dev server must be running: npx vite --port 5173):
+ * Usage (the dev server must be running, started fresh so no file is served twice over: npx vite --port 5173):
  *   node tools/menu-video/capture.mjs [scene ...] [--still]
  * Scenes: quick career playoffs allstar three skills. --still writes one test frame per scene.
  * Needs Playwright (set PLAYWRIGHT to its module path when it is not installed in the project)
@@ -30,7 +30,8 @@ const FPS = 30;
 const W = 600;
 const H = 720;
 /** Loop length and the cross-fade back into the start, in frames. */
-const LEN = { quick: 132, career: 96, playoffs: 150, allstar: 102 };
+// (career: three dribbles of its clip, 3 x 1.30 s, so the dribble meets itself where the loop closes.)
+const LEN = { quick: 132, career: 117, playoffs: 168, allstar: 102 };
 const FADE = 12;
 
 fs.mkdirSync(out, { recursive: true });
@@ -70,7 +71,13 @@ await page.waitForFunction(() => !!window.__app, null, { timeout: 120000 });
 await page.waitForTimeout(1500);
 
 // Everything below runs in the page.
-await page.evaluate(async ({ FPS }) => {
+// The ready-made clips: the game's own (menu idles and dribbles) and the ones only these shots use.
+const CLIPS = {
+  ...JSON.parse(fs.readFileSync(path.join(root, 'public/anim/clips.json'), 'utf8')),
+  ...JSON.parse(fs.readFileSync(path.join(root, 'tools/menu-video/clips.json'), 'utf8')),
+};
+
+await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
   const THREE = await import('/node_modules/.vite/deps/three.js').catch(() => import('three'));
   const { Match } = await import('/src/match/match.ts');
   const { TEAMS, teamById } = await import('/src/data/teams.ts');
@@ -79,6 +86,8 @@ await page.evaluate(async ({ FPS }) => {
   const { RIM_X, RIM_H, SPRINT_SPEED } = await import('/src/engine/constants.ts');
   // The players are modelled: have the models in memory before any scene builds one.
   await (await import('/src/engine/models/playerModels.ts')).preloadPlayerModels(false);
+  const { makeTrophy, makeTrophyStand, TROPHY_GRIP_Y, TROPHY_GRIP_R } = await import('/src/engine/props.ts');
+  const { Ball } = await import('/src/engine/ball.ts');
   const { dunkContest } = await import('/src/contests/dunk.ts');
   const { threePointContest } = await import('/src/contests/three.ts');
   const { skillsChallenge } = await import('/src/contests/skills.ts');
@@ -181,51 +190,198 @@ await page.evaluate(async ({ FPS }) => {
     return { arena, chars, done: () => (R.scene.remove(g), chars.forEach((c) => c.dispose())) };
   };
 
-  /** MY CAREER: one player running the floor, the camera backing away in front of him. */
+  const smooth = (a, b, x) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+
+  /**
+   * MY CAREER: one player alone in the arena, working on his handle: the upright dribble, the
+   * camera drifting round him. Three dribbles of the clip are one loop of the film, so it closes
+   * without a join (set LEN.career to match if the clip changes).
+   */
   const career = async (n, emit) => {
     window.__seed(5);
     const team = teamById('atl');
-    const speed = 5;
     const s = stage(team, [team.roster[0]], (c) => {
-      c.root.position.set(-9, 0, 0.6);
-      c.root.rotation.y = Math.PI / 2;
-      c.setState('run');
+      c.root.position.set(-3.2, 0, 0.4);
+      c.root.rotation.y = 0.5;
     });
     const c = s.chars[0];
+    const ball = new Ball();
+    ball.addTo(R.scene);
+    const at = V(0, 0, 0);
+    c.playClip(CL.dribble2, 0);
+    c.update(0, 0);
+    // The picture is centred on his chest, not his feet (he leans out over the ball): a narrow tile shows only its middle.
+    const mid = c.bones.chest.getWorldPosition(V(0, 0, 0));
+    const loop = n - FADE_FRAMES;
     for (let i = 0; i < n; i++) {
-      const u = i / n;
-      c.root.position.x += speed * dt;
-      c.update(dt, speed / SPRINT_SPEED);
+      const u = (i % loop) / loop;
+      c.update(dt, 0);
+      if (c.clipBall(at)) ball.showAt(at.x, at.y, at.z, ball.mesh.rotation.x + (at.y - ball.mesh.position.y) * 2.5);
       s.arena.update(i * dt);
       const p = c.root.position;
-      look.set(p.x, 0.92, p.z);
-      shoot(V(p.x + 3.5, 0.85 + u * 0.15, p.z + 1.2 - u * 0.5), look.clone(), 38);
+      // Round him and back, low: one sway a loop.
+      const a = 0.62 + Math.sin(u * Math.PI * 2) * 0.2;
+      const d = 3.9 - Math.cos(u * Math.PI * 2) * 0.25;
+      shoot(V(p.x + Math.sin(a) * d, 0.95 + Math.sin(u * Math.PI * 2) * 0.08, p.z + Math.cos(a) * d), V(mid.x, 0.7, mid.z), 36);
       draw();
       await emit(i, i === Math.round(n * 0.3));
     }
+    ball.removeFrom(R.scene);
     s.done();
   };
 
-  /** PLAYOFFS: the starting five celebrating at centre court. */
+  /**
+   * PLAYOFFS: the trophy presentation. The captain takes the trophy off its stand and lifts it
+   * over his head; the other four, behind him, clap until it goes up and then go wild.
+   *
+   * His clip (a Mixamo trophy lift) dips, then drives both hands up over the head. The trophy waits
+   * exactly where the middle of his hands is at the bottom of the dip; his hands close on its bowl
+   * as he goes down (gripProp), and from there the trophy goes where his hands go and the hands
+   * are held on it, so it never slides in them.
+   */
   const playoffs = async (n, emit) => {
     window.__seed(9);
     const team = teamById('cap');
-    const s = stage(team, team.roster.slice(0, 5), (c, i) => {
-      c.root.position.set((i - 2) * 1.0, 0, -Math.abs(i - 2) * 0.9);
-      c.root.rotation.y = (i - 2) * -0.16;
-      c.setState('celebrate');
-      c.stateTime = i * 0.37;
+    const five = team.roster.slice(0, 5);
+    const hero = five.reduce((a, b) => (b.ratings.ovr > a.ratings.ovr ? b : a));
+    const mates = five.filter((p) => p !== hero);
+    // Where the four stand (x, z, facing) and what each does: clapping from `clap` seconds into the
+    // clap (which ends with him sitting down again at about 4 s: the lift has to come before that), then, `late` seconds after the lift, a run of clips (name, from, for how long).
+    const CAST = [
+      { x: -1.62, z: -0.55, yaw: 0.36, clap: 1.0, late: 0.1, then: [['victory', 0.28, 1.5], ['victory', 0.1, 1.7], ['cheer', 0.4, 9]] },
+      { x: -0.8, z: -1.25, yaw: 0.16, clap: 1.2, late: 0.3, then: [['cheer', 0, 9]] },
+      { x: 0.8, z: -1.25, yaw: -0.16, clap: 1.1, late: 0.0, then: [['rally', 0.1, 1.7], ['cheer', 1.0, 9]] },
+      { x: 1.62, z: -0.55, yaw: -0.36, clap: 1.05, late: 0.2, then: [['victory', 0.3, 1.5], ['rally', 0.0, 1.8], ['cheer', 0.2, 9]] },
+    ];
+    const HERO_Z = 0.55;
+    const s = stage(team, [hero, ...mates], (c, i) => {
+      if (i === 0) {
+        c.root.position.set(0, 0, HERO_Z);
+        return;
+      }
+      const m = CAST[i - 1];
+      // (The clap is baked from a man getting up off a seat: standing, he is that far in front of where he began.)
+      c.root.position.set(m.x - Math.sin(m.yaw) * 0.43 * c.h, 0, m.z - Math.cos(m.yaw) * 0.43 * c.h);
+      c.root.rotation.y = m.yaw;
+      c.playClip(CL.clap, m.clap);
     });
-    look.set(0, 1.5, 0);
-    for (let i = 0; i < n; i++) {
-      const u = i / n;
-      const a = Math.sin(u * Math.PI * 2) * 0.42;
-      for (const c of s.chars) c.update(dt, 0);
-      s.arena.update(i * dt);
-      shoot(V(Math.sin(a) * 6.4, 0.75, Math.cos(a) * 6.4), V(0, 0.85, -0.3), 46);
-      draw();
-      await emit(i, i === Math.round(n * 0.25));
+    const cap = s.chars[0];
+    // Where his hands meet at the bottom of the dip: worked out on a stand-in, so his own clip starts clean.
+    const GRAB = 0.38;
+    const probe = new Character(hero, team.kits.home, {});
+    probe.root.position.copy(cap.root.position);
+    R.scene.add(probe.root);
+    probe.playClip(CL.trophy, GRAB);
+    probe.update(0, 0);
+    const rest = probe.handsMid(V(0, 0, 0)).clone();
+    R.scene.remove(probe.root);
+    probe.dispose();
+    const trophy = makeTrophy();
+    const stand = makeTrophyStand(team, rest.y - TROPHY_GRIP_Y);
+    stand.position.set(rest.x, 0, rest.z);
+    R.scene.add(trophy, stand);
+    cap.playClip(CL.trophy, 0);
+
+    // Confetti: a light fall all through, and a burst from both sides when the trophy goes up.
+    const N = 520;
+    const cols = [team.colors.primary, team.colors.secondary, '#ffffff', team.colors.secondary].map((c) => new THREE.Color(c));
+    const conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.05, 0.085), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), N);
+    const bits = [];
+    for (let k = 0; k < N; k++) {
+      conf.setColorAt(k, cols[k % cols.length]);
+      const burst = k >= 150;
+      bits.push({ burst, p: V((Math.random() - 0.5) * 9, burst ? -5 : Math.random() * 6.5, -2.5 + Math.random() * 5.5), v: V(0, 0, 0), r: V(Math.random() * 6, Math.random() * 6, Math.random() * 6), w: V(3 + Math.random() * 6, 3 + Math.random() * 6, 2 + Math.random() * 5), live: !burst });
     }
+    conf.frustumCulled = false;
+    R.scene.add(conf);
+    const M = new THREE.Object3D();
+    const stepConfetti = (fire) => {
+      bits.forEach((b, k) => {
+        if (b.burst && fire) {
+          const side = k % 2 ? 1 : -1;
+          b.p.set(side * (3.4 + Math.random() * 0.6), 0.4 + Math.random() * 0.5, -0.6 + Math.random() * 1.2);
+          b.v.set(-side * (1.5 + Math.random() * 3.5), 6.5 + Math.random() * 4.5, (Math.random() - 0.5) * 3);
+          b.live = true;
+        }
+        if (b.live) {
+          // Paper: it soon loses the speed it was fired with and flutters down.
+          b.v.y -= 9.8 * dt;
+          b.v.multiplyScalar(1 - 2.2 * dt);
+          b.v.y = Math.max(b.v.y, -0.9 - (k % 7) * 0.07);
+          b.p.addScaledVector(b.v, dt);
+          b.p.x += Math.sin(b.r.x) * 0.3 * dt;
+          b.r.addScaledVector(b.w, dt);
+          if (b.p.y < 0.01 && !b.burst) b.p.y += 6.5;
+        }
+        M.position.copy(b.p);
+        M.rotation.set(b.r.x, b.r.y, b.r.z);
+        M.scale.setScalar(b.live && b.p.y > 0.01 ? 1 : 0);
+        M.updateMatrix();
+        conf.setMatrixAt(k, M.matrix);
+      });
+      conf.instanceMatrix.needsUpdate = true;
+    };
+
+    // His clip's clock: he stands a moment, takes it and lifts it at the clip's own speed, then holds it up, slowed.
+    const T_GO = 1.9;
+    const T_UP = T_GO + (0.9 - 0.12);
+    const total = n * dt;
+    const rate = (t) => (t < T_GO ? 0.12 / T_GO : t < T_UP ? 1 : (2.95 - 0.9) / (total - T_UP));
+    const T_LIFT = T_GO + (0.62 - 0.12);
+    const mid = V(0, 0, 0);
+    const up = V(0, 1, 0);
+    const axis = V(1, 0, 0);
+    const lp = V(0, 0, 0);
+    const fwd = V(0, 0, 1);
+    const basis = new THREE.Matrix4();
+    const state = CAST.map(() => ({ k: -1, until: 0 }));
+    look.set(0, 1.22, 0.25);
+    for (let i = 0; i < n; i++) {
+      const t = i * dt;
+      cap.update(dt * rate(t), 0);
+      const tau = cap.clipTime;
+      // The trophy: on its stand until his hands have closed on it, then wherever the middle of them is, level with the line between them.
+      cap.handsMid(mid);
+      cap.lHand.getWorldPosition(lp);
+      cap.rHand.getWorldPosition(axis).sub(lp).normalize();
+      const held = tau >= GRAB;
+      // (Up, he carries it a little in front of where the clip has his hands: over his brow, clear of his head.)
+      const centre = held ? mid.addScaledVector(fwd.set(0, 0, 1), 0.09 * smooth(0.45, 0.8, tau)) : rest;
+      // Its handles lie along the line between his hands (level, while it stands on the stand).
+      if (!held) axis.setY(0).normalize();
+      up.set(0, 1, 0).addScaledVector(axis, -axis.y).normalize();
+      trophy.quaternion.setFromRotationMatrix(basis.makeBasis(axis, up, fwd.crossVectors(axis, up)));
+      trophy.position.copy(centre).addScaledVector(up, -TROPHY_GRIP_Y);
+      cap.gripProp(centre.clone(), TROPHY_GRIP_R, smooth(0.16, GRAB, tau));
+
+      s.chars.slice(1).forEach((c, k) => {
+        const m = CAST[k];
+        const st = state[k];
+        if (t >= T_LIFT + m.late && st.k < m.then.length - 1 && t >= st.until) {
+          st.k++;
+          const [name, from, len] = m.then[st.k];
+          c.playClip(CL[name], from);
+          st.until = t + len;
+        }
+        c.update(dt, 0);
+      });
+      stepConfetti(i === Math.round((T_LIFT + 0.12) / dt));
+      s.arena.update(t);
+      // In front at head height, drifting across (the stands fill the picture behind them); it
+      // comes in and looks up with the trophy as it rises.
+      const u = i / n;
+      const lift = smooth(T_LIFT - 0.15, T_LIFT + 0.9, t);
+      const a = -0.22 + u * 0.44;
+      const d = 5.2 - lift * 0.9 - u * 0.25;
+      shoot(V(Math.sin(a) * d, 1.95 + lift * 0.1, HERO_Z + Math.cos(a) * d), V(0, 1.22 + lift * 0.42, 0.25), 42, 0.2);
+      draw();
+      await emit(i, i === Math.round((T_UP + 0.9) / dt));
+    }
+    R.scene.remove(trophy, stand, conf);
+    conf.dispose();
     s.done();
   };
 
@@ -325,7 +481,7 @@ await page.evaluate(async ({ FPS }) => {
     await window.__scenes[name](n, emit);
     void still;
   };
-}, { FPS });
+}, { FPS, CL: CLIPS, FADE_FRAMES: FADE });
 
 const scenes = want.length ? want : ['quick', 'career', 'playoffs', 'allstar', 'three', 'skills'];
 for (const name of scenes) {

@@ -12,7 +12,8 @@
  * they are on when he faces the camera, so Mixamo's Left drives the game's r bones.
  *
  * Usage (the dev server must be running: npx vite --port 5173):
- *   node tools/anim/bake.mjs name=path/to/file.fbx [name=file.fbx ...]
+ *   node tools/anim/bake.mjs [--out=file.json] name=path/to/file.fbx [name=file.fbx ...]
+ * Clips are added to the file that is there (public/anim/clips.json unless --out names another).
  * Needs Playwright (set PLAYWRIGHT to its module path when it is not installed in the project).
  */
 import fs from 'node:fs';
@@ -21,8 +22,11 @@ import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const out = path.join(root, 'public/anim/clips.json');
-const jobs = process.argv.slice(2).map((a) => a.split('='));
+const args = process.argv.slice(2);
+// --out=<file> writes somewhere else (the menu-video tool keeps its own clips, which the game does not load).
+const outArg = args.find((a) => a.startsWith('--out='));
+const out = outArg ? path.resolve(outArg.slice(6)) : path.join(root, 'public/anim/clips.json');
+const jobs = args.filter((a) => !a.startsWith('--')).map((a) => a.split('='));
 const FPS = 20;
 
 const browser = await chromium.launch();
