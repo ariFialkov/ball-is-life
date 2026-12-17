@@ -554,7 +554,8 @@ export class Character {
     return dribbleAt(this.dribParams, this.dribTiming, u).contact;
   }
 
-  constructor(def: PlayerDef, kit: Kit, opts: { lowDetail?: boolean } = {}) {
+  /** `head` names the modelled head to wear in place of the player's own (see headNameFor). */
+  constructor(def: PlayerDef, kit: Kit, opts: { lowDetail?: boolean; head?: string } = {}) {
     this.def = def;
     const h = def.height;
     this.h = h;
@@ -586,7 +587,7 @@ export class Character {
       this.modelBody = buildModelBody(type, this.built.skeleton.bones, h, { team, kit, def }, this.built.skin);
       this.root.add(this.modelBody.mesh);
       this.meshes.push(this.modelBody.mesh);
-      this.modelHead = buildModelHead(def, this.built.skin, h);
+      this.modelHead = buildModelHead(def, this.built.skin, h, opts.head);
       if (this.modelHead) this.bones.head.add(this.modelHead.group);
     }
     // Ball anchors sit in the palms and follow the wrists.
@@ -795,11 +796,7 @@ export class Character {
 
   /** Puts the shoulders and the helper bones where the bones' current rotations say (a replay sets rotations only). */
   syncHelpers() {
-    for (const e of ['l', 'r'] as const) {
-      const rest = this.girdleRest[e];
-      const cl = this.built.helpers[`${e}Clavicle`];
-      this.bones[`${e}Shoulder`].position.copy(rest.sh).sub(rest.cl).applyQuaternion(cl.quaternion).add(cl.position);
-    }
+    this.girdle();
     this.followHelpers();
   }
 

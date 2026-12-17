@@ -11,7 +11,7 @@ import { audio } from '../engine/audio.ts';
 import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
-import { preloadPlayerModels } from '../engine/models/playerModels.ts';
+import { headNameFor, modelsReady, preloadPlayerModels } from '../engine/models/playerModels.ts';
 import { IDLE_CLIPS, preloadClips } from '../engine/anim/clips.ts';
 
 export interface Screen {
@@ -139,9 +139,13 @@ class Showcase {
     this.rightCount = cast.length - 1;
     this.rightAccent = rightColor ?? (right[0] ? teamAccent(right[0].team) : '#2f7bff');
     this.studio!.duo([teamAccent(left.team), right.length ? this.rightAccent : null]);
+    // No two of them wear the same face: the later one takes another head.
+    const faces: string[] = [];
     for (let i = 0; i < this.duo.length; i++) {
       const c = cast[i] ?? null;
-      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}` : '';
+      const face = c && modelsReady() ? headNameFor(c.player, faces) : null;
+      if (face) faces.push(face);
+      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}:${face}` : '';
       const had = this.duo[i];
       if (had && had.key === key) continue;
       if (had) {
@@ -150,7 +154,7 @@ class Showcase {
         this.duo[i] = null;
       }
       if (!c) continue;
-      const char = new Character(c.player, c.kit, { lowDetail: this.mobile });
+      const char = new Character(c.player, c.kit, { lowDetail: this.mobile, head: face ?? undefined });
       char.setState('idle');
       char.stateTime = i * 1.3;
       this.duo[i] = { key, char, accent: teamAccent(c.team) };

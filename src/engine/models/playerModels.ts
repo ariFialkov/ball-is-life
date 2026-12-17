@@ -246,16 +246,30 @@ export function bodyRig(type: string): RigRest {
   return TYPES[type].rest;
 }
 
-function headFor(def: PlayerDef): LoadedHead | null {
+function headFor(def: PlayerDef, avoid: readonly string[] = []): LoadedHead | null {
   const style = def.hair % 4;
-  const fit = heads.filter((h) => h && h.def.styles.includes(style));
-  const from = fit.length ? fit : heads.filter(Boolean);
-  if (!from.length) return null;
+  const all = heads.filter(Boolean);
+  const fit = all.filter((h) => h.def.styles.includes(style));
   // Brothers share a look: they get the same head.
   const id = def.look ?? def.id;
   let a = 2166136261;
   for (let i = 0; i < id.length; i++) a = Math.imul(a ^ id.charCodeAt(i), 16777619);
-  return from[(a >>> 0) % from.length];
+  const pick = (from: LoadedHead[]) => (from.length ? from[(a >>> 0) % from.length] : null);
+  const own = pick(fit.length ? fit : all);
+  if (!own || !own.def.styles.some((st) => all.some((h) => avoid.includes(h.def.name) && h.def.styles.includes(st)))) return own;
+  // Heads that stand for the same hair styles look alike: best is one that shares none with those taken.
+  const taken = all.filter((h) => avoid.includes(h.def.name)).flatMap((h) => h.def.styles);
+  const unlike = all.filter((h) => !h.def.styles.some((st) => taken.includes(st)));
+  const free = (from: LoadedHead[]) => from.filter((h) => !avoid.includes(h.def.name));
+  return pick(free(unlike)) ?? pick(free(fit)) ?? pick(free(all)) ?? own;
+}
+
+/**
+ * Which head a player gets. With `avoid` (heads already on show next to him) he is given another
+ * one if his own is among them: two players stood face to face in a menu never share a face.
+ */
+export function headNameFor(def: PlayerDef, avoid: readonly string[] = []): string | null {
+  return headFor(def, avoid)?.def.name ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -539,8 +553,8 @@ export interface ModelHead {
 }
 
 /** A player's head, tinted to his skin tone, to hang on the head bone. */
-export function buildModelHead(def: PlayerDef, skin: THREE.Color, h: number): ModelHead | null {
-  const head = headFor(def);
+export function buildModelHead(def: PlayerDef, skin: THREE.Color, h: number, name?: string): ModelHead | null {
+  const head = (name && heads.find((x) => x && x.def.name === name)) || headFor(def);
   if (!head) return null;
   const [l, r] = head.eyes[0].c.x < 0 ? head.eyes : [head.eyes[1], head.eyes[0]];
   const uniforms = {

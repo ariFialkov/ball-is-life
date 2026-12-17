@@ -76,7 +76,7 @@ await page.evaluate(async ({ FPS }) => {
   const { TEAMS, teamById } = await import('/src/data/teams.ts');
   const { Arena } = await import('/src/engine/arena.ts');
   const { Character } = await import('/src/engine/character.ts');
-  const { RIM_X, RIM_H } = await import('/src/engine/constants.ts');
+  const { RIM_X, RIM_H, SPRINT_SPEED } = await import('/src/engine/constants.ts');
   // The players are modelled: have the models in memory before any scene builds one.
   await (await import('/src/engine/models/playerModels.ts')).preloadPlayerModels(false);
   const { dunkContest } = await import('/src/contests/dunk.ts');
@@ -185,7 +185,7 @@ await page.evaluate(async ({ FPS }) => {
   const career = async (n, emit) => {
     window.__seed(5);
     const team = teamById('atl');
-    const speed = 3.4;
+    const speed = 5;
     const s = stage(team, [team.roster[0]], (c) => {
       c.root.position.set(-9, 0, 0.6);
       c.root.rotation.y = Math.PI / 2;
@@ -195,7 +195,7 @@ await page.evaluate(async ({ FPS }) => {
     for (let i = 0; i < n; i++) {
       const u = i / n;
       c.root.position.x += speed * dt;
-      c.update(dt, speed);
+      c.update(dt, speed / SPRINT_SPEED);
       s.arena.update(i * dt);
       const p = c.root.position;
       look.set(p.x, 0.92, p.z);
