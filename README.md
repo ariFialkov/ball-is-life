@@ -18,8 +18,14 @@ series and to rosters that keep getting updated.
     controller's focus opens up and plays its loop; the others close and hold still. Left alone,
     the menu shows the modes off in turn. The loops are recorded from the game itself (see
     `tools/menu-video`).
-  - **Team pick** (Quick Game, Playoffs): a grid of crests on team colours beside the 3D roster,
-    with the team's name plate above it and its numbers and starting five below.
+  - **Matchup** (Quick Game): both teams on one screen, yours on the left (away) and the opponent
+    on the right (at home), each with its captain (its best starter) standing in 3D in the
+    foreground, lit in his team's colour. Each side has its own picker: the arrows, a swipe across
+    that side, the row of crests, the keyboard (left and right change the team, up and down switch
+    side) or a controller (LB / RB for your team, LT / RT for the opponent). The two starting fives
+    are compared position by position in the middle, with how the teams play and what a win pays,
+    all of which follow the teams as you flip through them. The stake is the next step, on the same
+    screen. **Playoffs** picks its one team the same way.
   - **Player pick** (All-Star) and **the rookie** (MyCareer): one player on a dark stage lit red
     and blue.
   - **The draw** (Playoffs) and **draft night** (MyCareer) are shows: see the modes below.

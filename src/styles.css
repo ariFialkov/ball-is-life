@@ -413,12 +413,6 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .skills-steps .step.half { color: #fff; background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.3); }
 /* Matchup card on the open stage beside the 3D roster. */
 .col.stage { justify-content: flex-end; }
-.matchup { align-self: flex-end; width: min(100%, 520px); }
-.matchup .table { font-size: 12px; }
-.vs-row { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
-.vs-row img { flex: none; }
-.vs-names { flex: 1; min-width: 0; text-align: center; }
-@media (max-height: 560px) { .matchup .table { display: none; } }
 /* All-Star contest cards */
 .contest-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1vw, 10px); }
 .contest-cards .team-card.wide { min-height: clamp(90px, 22vh, 210px); align-content: end; }

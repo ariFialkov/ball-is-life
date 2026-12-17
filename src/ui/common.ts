@@ -117,12 +117,6 @@ export function teamTheme(el: HTMLElement, team: TeamDef | null) {
   fx.setPalette([teamAccent(team), isLight(team.colors.secondary) ? '#ffffff' : teamAccent(team)]);
 }
 
-/** A labelled 0-99 rating bar. */
-export function ratingBar(label: string, value: number): HTMLElement {
-  const v = Math.round(value);
-  return h('div', { class: `rbar${v >= 90 ? ' elite' : ''}` }, h('span', {}, label), h('i', {}, h('u', { style: `width:${Math.max(4, Math.min(100, ((v - 40) / 59) * 100))}%` })), h('b', {}, String(v)));
-}
-
 /** A team's five headline numbers, from its starters. */
 export function teamRatings(team: TeamDef): { label: string; value: number }[] {
   const five = team.roster.slice(0, 5);
@@ -142,29 +136,6 @@ export function ratingCell(label: string, value: number): HTMLElement {
   return h('div', { class: `rcell${v >= 90 ? ' elite' : ''}` }, h('span', {}, label), h('b', {}, String(v)), h('i', {}, h('u', { style: `width:${Math.max(4, Math.min(100, ((v - 40) / 59) * 100))}%` })));
 }
 
-/**
- * The team on the stage: its name plate at the top, how it plays and who starts along the bottom,
- * and the 3D roster showing in between.
- */
-export function teamBanner(team: TeamDef, tag?: string): HTMLElement {
-  const el = h('div', { class: 'team-banner', style: teamVars(team) });
-  const stats = h('div', { class: 'tb-row' });
-  for (const r of teamRatings(team)) stats.append(ratingCell(r.label, r.value));
-  const five = h('div', { class: 'tb-row tb-five' });
-  for (const p of team.roster.slice(0, 5)) five.append(h('div', {}, h('b', {}, String(p.number)), h('span', {}, p.last), h('i', {}, `${p.pos} · ${p.ratings.ovr}`)));
-  el.append(
-    h(
-      'div',
-      { class: 'tb-top' },
-      h('img', { src: teamLogoDataUrl(team, 192), alt: '' }),
-      h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, tag ? `${tag} · ${team.city}` : team.city), h('div', { class: 'tb-name' }, team.name), h('div', { class: 'tb-meta' }, `${team.arena.name} · ${STYLE_NAMES[team.style]}`)),
-      h('div', { class: 'tb-ovr' }, h('b', {}, String(team.ovr)), h('span', {}, 'OVR')),
-    ),
-    h('div', { class: 'tb-stats' }, stats, five),
-  );
-  return el;
-}
-
 /** The two teams of a game, side by side in their own colours. */
 export function versus(a: TeamDef, b: TeamDef, mid = 'VS'): HTMLElement {
   const side = (t: TeamDef, r: boolean) =>
@@ -172,38 +143,10 @@ export function versus(a: TeamDef, b: TeamDef, mid = 'VS'): HTMLElement {
   return h('div', { class: 'versus' }, side(a, false), h('div', { class: 'vs-mid' }, h('span', {}, mid)), side(b, true));
 }
 
-const STYLE_NAMES: Record<TeamDef['style'], string> = { pace: 'RUN AND GUN', threes: 'THREE-POINT SHOOTING', inside: 'INSIDE POWER', balanced: 'BALANCED', defense: 'DEFENCE FIRST' };
 
 /** A small round-id line for an action bar or a result. */
 export function fineRound(roundId: string): HTMLElement {
   return h('div', { class: 'fine', title: roundId }, `ROUND ${roundId}`);
-}
-
-/** A team tile for the pick grid: its logo on its own colours. */
-export function teamCard(team: TeamDef, selected = false): HTMLElement {
-  const card = h('div', { class: `team-card${selected ? ' selected' : ''}`, style: `--c:${team.colors.primary};--c2:${team.colors.secondary};--ca:${teamAccent(team)}` });
-  card.append(h('img', { src: teamLogoDataUrl(team, 128), alt: team.name }), h('div', { class: 'name' }, team.name), h('div', { class: 'ovr' }, String(team.ovr)));
-  card.setAttribute('title', `${team.city} ${team.name} · ${team.ovr} OVR`);
-  return card;
-}
-
-/** The team grid of the pick screens. `disabled` greys a team out (your own, when picking an opponent). */
-export function teamGrid(teams: readonly TeamDef[], o: { selected: () => TeamDef; disabled?: (t: TeamDef) => boolean; onPick: (t: TeamDef, card: HTMLElement) => void }): { el: HTMLElement; render: () => void } {
-  const el = h('div', { class: 'grid team-grid' });
-  const render = () => {
-    el.innerHTML = '';
-    for (const t of teams) {
-      const card = teamCard(t, t === o.selected());
-      if (o.disabled?.(t)) card.classList.add('disabled');
-      card.onclick = () => {
-        audio.click();
-        o.onPick(t, card);
-      };
-      el.append(card);
-    }
-  };
-  render();
-  return { el, render };
 }
 
 export interface StakePanelOptions {

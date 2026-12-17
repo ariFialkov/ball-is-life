@@ -118,6 +118,8 @@ export interface SaveData {
   /** The stake last chosen (minor units), offered again next time when the session allows it. */
   lastStake: number | null;
   favTeam: string;
+  /** The opponent last picked in Quick Game. */
+  lastOpp?: string;
   playerName: string;
   playerFirst: string;
   playerLast: string;

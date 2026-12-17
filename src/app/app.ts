@@ -20,36 +20,71 @@ export interface Screen {
   keepReel?: boolean;
 }
 
-/** A dark stage with red and blue rim lights, for one player with no arena around him. */
+/** A dark stage with two coloured rim lights (red and blue, or two teams' colours), for players with no arena around them. */
 class Studio {
   readonly group = new THREE.Group();
-  private ring: THREE.Mesh;
+  private rings: THREE.Mesh[] = [];
+  private rims: THREE.DirectionalLight[] = [];
+  private key: THREE.DirectionalLight;
 
   constructor() {
     const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshStandardMaterial({ color: 0x0a0c16, roughness: 0.35, metalness: 0.2 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.36, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
-    this.ring.rotation.x = -Math.PI / 2;
-    this.ring.position.y = 0.01;
-    const key = new THREE.DirectionalLight(0xffffff, 2.4);
-    key.position.set(2, 6, 7);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    const red = new THREE.DirectionalLight(0xff2a3d, 3.2);
-    red.position.set(-6, 3, -4);
-    const blue = new THREE.DirectionalLight(0x2f7bff, 3.2);
-    blue.position.set(6, 3, -4);
-    this.group.add(floor, this.ring, key, key.target, red, red.target, blue, blue.target, new THREE.HemisphereLight(0xcfd8ff, 0x10121c, 0.7));
+    this.group.add(floor);
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.01;
+      this.rings.push(ring);
+      this.group.add(ring);
+    }
+    this.key = new THREE.DirectionalLight(0xffffff, 2.4);
+    this.key.position.set(2, 6, 7);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(1024, 1024);
+    for (const [x, color] of [[-6, 0xff2a3d], [6, 0x2f7bff]] as const) {
+      const rim = new THREE.DirectionalLight(color, 3.2);
+      rim.position.set(x, 3, -4);
+      this.rims.push(rim);
+      this.group.add(rim, rim.target);
+    }
+    this.group.add(this.key, this.key.target, new THREE.HemisphereLight(0xcfd8ff, 0x10121c, 0.7));
   }
 
+  /** One player: a ring under him in his colour, lit red and blue. */
   place(x: number, accent: string) {
-    this.ring.position.x = x;
-    (this.ring.material as THREE.MeshBasicMaterial).color.set(accent);
-    for (const c of this.group.children) {
-      if (c instanceof THREE.DirectionalLight) c.target.position.set(x, 1.2, 0);
-    }
+    this.light(['#ff2a3d', '#2f7bff'], x);
+    this.ringAt(0, x, accent);
+    this.rings[1].visible = false;
   }
+
+  /** Two players (or one of two places taken): each side is lit, and ringed, in its own colour. */
+  duo(colors: (string | null)[]) {
+    this.light([colors[0] ?? '#ff2a3d', colors[1] ?? '#2f7bff'], 0);
+    colors.forEach((c, i) => (this.rings[i].visible = !!c));
+  }
+
+  ringAt(i: number, x: number, color: string) {
+    this.rings[i].visible = true;
+    this.rings[i].position.x = x;
+    (this.rings[i].material as THREE.MeshBasicMaterial).color.set(color);
+  }
+
+  private light(colors: [string, string], x: number) {
+    this.rims.forEach((l, i) => {
+      l.color.set(colors[i]);
+      l.target.position.set(x, 1.2, 0);
+    });
+    this.key.target.position.set(x, 1.2, 0);
+  }
+}
+
+/** One of the two players of a matchup: who, and in which kit. */
+export interface Captain {
+  player: PlayerDef;
+  team: TeamDef;
+  kit: Kit;
 }
 
 interface ShowcaseScene {
@@ -72,6 +107,9 @@ class Showcase {
   private studio: Studio | null = null;
   private key = '';
   solo = false;
+  /** A matchup is on show (see showDuo). */
+  isDuo = false;
+  private duo: ({ key: string; char: Character; accent: string } | null)[] = [null, null];
   /** Landscape layouts keep the subject clear of the menu on the left (see the showcase camera). */
   get offsetX() {
     return 0;
@@ -79,14 +117,75 @@ class Showcase {
 
   constructor(private scene: THREE.Scene, private mobile: boolean) {}
 
-  show(o: ShowcaseScene) {
-    if (o.key === this.key) return;
-    this.key = o.key;
+  /** The two captains of a matchup, either side of the middle (the second place may be empty). */
+  showDuo(cast: (Captain | null)[]) {
+    if (!this.isDuo) {
+      this.clearChars();
+      if (this.arena) this.group.remove(this.arena.group);
+      this.studio ??= new Studio();
+      this.group.add(this.studio.group);
+      this.isDuo = true;
+      this.key = 'duo';
+      this.scene.add(this.group);
+    }
+    this.studio!.duo(cast.map((c) => (c ? teamAccent(c.team) : null)));
+    cast.forEach((c, i) => {
+      const key = c ? `${c.team.id}:${c.player.id}:${c.kit.jersey}` : '';
+      const had = this.duo[i];
+      if (had && had.key === key) return;
+      if (had) {
+        this.group.remove(had.char.root);
+        had.char.dispose();
+        this.duo[i] = null;
+      }
+      if (!c) return;
+      const char = new Character(c.player, c.kit, { lowDetail: this.mobile });
+      char.setState('idle');
+      char.stateTime = i * 1.3;
+      this.duo[i] = { key, char, accent: teamAccent(c.team) };
+      this.group.add(char.root);
+    });
+    this.layoutDuo();
+  }
+
+  /** Where the two stand: about two thirds of the way from the middle to each edge of the picture. */
+  private layoutDuo() {
+    const aspect = window.innerWidth / window.innerHeight;
+    const portrait = aspect < 1;
+    const dist = portrait ? 5.0 : 4.9;
+    const half = dist * Math.tan(((portrait ? 68 : 50) / 2) * (Math.PI / 180)) * aspect;
+    const spread = Math.min(3.4, half * (portrait ? 0.52 : 0.7));
+    const solo = !this.duo[1];
+    this.duo.forEach((d, i) => {
+      if (!d) return;
+      const side = i === 0 ? -1 : 1;
+      const x = solo && portrait ? 0 : side * spread;
+      d.char.root.position.set(x, 0, 0);
+      d.char.root.rotation.y = solo && portrait ? 0 : -side * 0.32;
+      this.studio!.ringAt(i, x, d.accent);
+    });
+    return dist;
+  }
+
+  private clearChars() {
     for (const c of this.chars) {
       this.group.remove(c.root);
       c.dispose();
     }
     this.chars = [];
+    for (const d of this.duo) {
+      if (!d) continue;
+      this.group.remove(d.char.root);
+      d.char.dispose();
+    }
+    this.duo = [null, null];
+  }
+
+  show(o: ShowcaseScene) {
+    if (o.key === this.key) return;
+    this.key = o.key;
+    this.isDuo = false;
+    this.clearChars();
     if (o.arena) {
       if (this.studio) this.group.remove(this.studio.group);
       if (this.arenaTeam !== o.team) {
@@ -116,7 +215,20 @@ class Showcase {
     this.scene.add(this.group);
   }
 
-  update(dt: number, t: number) {
+  /** Returns how far back the camera should stand for what is on show, when that follows the screen's shape. */
+  update(dt: number, t: number): number | null {
+    if (this.isDuo) {
+      const dist = this.layoutDuo();
+      this.duo.forEach((d, i) => {
+        if (!d) return;
+        if (Math.floor(t / 5 + i * 0.5) !== Math.floor((t - dt) / 5 + i * 0.5)) {
+          const states = ['idle', 'defense', 'idle', 'celebrate', 'idle', 'idle'] as const;
+          d.char.setState(states[(Math.floor(t / 5 + i * 0.5) + i * 2) % states.length]);
+        }
+        d.char.update(dt, 0);
+      });
+      return dist;
+    }
     for (const [i, c] of this.chars.entries()) {
       // Rotate idle variations occasionally.
       if (Math.floor(t / 4 + i) !== Math.floor((t - dt) / 4 + i)) {
@@ -126,13 +238,14 @@ class Showcase {
       c.update(dt, c.state === 'dribble' ? 0.15 : 0);
     }
     if (this.arena && this.arena.group.parent) this.arena.update(t);
+    return null;
   }
 
   clear() {
     this.scene.remove(this.group);
+    this.clearChars();
     this.group.clear();
-    for (const c of this.chars) c.dispose();
-    this.chars = [];
+    this.isDuo = false;
     this.arena = null;
     this.arenaTeam = null;
     this.studio = null;
@@ -246,13 +359,26 @@ export class App {
     this.showcase.show({ key: `player:${team.id}:${player.id}:${player.name}:${player.number}:${player.pos}:${kit.jersey}`, team, players: [player], kit, arena: false, accent: teamAccent(team) });
   }
 
-  private toShowcase(dist: number) {
+  /**
+   * A matchup: each team's best starter in the foreground, either side of the screen, each lit in
+   * his team's colour. With no second team, one player stands on the left.
+   */
+  showMatchup(a: TeamDef, b: TeamDef | null) {
+    this.toShowcase(4.9, 'duo');
+    this.showcase.showDuo([
+      { player: captainOf(a), team: a, kit: a.kits.away },
+      b ? { player: captainOf(b), team: b, kit: b.kits.home } : null,
+    ]);
+  }
+
+  private toShowcase(dist: number, frame: 'side' | 'duo' = 'side') {
     if (this.mode !== 'showcase') {
       this.stopScene();
       this.mode = 'showcase';
       this.camera.mode = 'showcase';
     }
     this.camera.showcaseDist = dist;
+    this.camera.showcaseFrame = frame;
     this.reelOverlay.classList.remove('show');
     this.syncBody();
   }
@@ -287,12 +413,18 @@ export class App {
         this.startReel();
       }
     } else if (this.mode === 'showcase') {
-      this.showcase.update(dt, t);
+      const dist = this.showcase.update(dt, t);
+      if (dist) this.camera.showcaseDist = dist;
       this.camera.update(dt, new THREE.Vector3(this.showcase.offsetX, 0, 0), t);
     }
     fx.update(dt);
     this.current?.update?.(dt, t);
   }
+}
+
+/** A team's captain: its best starter. */
+export function captainOf(team: TeamDef): PlayerDef {
+  return team.roster.slice(0, 5).reduce((best, p) => (p.ratings.ovr > best.ratings.ovr ? p : best));
 }
 
 export function h(tag: string, attrs: Record<string, string> = {}, ...children: (string | Node)[]): HTMLElement {

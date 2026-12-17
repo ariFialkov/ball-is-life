@@ -3,7 +3,8 @@ import { store, type PlayoffSave, type RoundRecord } from '../../app/store.ts';
 import { TEAMS, teamAccent, teamById, type TeamDef } from '../../data/teams.ts';
 import { Rng } from '../../core/rng.ts';
 import { scriptForResult } from '../../core/script.ts';
-import { arrow, frame, logoImg, stakePanel, teamBanner, teamGrid, teamTheme, teamVars, versus } from '../common.ts';
+import { arrow, frame, logoImg, stakePanel, teamTheme, teamVars, versus } from '../common.ts';
+import { lineup, onKeys, ratingDuel, shoulderSteps, sidePicker, stepTeam, teamPop, type SidePicker } from '../matchup.ts';
 import { fx, stopwatch } from '../fx.ts';
 import { gameScreen } from './game.ts';
 import { resultsScreen, type ResultRound } from './results.ts';
@@ -52,27 +53,35 @@ function applyResult(save: PlayoffSave, round: number, mine: TeamDef, opp: TeamD
 }
 
 function setupScreen(app: App): Screen {
-  const f = frame({ title: 'PLAYOFFS', kicker: '8 TEAMS · SINGLE ELIMINATION', onBack: () => app.show(menuScreen(app)), split: true, cls: 'pick' });
+  const f = frame({ title: 'PLAYOFFS', kicker: '8 TEAMS · SINGLE ELIMINATION', onBack: () => app.show(menuScreen(app)), cls: 'matchup solo' });
+  // The screen reads the keys itself: left and right change the team.
+  f.el.setAttribute('data-nav-skip', '');
   let mine: TeamDef = teamById(store.data.favTeam);
-  const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'DRAW THE BRACKET'), arrow());
-  const banner = h('div', { style: 'display:contents' });
-  const show = () => {
-    app.showTeam(mine);
+  const start = h('button', { class: 'btn primary' }, h('span', {}, 'DRAW THE BRACKET'), arrow());
+  const mid = h('div', { class: 'mu-mid' });
+  const side: SidePicker = sidePicker({ side: 'a', tag: 'YOUR TEAM', onStep: (d) => change(stepTeam(mine, d, null), d), onPick: (t) => change(t, 0) });
+  const sync = (dir: number) => {
+    app.showMatchup(mine, null);
     teamTheme(f.el, mine);
-    banner.innerHTML = '';
-    banner.append(teamBanner(mine));
+    for (const v of ['--a2', '--b2']) f.el.style.setProperty(v, teamAccent(mine));
+    side.set(mine, dir);
+    mid.innerHTML = '';
+    mid.append(
+      h('div', { class: 'mu-title' }, h('span', {}, 'YOUR STARTING FIVE')),
+      lineup(mine, null),
+      ratingDuel(mine, null),
+      h('div', { class: 'mu-venue' }, `${mine.arena.name} · ${mine.city}`),
+      h('div', { class: 'fine-print mu-rules' }, 'Three games to the title. Every game is its own bet, staked before tip-off: win and move on, lose and you are out.'),
+    );
   };
-  const grid = teamGrid(TEAMS, {
-    selected: () => mine,
-    onPick: (t, card) => {
-      mine = t;
-      store.data.favTeam = t.id;
-      store.save();
-      fx.burstAt(card, [teamAccent(t), '#ffffff']);
-      grid.render();
-      show();
-    },
-  });
+  const change = (t: TeamDef, dir: number) => {
+    if (t === mine) return;
+    mine = t;
+    store.data.favTeam = t.id;
+    store.save();
+    sync(dir);
+    teamPop(side.el.querySelector('.mu-plate')!, t);
+  };
   start.onclick = () => {
     audio.click();
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -85,14 +94,32 @@ function setupScreen(app: App): Screen {
     app.show(drawScreen(app, save));
   };
   f.setSteps(['YOUR TEAM', 'THE DRAW', 'THE BRACKET'], 0);
-  f.body.append(
-    h('div', { class: 'pick-prompt' }, h('b', {}, 'CHOOSE YOUR TEAM'), h('span', {}, 'Three games to the title. Every game is its own bet, staked before tip-off: win and move on, lose and you are out.')),
-    grid.el,
-  );
-  f.stage.append(banner);
-  f.foot.append(start);
-  show();
-  return { el: f.el };
+  const hint = h('div', { class: 'mu-hint' }, 'ARROWS OR SWIPE TO CHANGE TEAM');
+  f.body.append(h('div', { class: 'mu-body' }, side.el, mid));
+  f.foot.append(hint, start);
+  sync(0);
+  const shoulders = shoulderSteps();
+  /** The key that opened this screen is still down in that frame: it is not for us. */
+  let fresh = true;
+  return {
+    el: f.el,
+    update() {
+      const keys = onKeys(app.input);
+      side.focus(keys);
+      const sh = shoulders();
+      const stale = fresh;
+      fresh = false;
+      if (stale || document.querySelector('.dialog, .platform-gate')) return;
+      if (sh.a || sh.b) change(stepTeam(mine, sh.a || sh.b, null), sh.a || sh.b);
+      const n = app.input.state.nav;
+      if (!(n.left || n.right || n.up || n.down || n.confirm || n.back) || !keys) return;
+      app.input.consumeAll();
+      const d = n.right ? 1 : n.left ? -1 : 0;
+      if (d) change(stepTeam(mine, d, null), d);
+      else if (n.confirm) start.click();
+      else if (n.back) app.show(menuScreen(app));
+    },
+  };
 }
 
 /** Simulated result between two bot teams. */

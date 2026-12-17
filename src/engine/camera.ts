@@ -12,6 +12,8 @@ export class CameraRig {
   readonly manualLook = new THREE.Vector3(0, 1, 0);
   /** How far back the showcase camera stands (a roster needs more room than one player). */
   showcaseDist = 6.4;
+  /** How the showcase is framed: its subject to one side of a menu, or two players either side of the middle. */
+  showcaseFrame: 'side' | 'duo' = 'side';
   /** Smoothing rate for manual mode (higher = snappier). */
   manualRate = 3.5;
   private look = new THREE.Vector3(0, 1, 0);
@@ -57,8 +59,16 @@ export class CameraRig {
         this.updateCinematic(focus, dt, t);
         break;
       case 'showcase': {
-        // The subject sits to the right of a landscape screen, clear of the menu on the left.
         const d = this.showcaseDist;
+        if (this.showcaseFrame === 'duo') {
+          // Two players either side of the middle, seen square on. On a portrait screen they stand in
+          // the top half of the picture (the menu is under them), so the camera looks down at their feet.
+          // In landscape the name plates are across the top, so the players stand a little below the middle.
+          this.targetPos.set(focus.x + Math.sin(t * 0.14) * 0.12, 1.02, d + Math.cos(t * 0.1) * 0.15);
+          this.targetLook.set(focus.x, this.portrait ? 2 - 0.378 * d : 1.02, 0);
+          break;
+        }
+        // The subject sits to the right of a landscape screen, clear of the menu on the left.
         const shift = this.portrait ? 0 : d * 0.3;
         this.targetPos.set(focus.x - shift + Math.sin(t * 0.12) * d * 0.1, 1.1 + d * 0.1, d + Math.cos(t * 0.1) * 0.4);
         // On a portrait screen the menu has the top half: look above the subject so it sits in the lower one.
