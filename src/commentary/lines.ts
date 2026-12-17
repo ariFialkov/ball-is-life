@@ -394,7 +394,7 @@ export const LINES: Record<string, Cat> = {
   },
   makeTie: {
     level: { pbp: 'big' },
-    pbp: ['And we are all tied up.', 'That ties the game.', 'A brand new ball game.', 'Knotted up.'],
+    pbp: ['And we are all tied up.', 'That ties the game.', 'A brand new ball game.', 'We are even again.'],
   },
   makeLeadChange: {
     level: { pbp: 'big' },

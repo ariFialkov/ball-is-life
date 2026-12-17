@@ -161,6 +161,9 @@ export class Booth {
   private lastEnd: Record<Speaker, number> = { pbp: 0, hype: 0 };
   private lastSpoke: Record<Speaker, number> = { pbp: -99, hype: -99 };
   private used = new Map<string, number>();
+  /** The man Walt last named, and when: he is not named again in the very next breath. */
+  private namedWho: unknown = null;
+  private namedAt = -1e9;
   private lastTalk = -99;
   private lastChat = -99;
   private lastHype = -99;
@@ -729,11 +732,19 @@ export class Booth {
       if (keys) ok.push({ text, keys, last: this.used.get(text) ?? -1e9 });
     }
     if (!ok.length) return null;
-    ok.sort((a, b) => a.last - b.last);
+    // "Okafor. Okafor, puts it on the floor." reads like a stutter: just named, he is "he" for a moment.
+    const again = s === 'pbp' && !!who.P && this.namedWho === who.P && this.t - this.namedAt < 2.5;
+    const free = again ? ok.filter((o) => !o.text.includes('{P}')) : [];
+    const from = free.length ? free : ok;
+    from.sort((a, b) => a.last - b.last);
     // Only from the least recently used half.
-    const pool = ok.slice(0, Math.max(1, Math.ceil(ok.length / 2)));
+    const pool = from.slice(0, Math.max(1, Math.ceil(from.length / 2)));
     const pick = pool[Math.floor(Math.random() * pool.length)];
     this.used.set(pick.text, this.t);
+    if (s === 'pbp' && who.P && pick.text.includes('{P}')) {
+      this.namedWho = who.P;
+      this.namedAt = this.t;
+    }
     return pick;
   }
 
