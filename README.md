@@ -55,8 +55,8 @@ series and to rosters that keep getting updated.
     `src/commentary/booth.ts`.
   - The voices are made with [Chatterbox](https://github.com/resemble-ai/chatterbox) (open
     weights, MIT licence, runs locally). It takes an emotion setting per line, which is what lets
-    Walt rise with a big play and Juice holler. Walt's sentences are pushed hard and his names kept
-    steadier, and the recorder measures the pitch of each of his takes and records again any that
+    Walt rise with a big play and Juice holler. Walt's sentences are pushed hard, his names and shortest
+    calls kept steadier, and the recorder measures the pitch of each of his takes and records again any that
     leave his low register; Juice's is pushed to where his voice nearly cracks. Each commentator's
     timbre comes from a short reference in `tools/commentary/voices`; both are synthetic voices, not recordings of a person,
     and no real person's voice is cloned.

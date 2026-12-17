@@ -50,19 +50,20 @@ DELIVERY = {
     # Juice: hollering, and at the top of it close to losing control of his voice.
     'hype': {'calm': (0.7, 0.45), 'up': (1.1, 0.35), 'big': (1.5, 0.28), 'max': (1.8, 0.24)},
 }
-# Names and numbers are a word or two, and pushed that hard they come out strained: they get a
-# livelier reading than the small talk, no more.
-NAME_DELIVERY = {'pbp': {'up': (0.85, 0.4), 'max': (1.0, 0.35)}}
+# A word or two pushed that hard comes out strained and high, so Walt's names, numbers, lead-ins
+# and shortest calls get a livelier reading than the small talk, no more.
+SHORT_DELIVERY = {'pbp': {'up': (0.85, 0.4), 'big': (0.95, 0.37), 'max': (1.0, 0.35)}}
 # Walt stays the deep voice however worked up he gets: a take whose pitch (median, Hz) is above
-# this has gone up into a shriek, and is recorded again.
+# this has gone up into a shriek, and is recorded again (the later tries with less pushed into it).
 PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}}
+EASED = {'pbp': [(1.0, 0.35), (0.85, 0.4)]}
 
 
 def delivery(c):
     """(emotion, guidance) for a clip."""
-    names = NAME_DELIVERY.get(c['speaker'], {})
-    if c['key'].split('|')[1] in ('name', 'by', 'pts') and c['level'] in names:
-        return names[c['level']]
+    short = SHORT_DELIVERY.get(c['speaker'], {})
+    if kind(c) != 'long' and c['level'] in short:
+        return short[c['level']]
     return DELIVERY[c['speaker']][c['level']]
 # How freely the model samples: Juice a little wilder, so no two hollers come out alike.
 TEMPERATURE = {'pbp': 0.8, 'hype': 0.9}
@@ -266,6 +267,8 @@ def record(spec, shard, limit):
         print(f'[{shard[0]}] round {rnd}: {sum(len(b[3]) for b in bs)} clips in {len(bs)} generations', file=sys.stderr, flush=True)
         for bi, (s, lv, k, items) in enumerate(bs):
             ex, cfg = delivery(items[0])
+            if rnd >= 2 and s in EASED and lv != 'calm':
+                ex, cfg = min((ex, cfg), EASED[s][rnd - 2])
             model.conds = conds[s]
             name = k.startswith('name')
             carrier = NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
@@ -277,7 +280,7 @@ def record(spec, shard, limit):
             if not trail:
                 said[-1] = re.sub(r',$', '.', said[-1])
             text = ' '.join(([carrier] if carrier else []) + said + ([trail] if trail else []))
-            torch.manual_seed(int(hashlib.sha1(f"{items[0]['key']}|{rnd}".encode()).hexdigest()[:8], 16))
+            torch.manual_seed(int(hashlib.sha1(f"{items[0]['key']}|{rnd}|{os.environ.get('TAKE_SALT', '')}".encode()).hexdigest()[:8], 16))
             wav = model.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=TEMPERATURE[s] if rnd < 2 else 0.7)
             a = wav.squeeze(0).numpy().astype(np.float32)
             spans = al.align(a, SR, text)
