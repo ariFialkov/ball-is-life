@@ -48,16 +48,17 @@ series and to rosters that keep getting updated.
   - Calls only use what has already happened on the floor: a shot is called on the release and its
     result when it lands, so the booth never gives away how a play turns out.
   - Every line is a recorded clip. A player's name is recorded five ways by Walt (said on its own,
-    shouted, carrying on into a sentence, "to Okafor", "by Okafor") and shouted by Juice, and joined to the phrase around
-    it; team names are recorded inside whole phrases, once per team; margins ("by six") and points
+    shouted, carrying on into a sentence, "to Okafor", "by Okafor") and shouted by Juice, and
+    joined to the phrase around it; team names are recorded inside whole phrases, once per team; margins ("by six") and points
     totals are their own clips. The script is `src/commentary/lines.ts` (its header explains how
     to write a line); the booth logic (what gets called, who speaks, overlaps, no repeats) is
     `src/commentary/booth.ts`.
   - The voices are made with [Chatterbox](https://github.com/resemble-ai/chatterbox) (open
     weights, MIT licence, runs locally). It takes an emotion setting per line, which is what lets
-    Walt rise with a big play and Juice holler (Walt's is capped where his voice would leave its
-    low register; Juice's is pushed to where his nearly cracks). Each commentator's timbre comes from a short
-    reference in `tools/commentary/voices`; both are synthetic voices, not recordings of a person,
+    Walt rise with a big play and Juice holler. Walt's sentences are pushed hard and his names kept
+    steadier, and the recorder measures the pitch of each of his takes and records again any that
+    leave his low register; Juice's is pushed to where his voice nearly cracks. Each commentator's
+    timbre comes from a short reference in `tools/commentary/voices`; both are synthetic voices, not recordings of a person,
     and no real person's voice is cloned.
   - Recording (`npm run commentary`, see `tools/commentary/generate.py` for the setup) records a
     few lines per generation and cuts them apart with a forced aligner, because the model is
