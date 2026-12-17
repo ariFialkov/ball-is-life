@@ -3,6 +3,7 @@
  * thumbnail, measures it and lists it with search and filters. Click an asset for a live 3D view,
  * its parts, materials, textures (downloadable), bones and the code that makes it.
  */
+import { preloadPlayerModels } from '../engine/models/playerModels.ts';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TEAMS, teamById, type TeamDef } from '../data/teams.ts';
@@ -662,9 +663,12 @@ exportBtn.addEventListener('click', () => {
 // Debug / test hook.
 (window as unknown as { __catalog: unknown }).__catalog = { ASSETS, stats, thumbs, state, keyOf };
 
-renderChips();
-renderGrid();
-if (state.open) {
-  const a = ASSETS.find((x) => x.id === state.open);
-  if (a) openDetail(a);
-}
+// The players are models fetched at run time: have them in memory before the first one is drawn.
+void preloadPlayerModels(false).then(() => {
+  renderChips();
+  renderGrid();
+  if (state.open) {
+    const a = ASSETS.find((x) => x.id === state.open);
+    if (a) openDetail(a);
+  }
+});

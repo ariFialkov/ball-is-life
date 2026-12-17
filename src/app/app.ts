@@ -12,6 +12,7 @@ import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
 import { preloadPlayerModels } from '../engine/models/playerModels.ts';
+import { IDLE_CLIPS, preloadClips } from '../engine/anim/clips.ts';
 
 export interface Screen {
   el: HTMLElement;
@@ -187,6 +188,15 @@ class Showcase {
     return dist;
   }
 
+  /**
+   * Stands a player in one of the ready-made idles, moving on to another every so often (each
+   * player at his own time, so a line of them never moves as one). False when the clips are not there.
+   */
+  private idle(c: Character, i: number, t: number): boolean {
+    const turn = Math.floor(t / 11 + i * 0.37);
+    return c.playClip(IDLE_CLIPS[(turn + i) % IDLE_CLIPS.length], i * 1.7);
+  }
+
   private clearChars() {
     for (const c of this.chars) {
       this.group.remove(c.root);
@@ -241,7 +251,7 @@ class Showcase {
       const dist = this.layoutDuo();
       this.duo.forEach((d, i) => {
         if (!d) return;
-        if (Math.floor(t / 5 + i * 0.5) !== Math.floor((t - dt) / 5 + i * 0.5)) {
+        if (!this.idle(d.char, i, t) && Math.floor(t / 5 + i * 0.5) !== Math.floor((t - dt) / 5 + i * 0.5)) {
           const states = ['idle', 'defense', 'idle', 'celebrate', 'idle', 'idle'] as const;
           d.char.setState(states[(Math.floor(t / 5 + i * 0.5) + i * 2) % states.length]);
         }
@@ -250,7 +260,11 @@ class Showcase {
       return dist;
     }
     for (const [i, c] of this.chars.entries()) {
-      // Rotate idle variations occasionally.
+      // A ready-made idle where there is one; otherwise the coded poses, changed now and then.
+      if (this.idle(c, i, t)) {
+        c.update(dt, 0);
+        continue;
+      }
       if (Math.floor(t / 4 + i) !== Math.floor((t - dt) / 4 + i)) {
         const states = this.solo ? (['idle', 'defense', 'idle', 'celebrate', 'idle'] as const) : (['idle', 'idleBall', 'defense', 'celebrate', 'dribble'] as const);
         c.setState(states[(Math.floor(t / 4) + i) % states.length]);
@@ -310,6 +324,7 @@ export class App {
     window.addEventListener('keydown', unlock, { once: true });
     // The player models load in the background; the highlight reel waits for them (or for word that
     // they are not coming) so its players are not drawn the old way.
+    void preloadClips();
     void preloadPlayerModels(this.mobile).then(() => {
       this.modelsSettled = true;
       if (this.reelWaiting && this.current?.keepReel) this.startReel();

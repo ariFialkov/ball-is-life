@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
-import { buildBody, type BuiltBody, type SkeletonBone } from './body.ts';
+import { buildBody, SKELETON_BONES, type BuiltBody, type SkeletonBone } from './body.ts';
+import { getClip, type Clip } from './anim/clips.ts';
 import { bodyRig, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
 import { J, TORSO_N, armholeDistance, bulkFor, jerseyProfile } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
@@ -332,6 +333,7 @@ export class Character {
   private built: BuiltBody;
   private disposed = false;
   /** The modelled body and head (absent while the models are not in memory: the built-in body is drawn). */
+  private clip: { c: Clip; t: number; fade: number; from: THREE.Quaternion[]; fromHips: THREE.Vector3 } | null = null;
   private modelBody: ModelBody | null = null;
   private modelHead: ModelHead | null = null;
   /** Where the shoulder and the collarbone sit at rest (the collarbone turns as the arm goes up and carries the shoulder with it). */
@@ -627,6 +629,10 @@ export class Character {
     this.dtNow = dt;
     this.tick++;
     this.stateTime += dt;
+    if (this.clip) {
+      this.stepClip(dt);
+      return;
+    }
     this.moveBlend += (moveSpeed01 - this.moveBlend) * Math.min(1, dt * 10);
     this.phase += dt * (6.5 + this.moveBlend * 6) * (this.moveBlend > 0.03 ? 1 : 0) * this.strideDir;
     this.dribblePhase += dt * 10.5;
@@ -740,6 +746,48 @@ export class Character {
       const rest = this.girdleRest[e];
       sh.position.copy(rest.sh).sub(rest.cl).applyQuaternion(cl.quaternion).add(cl.position);
     }
+  }
+
+  /**
+   * Plays a ready-made clip in place of the coded animation (a menu idle), from `at` seconds in;
+   * null goes back to the coded animation. Returns whether the clip exists.
+   */
+  playClip(name: string | null, at = 0): boolean {
+    const c = name ? getClip(name) : null;
+    if (!c) {
+      this.clip = null;
+      return false;
+    }
+    if (this.clip?.c === c) return true;
+    // Ease in from wherever the bones are now.
+    const from = SKELETON_BONES.map((b) => this.bones[b].quaternion.clone());
+    this.clip = { c, t: at % c.duration, fade: this.clip || this.tick > 1 ? 0 : 1, from, fromHips: this.hips.position.clone() };
+    return true;
+  }
+
+  private stepClip(dt: number) {
+    const s = this.clip!;
+    const c = s.c;
+    s.t = (s.t + dt) % c.duration;
+    s.fade = Math.min(1, s.fade + dt / 0.35);
+    const k = s.fade * s.fade * (3 - 2 * s.fade);
+    const f = (s.t / c.duration) * c.frames;
+    const i0 = Math.floor(f) % c.frames;
+    const i1 = (i0 + 1) % c.frames;
+    const a = f - Math.floor(f);
+    SKELETON_BONES.forEach((b, n) => {
+      _qc0.fromArray(c.rot, (i0 * SKELETON_BONES.length + n) * 4);
+      _qc1.fromArray(c.rot, (i1 * SKELETON_BONES.length + n) * 4);
+      _qc0.slerp(_qc1, a).normalize();
+      if (k < 1) _qc0.copy(_qc1.copy(s.from[n]).slerp(_qc0, k));
+      this.bones[b].quaternion.copy(_qc0);
+    });
+    const h = this.h;
+    _gd.set(c.hips[i0 * 3] + (c.hips[i1 * 3] - c.hips[i0 * 3]) * a, c.hips[i0 * 3 + 1] + (c.hips[i1 * 3 + 1] - c.hips[i0 * 3 + 1]) * a, c.hips[i0 * 3 + 2] + (c.hips[i1 * 3 + 2] - c.hips[i0 * 3 + 2]) * a);
+    this.hips.position.set(_gd.x * h, this.standHipY + _gd.y * h, _gd.z * h);
+    if (k < 1) this.hips.position.lerpVectors(s.fromHips, this.hips.position, k);
+    this.girdle();
+    this.followHelpers();
   }
 
   /** Puts the shoulders and the helper bones where the bones' current rotations say (a replay sets rotations only). */
@@ -2766,6 +2814,8 @@ const DEG = Math.PI / 180;
 const CLAVICLE_UP = 16 * DEG;
 const CLAVICLE_BACK = 10 * DEG;
 const _gd = new THREE.Vector3();
+const _qc0 = new THREE.Quaternion();
+const _qc1 = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 const smoothRange = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));

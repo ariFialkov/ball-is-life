@@ -77,6 +77,8 @@ await page.evaluate(async ({ FPS }) => {
   const { Arena } = await import('/src/engine/arena.ts');
   const { Character } = await import('/src/engine/character.ts');
   const { RIM_X, RIM_H } = await import('/src/engine/constants.ts');
+  // The players are modelled: have the models in memory before any scene builds one.
+  await (await import('/src/engine/models/playerModels.ts')).preloadPlayerModels(false);
   const { dunkContest } = await import('/src/contests/dunk.ts');
   const { threePointContest } = await import('/src/contests/three.ts');
   const { skillsChallenge } = await import('/src/contests/skills.ts');
