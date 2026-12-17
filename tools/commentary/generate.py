@@ -269,6 +269,9 @@ def record(spec, shard, limit):
             ex, cfg = delivery(items[0])
             if rnd >= 2 and s in EASED and lv != 'calm':
                 ex, cfg = min((ex, cfg), EASED[s][rnd - 2])
+            if s in EASED and os.environ.get('TAKE_EX'):
+                # For re-taking the few lines that will not come out low: TAKE_EX=0.6 TAKE_SALT=again
+                ex, cfg = min(ex, float(os.environ['TAKE_EX'])), max(cfg, 0.4)
             model.conds = conds[s]
             name = k.startswith('name')
             carrier = NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
