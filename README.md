@@ -109,7 +109,7 @@ In dev builds a **Test outcomes** panel (from `@rollerz/framework`) lets you for
 
 ## Game modes
 
-Every game you bet on is one Pick One round: pick a stake from the platform's play amounts, and a win pays `stake × odds`. The odds follow the matchup (see below).
+Every game you bet on is one Pick One round: pick a stake from the platform's play amounts, and a win pays `stake × odds`. The odds follow the matchup (see below); in MyCareer they follow your draft pick.
 
 | Mode | Each round is | A hit means |
 | --- | --- | --- |
@@ -120,7 +120,8 @@ Every game you bet on is one Pick One round: pick a stake from the platform's pl
 
 **Draft night (MyCareer).** The draft is free, places no round and decides nothing about money by itself (a test keeps its code away from the platform and the save). One round, twelve picks: the order is a lottery weighted to the weakest teams, and where you go is drawn at random (`src/career/draft.ts`, unit tested). What follows from your pick is shown when your name is called, and it is all real:
 
-- **Your team.** A top pick lands on a rebuilding team, a late pick on a contender. Your team is who you bet on, so a top pick is the underdog most nights (its wins pay more and come less often) and a late pick the favourite (wins pay less and come more often). The screen shows the average odds and chance of your team's lines, taken from the platform's own presets. The draft decides none of a bet's result: every result and every payout still comes from the platform when the game is staked.
+- **Your bet.** The pick chooses the Pick One preset every game of that career is played on, once, at the draft (`lineForPick` in `src/platform/lines.ts`). The first picks play the longest odds the session offers and the last picks the shortest, spread evenly: on the current presets, picks 1 to 3 play `five` (a win pays 4.75×, a 20% chance), 4 to 6 `weighted` option 2 (3.17×, 30%), 7 to 9 `three` (2.85×, 33%) and 10 to 12 `coin` (1.90×, 50%). The opponent does not change it. So a higher pick is higher risk and higher potential, and the board shows what a win pays beside every pick. The draft decides none of a bet's result: every result and every payout still comes from the platform when the game is staked. A top pick also lands on a rebuilding team and a late pick on a contender, which is the story on the court.
+- **Careers from before the draft** have no pick and keep the old rule: the line follows the matchup.
 - **Your minutes.** A top pick starts with about 55% of the minutes, the last pick with 30%.
 - **Your ratings.** A higher pick is a better prospect (a few points of overall).
 

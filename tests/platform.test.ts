@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contestChance, lineFor, linesFromPresets, matchupChance, prizeFor } from '../src/platform/lines.ts';
+import { contestChance, lineFor, lineForPick, linesFromPresets, matchupChance, prizeFor } from '../src/platform/lines.ts';
 import { contestPlacement, scriptForResult } from '../src/core/script.ts';
 
 // The presets the Pick One engine publishes on the testing environment.
@@ -63,5 +63,26 @@ describe('playing out a round', () => {
       expect(lost.place).toBeLessThanOrEqual(4);
       expect(lost.botsAbove.filter(Boolean)).toHaveLength(lost.place - 1);
     }
+  });
+});
+
+describe('the line a draft pick plays on', () => {
+  const lines = linesFromPresets(PRESETS);
+  const at = (pick: number) => lineForPick(lines, pick, 12)!;
+  it('gives the first pick the longest odds and the last pick the shortest', () => {
+    expect([at(1).preset, at(1).choice]).toEqual(['five', 'option1']);
+    expect([at(12).preset, at(12).choice]).toEqual(['coin', 'option1']);
+  });
+  it('spreads twelve picks evenly over the four lines', () => {
+    const odds = Array.from({ length: 12 }, (_, i) => +at(i + 1).odds.toFixed(2));
+    expect(odds).toEqual([4.75, 4.75, 4.75, 3.17, 3.17, 3.17, 2.85, 2.85, 2.85, 1.9, 1.9, 1.9]);
+  });
+  it('never pays less for an earlier pick', () => {
+    for (let p = 1; p < 12; p++) expect(at(p).odds).toBeGreaterThanOrEqual(at(p + 1).odds);
+  });
+  it('only ever returns a line the session offers', () => {
+    for (let p = -3; p <= 20; p++) expect(lines).toContain(lineForPick(lines, p, 12));
+    expect(lineForPick([], 1, 12)).toBeNull();
+    expect(lineForPick(lines.slice(0, 1), 1, 12)).toBe(lines[0]);
   });
 });

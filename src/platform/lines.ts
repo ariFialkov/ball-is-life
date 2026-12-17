@@ -68,6 +68,18 @@ export function lineFor(lines: Line[], chance: number): Line | null {
   return best;
 }
 
+/**
+ * The line a MyCareer draft pick plays on for the whole career: the first pick gets the longest
+ * odds the session offers, the last pick the shortest, and the picks between are spread evenly
+ * over the lines in between. `lines` is most likely first, as linesFromPresets returns it.
+ */
+export function lineForPick(lines: Line[], pick: number, picks: number): Line | null {
+  if (!lines.length || picks < 1) return null;
+  const fromLast = Math.min(picks, Math.max(1, Math.round(pick)));
+  const i = Math.floor(((picks - fromLast) / picks) * lines.length);
+  return lines[Math.min(lines.length - 1, Math.max(0, i))];
+}
+
 /** What a hit pays, in minor units: the stake times the odds, rounded to the nearest unit as the platform does. */
 export function prizeFor(stake: number, odds: number): number {
   return Math.round(stake * odds + 1e-9);

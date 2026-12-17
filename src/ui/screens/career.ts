@@ -199,16 +199,12 @@ function createScreen(app: App): Screen {
 // Draft night
 
 /**
- * What the pick means for the bets ahead, from the platform's own lines: a rookie's team is the
- * underdog more often the earlier it picks, so a win pays more and comes less often. These are
- * the platform's published numbers for the lines the team will be offered, shown for information:
- * the draft decides no result, and every round is still decided and paid by the platform.
+ * The line a career is bet on. The draft pick chooses it, once, for every game of the career: the
+ * first pick plays the longest odds among the platform's presets and the last pick the shortest.
+ * A career saved before the draft existed has no pick and keeps the matchup's line.
  */
-function outlook(team: TeamDef): { odds: number; chance: number } | null {
-  const lines = TEAMS.filter((t) => t !== team).map((o) => platform.lineFor(matchupChance(team.ovr, o.ovr)));
-  const ok = lines.filter((l): l is NonNullable<typeof l> => !!l);
-  if (!ok.length) return null;
-  return { odds: ok.reduce((a, l) => a + l.odds, 0) / ok.length, chance: ok.reduce((a, l) => a + l.p, 0) / ok.length };
+function careerLine(save: CareerSave, team: TeamDef, opp: TeamDef) {
+  return save.pick ? platform.lineForPick(save.pick, TEAMS.length) : platform.lineFor(matchupChance(team.ovr, opp.ovr));
 }
 
 /**
@@ -229,11 +225,16 @@ function draftScreen(app: App, b: Build): Screen {
 
   const f = frame({ title: 'DRAFT NIGHT', kicker: 'BALL IS LIFE LEAGUE · 2027 DRAFT · ROUND 1', onBack: null, split: true, cls: 'pick draft' });
   f.setSteps(['YOUR ROOKIE', 'DRAFT NIGHT', 'LOCKER ROOM'], 1);
+  /** What a win pays for a pick: the platform's own number for the line that pick plays on. */
+  const oddsOf = (pick: number) => {
+    const l = platform.lineForPick(pick, draft.picks.length);
+    return l ? formatOdds(l.odds) : '';
+  };
   const rows = draft.picks.map((p) => {
     const t = teamById(p.teamId);
-    return h('div', { class: `dr-row${p.you ? ' you' : ''}`, style: teamVars(t) }, h('b', { class: 'dr-pick' }, String(p.pick)), logoImg(t, 28), h('span', { class: 'dr-team' }, t.abbr), h('span', { class: 'dr-name' }, ''), h('i', { class: 'dr-pos' }, ''));
+    return h('div', { class: `dr-row${p.you ? ' you' : ''}`, style: teamVars(t) }, h('b', { class: 'dr-pick' }, String(p.pick)), logoImg(t, 28), h('span', { class: 'dr-team' }, t.abbr), h('span', { class: 'dr-name' }, ''), h('em', { class: 'dr-odds' }, oddsOf(p.pick)), h('i', { class: 'dr-pos' }, ''));
   });
-  const board = h('div', { class: 'draft-board' }, h('div', { class: 'dr-head' }, h('span', {}, 'PICK'), h('span', {}, 'TEAM'), h('span', {}, 'SELECTION')), ...rows);
+  const board = h('div', { class: 'draft-board' }, h('div', { class: 'dr-head' }, h('span', {}, 'PICK'), h('span', {}, 'TEAM'), h('span', {}, 'SELECTION'), h('span', {}, 'A WIN PAYS')), ...rows);
   const podium = h('div', { class: 'team-banner podium' });
   const sign = h('button', { class: 'btn primary', 'data-nav-default': '' }, h('span', {}, 'SKIP'));
 
@@ -264,14 +265,14 @@ function draftScreen(app: App, b: Build): Screen {
     plate(draft.yours - 1, true);
     teamTheme(f.el, team);
     app.showPlayer(player, team);
-    const o = outlook(team);
+    const o = platform.lineForPick(draft.yours, draft.picks.length);
     const cell = (label: string, value: string, cls = '') => h('div', { class: `rcell ${cls}` }, h('span', {}, label), h('b', {}, value));
     podium.append(
       h(
         'div',
         { class: 'tb-stats' },
-        h('div', { class: 'tb-row' }, cell('DRAFTED', `#${draft.yours}`), cell('ROOKIE OVR', String(player.ratings.ovr)), cell('MINUTES', `${Math.round(save.minutes * 100)}%`), cell('A WIN PAYS', o ? `~${formatOdds(o.odds)}` : '—', 'elite'), cell('WIN CHANCE', o ? `~${Math.round(o.chance * 100)}%` : '—')),
-        h('div', { class: 'outlook' }, draft.yours <= 4 ? 'A top pick on a rebuilding team: you play more, and your team is the underdog most nights, so its wins pay the most.' : draft.yours <= 8 ? 'A mid-round pick: steady minutes to earn, and a team that is in most games.' : 'A late pick on a contender: wins come more often and pay less, and the minutes have to be earned.'),
+        h('div', { class: 'tb-row' }, cell('DRAFTED', `#${draft.yours}`), cell('ROOKIE OVR', String(player.ratings.ovr)), cell('MINUTES', `${Math.round(save.minutes * 100)}%`), cell('A WIN PAYS', o ? formatOdds(o.odds) : '—', 'elite'), cell('WIN CHANCE', o ? `${Math.round(o.p * 100)}%` : '—')),
+        h('div', { class: 'outlook' }, `Your pick sets the bet for every game of this career. ${draft.yours <= 4 ? 'A top pick plays the longest odds on the board: wins come least often and pay the most, and you start with the most minutes.' : draft.yours <= 8 ? 'A mid-round pick plays the middle of the board: fewer wins than a late pick, each worth more.' : 'A late pick plays the shortest odds on the board: wins come most often and pay the least, and the minutes have to be earned.'}`),
       ),
     );
     f.el.classList.add('called');
@@ -414,7 +415,7 @@ function hubScreen(app: App, save: CareerSave): Screen {
     );
   });
   const opp = opponentFor(save, save.gamesPlayed);
-  const lineFor = () => platform.lineFor(matchupChance(team.ovr, opp.ovr));
+  const lineFor = () => careerLine(save, team, opp);
   const stake = stakePanel({ label: `STAKE ON GAME ${save.gamesPlayed + 1} · ${team.abbr} vs ${opp.abbr}`, line: lineFor(), onChange: () => refresh() });
   const play = h('button', { class: 'btn primary' }, h('span', {}, `PLAY GAME ${save.gamesPlayed + 1} VS ${opp.abbr}`));
   let priced = '';

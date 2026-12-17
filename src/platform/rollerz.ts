@@ -21,7 +21,7 @@
 import { createDevPanel, formatAmount, type DevPanelHandle } from '@rollerz/framework';
 import type { Currency, GameSession, PickOneRound } from '@rollerz/types';
 import { store, type ModeId, type RoundRecord } from '../app/store.ts';
-import { lineFor, linesFromPresets, prizeFor, type Line } from './lines.ts';
+import { lineFor, lineForPick, linesFromPresets, prizeFor, type Line } from './lines.ts';
 
 /** The platform the build points at (set in .env / .env.production, checked by vite.config). */
 export const ROLLERZ_URL: string = import.meta.env.VITE_ROLLERZ_URL ?? 'https://test.rollerz.dev';
@@ -290,6 +290,11 @@ class Platform {
   /** The line for a matchup the player wins with about this chance. */
   lineFor(chance: number): Line | null {
     return lineFor(this.lines(), chance);
+  }
+
+  /** The line a MyCareer draft pick plays on (see lineForPick). */
+  lineForPick(pick: number, picks: number): Line | null {
+    return lineForPick(this.lines(), pick, picks);
   }
 
   /** The play amounts for a line (minor units, ascending). */

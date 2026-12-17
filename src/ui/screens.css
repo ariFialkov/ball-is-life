@@ -393,13 +393,15 @@ body[data-scene='reel'] #gl { filter: saturate(0.85) brightness(0.62) contrast(1
 
 /* ---------- MyCareer: draft night ---------- */
 .draft-board { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 2px 10px 6px 0; font-family: var(--font-display); }
-.dr-head { display: grid; grid-template-columns: 4.2em 6.8em minmax(0, 1fr); font-weight: 800; font-size: 10px; letter-spacing: 0.26em; color: var(--muted); padding: 0 6px; }
-.dr-row { flex: 1; min-height: 0; display: grid; grid-template-columns: 2.2em auto 2.6em minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 10px 0 0; background: linear-gradient(100deg, rgba(255, 255, 255, 0.1) 0 2.2em, rgba(8, 10, 22, 0.86) 2.2em); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); font-size: var(--fs-m); color: rgba(255, 255, 255, 0.5); transition: background 0.3s ease, color 0.3s ease; }
+.dr-head { display: grid; grid-template-columns: 4.2em 6.8em minmax(0, 1fr) auto; text-align: left; padding-right: 5.6em; font-weight: 800; font-size: 10px; letter-spacing: 0.26em; color: var(--muted); padding: 0 6px; }
+.dr-row { flex: 1; min-height: 0; display: grid; grid-template-columns: 2.2em auto 2.6em minmax(0, 1fr) 3.2em 3.6em; align-items: center; gap: 8px; padding: 0 10px 0 0; background: linear-gradient(100deg, rgba(255, 255, 255, 0.1) 0 2.2em, rgba(8, 10, 22, 0.86) 2.2em); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); font-size: var(--fs-m); color: rgba(255, 255, 255, 0.5); transition: background 0.3s ease, color 0.3s ease; }
 .dr-pick { text-align: center; font-weight: 900; font-style: italic; }
 .dr-row img { width: clamp(14px, 3.2vh, 26px); height: clamp(14px, 3.2vh, 26px); filter: grayscale(0.7) brightness(0.8); transition: filter 0.3s ease; }
 .dr-team { font-weight: 900; letter-spacing: 0.06em; }
 .dr-name { font-weight: 900; font-style: italic; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dr-pos { font-style: normal; font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.1em; color: var(--muted); }
+.dr-odds { font-style: italic; font-weight: 900; color: var(--gold); text-align: right; }
+.dr-row.in.you .dr-odds { color: inherit; }
+.dr-pos { text-align: right; font-style: normal; font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.1em; color: var(--muted); }
 .dr-row.clock { color: #fff; background: linear-gradient(100deg, #fff 0 2.2em, rgba(255, 255, 255, 0.16) 2.2em); animation: clock 0.6s steps(2) infinite; }
 .dr-row.clock .dr-pick { color: var(--ink); }
 .dr-row.clock .dr-name::after { content: 'ON THE CLOCK'; font-style: normal; font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.2em; color: var(--gold); }
@@ -425,7 +427,8 @@ body[data-scene='reel'] #gl { filter: saturate(0.85) brightness(0.62) contrast(1
 }
 
 /* ---------- Locker room ---------- */
-.hub-card { background: linear-gradient(105deg, var(--tc) 0, color-mix(in srgb, var(--tc) 55%, #070914) 46%, rgba(7, 9, 20, 0.9) 78%); border-top-color: var(--ta); color: #fff; }
+/* The team's colour, darkened so white text reads on any team (some are yellow or ice blue). */
+.hub-card { background: linear-gradient(105deg, color-mix(in srgb, var(--tc) 62%, #070914) 0, color-mix(in srgb, var(--tc) 38%, #070914) 46%, rgba(7, 9, 20, 0.9) 78%); border-top-color: var(--ta); color: #fff; }
 .hub-card .kicker { color: #fff; opacity: 0.9; }
 .hub .panel.volt { border-top-color: var(--ta); }
 .hub .panel.volt h3 { background: var(--ta); color: var(--tat); box-shadow: 4px 4px 0 #fff; }
