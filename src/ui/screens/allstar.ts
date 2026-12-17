@@ -121,11 +121,10 @@ function playerStep(app: App, contest: ContestId): Screen {
       const card = h(
         'div',
         { class: `player-card${e === me ? ' selected' : ''}`, style: teamVars(e.team), 'data-nav': '', 'data-nav-pick': '', title: `${e.def.name} · ${e.team.city} ${e.team.name}` },
-        h('div', { class: 'pc-num' }, String(e.def.number)),
-        logoImg(e.team, 40),
+        h('div', { class: 'pc-num' }, h('b', {}, String(e.def.number)), logoImg(e.team, 40)),
         h('div', { class: 'pc-rate' }, h('b', {}, String(e.def.ratings[key])), h('span', {}, info.label)),
-        h('div', { class: 'pc-name' }, h('span', {}, e.def.first), h('b', {}, e.def.last)),
         h('div', { class: 'pc-odds' }, l ? formatOdds(l.odds) : e.team.abbr),
+        h('div', { class: 'pc-name' }, e.def.last),
       );
       card.onclick = () => {
         audio.click();
