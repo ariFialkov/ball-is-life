@@ -26,8 +26,14 @@ series and to rosters that keep getting updated.
     are compared position by position in the middle, with how the teams play and what a win pays,
     all of which follow the teams as you flip through them. The stake is the next step, on the same
     screen. **Playoffs** picks its one team the same way.
-  - **Player pick** (All-Star) and **the rookie** (MyCareer): one player on a dark stage lit red
-    and blue.
+  - **Player pick** (All-Star): the same screen with a player on each side: yours in the
+    foreground on the left, the three he has to beat standing together on the right. The picker
+    goes through every team's best at that contest, the middle compares you with the best of the
+    field and shows what the title pays, and the stake is on the same screen.
+  - **The rookie** (MyCareer): he stands in the foreground while you name him, and his archetype
+    is a carousel like the teams.
+  - On these two screens the menus' own focus is in use (there are fields and stake buttons to
+    reach): with the picker in focus, left and right turn it, and up and down leave it.
   - **The draw** (Playoffs) and **draft night** (MyCareer) are shows: see the modes below.
   - A red, white and blue wipe crosses the screen between menus. People who ask their system for
     less motion get no wipe, no sparks and no auto-play.

@@ -109,7 +109,9 @@ class Showcase {
   solo = false;
   /** A matchup is on show (see showDuo). */
   isDuo = false;
-  private duo: ({ key: string; char: Character; accent: string } | null)[] = [null, null];
+  private duo: ({ key: string; char: Character; accent: string } | null)[] = [null, null, null, null];
+  private rightCount = 0;
+  private rightAccent = '#2f7bff';
   /** Landscape layouts keep the subject clear of the menu on the left (see the showcase camera). */
   get offsetX() {
     return 0;
@@ -117,8 +119,11 @@ class Showcase {
 
   constructor(private scene: THREE.Scene, private mobile: boolean) {}
 
-  /** The two captains of a matchup, either side of the middle (the second place may be empty). */
-  showDuo(cast: (Captain | null)[]) {
+  /**
+   * A face-off: one player on the left, and on the right nobody, one opponent or a small group of
+   * them (an All-Star field). `rightColor` lights the right side when it is not one team's.
+   */
+  showDuo(left: Captain, right: Captain[], rightColor?: string) {
     if (!this.isDuo) {
       this.clearChars();
       if (this.arena) this.group.remove(this.arena.group);
@@ -128,42 +133,56 @@ class Showcase {
       this.key = 'duo';
       this.scene.add(this.group);
     }
-    this.studio!.duo(cast.map((c) => (c ? teamAccent(c.team) : null)));
-    cast.forEach((c, i) => {
-      const key = c ? `${c.team.id}:${c.player.id}:${c.kit.jersey}` : '';
+    const cast = [left, ...right.slice(0, 3)];
+    this.rightCount = cast.length - 1;
+    this.rightAccent = rightColor ?? (right[0] ? teamAccent(right[0].team) : '#2f7bff');
+    this.studio!.duo([teamAccent(left.team), right.length ? this.rightAccent : null]);
+    for (let i = 0; i < this.duo.length; i++) {
+      const c = cast[i] ?? null;
+      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}` : '';
       const had = this.duo[i];
-      if (had && had.key === key) return;
+      if (had && had.key === key) continue;
       if (had) {
         this.group.remove(had.char.root);
         had.char.dispose();
         this.duo[i] = null;
       }
-      if (!c) return;
+      if (!c) continue;
       const char = new Character(c.player, c.kit, { lowDetail: this.mobile });
       char.setState('idle');
       char.stateTime = i * 1.3;
       this.duo[i] = { key, char, accent: teamAccent(c.team) };
       this.group.add(char.root);
-    });
+    }
     this.layoutDuo();
   }
 
-  /** Where the two stand: about two thirds of the way from the middle to each edge of the picture. */
+  /** Where they stand: about two thirds of the way from the middle to each edge of the picture. */
   private layoutDuo() {
     const aspect = window.innerWidth / window.innerHeight;
     const portrait = aspect < 1;
     const dist = portrait ? 5.0 : 4.9;
     const half = dist * Math.tan(((portrait ? 68 : 50) / 2) * (Math.PI / 180)) * aspect;
     const spread = Math.min(3.4, half * (portrait ? 0.52 : 0.7));
-    const solo = !this.duo[1];
+    const n = this.rightCount;
+    const alone = n === 0 && portrait;
+    const gap = portrait ? 0.4 : 0.6;
+    // A group stands a little further out, so the one nearest the middle clears the menu.
+    const out = n > 1 && !portrait ? 0.2 : 0;
     this.duo.forEach((d, i) => {
       if (!d) return;
-      const side = i === 0 ? -1 : 1;
-      const x = solo && portrait ? 0 : side * spread;
-      d.char.root.position.set(x, 0, 0);
-      d.char.root.rotation.y = solo && portrait ? 0 : -side * 0.32;
-      this.studio!.ringAt(i, x, d.accent);
+      if (i === 0) {
+        d.char.root.position.set(alone ? 0 : -spread, 0, 0);
+        d.char.root.rotation.y = alone ? 0 : 0.32;
+        this.studio!.ringAt(0, d.char.root.position.x, d.accent);
+        return;
+      }
+      // A group stands shoulder to shoulder, the middle one a step forward.
+      const k = i - 1 - (n - 1) / 2;
+      d.char.root.position.set(spread + out + k * gap, 0, n > 1 ? -Math.abs(k) * 0.55 : 0);
+      d.char.root.rotation.y = -0.32;
     });
+    if (n > 0) this.studio!.ringAt(1, spread + out, this.rightAccent);
     return dist;
   }
 
@@ -178,7 +197,7 @@ class Showcase {
       this.group.remove(d.char.root);
       d.char.dispose();
     }
-    this.duo = [null, null];
+    this.duo = [null, null, null, null];
   }
 
   show(o: ShowcaseScene) {
@@ -364,11 +383,16 @@ export class App {
    * his team's colour. With no second team, one player stands on the left.
    */
   showMatchup(a: TeamDef, b: TeamDef | null) {
+    this.showFaceoff({ player: captainOf(a), team: a, kit: a.kits.away }, b ? [{ player: captainOf(b), team: b, kit: b.kits.home }] : []);
+  }
+
+  /**
+   * One player in the foreground on the left and, on the right, nobody or the players he is up
+   * against (see Showcase.showDuo).
+   */
+  showFaceoff(left: Captain, right: Captain[] = [], rightColor?: string) {
     this.toShowcase(4.9, 'duo');
-    this.showcase.showDuo([
-      { player: captainOf(a), team: a, kit: a.kits.away },
-      b ? { player: captainOf(b), team: b, kit: b.kits.home } : null,
-    ]);
+    this.showcase.showDuo(left, right, rightColor);
   }
 
   private toShowcase(dist: number, frame: 'side' | 'duo' = 'side') {

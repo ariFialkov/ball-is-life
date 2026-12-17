@@ -4,6 +4,7 @@ import { ARCHETYPES, DRAFT_TEAM, TEAMS, teamAccent, teamById, makeCareerPlayer, 
 import { teamLogoDataUrl } from '../../data/logos.ts';
 import { ART, arrow, frame, logoImg, ratingCell, stakePanel, teamTheme, teamVars } from '../common.ts';
 import { fx, stopwatch } from '../fx.ts';
+import { nameSize, shoulderSteps, sideFrame } from '../matchup.ts';
 import { ordinal, prospectOvr, rookieMinutes, runDraft, type Draft } from '../../career/draft.ts';
 import { gameScreen } from './game.ts';
 import { resultsScreen } from './results.ts';
@@ -91,8 +92,12 @@ const RATING_CELLS: [keyof PlayerDef['ratings'], string][] = [
   ['handle', 'HANDLE'], ['pass', 'PASS'], ['def', 'DEF'], ['reb', 'REB'], ['block', 'BLOCK'],
 ];
 
+/**
+ * The rookie: he stands in the foreground while you name him and choose his game. The archetype
+ * is a carousel (arrows, a swipe, the row of chips, the keyboard, a controller).
+ */
 function createScreen(app: App): Screen {
-  const f = frame({ title: 'MYCAREER', kicker: 'BUILD YOUR ROOKIE', onBack: () => app.show(menuScreen(app)), split: true, cls: 'pick create' });
+  const f = frame({ title: 'MYCAREER', kicker: 'BUILD YOUR ROOKIE', onBack: () => app.show(menuScreen(app)), cls: 'matchup solo create' });
   f.setSteps(['YOUR ROOKIE', 'DRAFT NIGHT', 'LOCKER ROOM'], 0);
   teamTheme(f.el, DRAFT_TEAM);
   const b: Build = { first: store.data.playerFirst ?? '', last: store.data.playerLast ?? '', pos: 'PG', archetype: 'sharpshooter', number: 27 };
@@ -100,17 +105,22 @@ function createScreen(app: App): Screen {
   const last = h('input', { type: 'text', placeholder: 'Last name', maxlength: '16', value: b.last, autocomplete: 'off' }) as HTMLInputElement;
   const posRow = h('div', { class: 'toggle' });
   const numEl = h('b', { class: 'num-val' }, String(b.number));
-  const archRow = h('div', { class: 'arch-grid' });
-  const stage = h('div', { class: 'team-banner' });
+  const ratings = h('div', { class: 'tb-stats' });
   const go = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'ENTER THE DRAFT'), arrow());
   const valid = () => first.value.trim().length >= 1 && last.value.trim().length >= 2;
   const player = () => makeCareerPlayer(cap(first.value.trim()) || 'Your', cap(last.value.trim()) || 'Rookie', b.pos, { archetype: b.archetype, number: b.number, ovr: prospectOvr(6) });
+  const stepArch = (d: number) => setArch(ARCHETYPES[(ARCHETYPES.findIndex((a) => a.id === b.archetype) + d + ARCHETYPES.length) % ARCHETYPES.length].id, d);
+  const side = sideFrame({ side: 'a', tag: 'YOUR GAME', onStep: stepArch, first: true });
+  side.el.setAttribute('style', teamVars(DRAFT_TEAM));
+  const shoulders = shoulderSteps();
   let modelTimer = 0;
   /** The 3D rookie follows the build, a moment after the typing stops. */
   const model = (now = false) => {
     clearTimeout(modelTimer);
-    modelTimer = window.setTimeout(() => f.el.isConnected && app.showPlayer(player(), DRAFT_TEAM), now ? 0 : 450);
+    modelTimer = window.setTimeout(() => f.el.isConnected && app.showFaceoff({ player: player(), team: DRAFT_TEAM, kit: DRAFT_TEAM.kits.away }), now ? 0 : 450);
   };
+  const best = (a: (typeof ARCHETYPES)[number]) => Object.entries(a.boost).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => RATING_CELLS.find(([key]) => key === k)?.[1] ?? k.toUpperCase());
+  /** Everything but the archetype plate (which slides only when the archetype changes). */
   const render = () => {
     const p = player();
     posRow.innerHTML = '';
@@ -124,31 +134,32 @@ function createScreen(app: App): Screen {
       };
       posRow.append(btn);
     }
-    archRow.innerHTML = '';
-    for (const a of ARCHETYPES) {
-      const up = Object.entries(a.boost).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => RATING_CELLS.find(([key]) => key === k)?.[1] ?? k.toUpperCase());
-      const card = h('div', { class: `arch-card${a.id === b.archetype ? ' selected' : ''}`, 'data-nav': '' }, h('em', {}, up[0]), h('b', {}, a.name), h('span', {}, a.line), h('i', {}, `+ ${up.join(' · ')}`));
-      card.onclick = () => {
-        audio.click();
-        b.archetype = a.id;
-        fx.burstAt(card);
-        render();
-      };
-      archRow.append(card);
-    }
     numEl.textContent = String(b.number);
-    stage.innerHTML = '';
+    side.cap.innerHTML = '';
+    side.cap.append(h('b', {}, String(b.number)), h('div', {}, h('span', {}, p.name), h('i', {}, `DRAFT PROSPECT · ${b.pos} · ${p.height.toFixed(2)} M · AGE 19`)));
+    side.chips.innerHTML = '';
+    for (const a of ARCHETYPES) {
+      const chip = h('button', { class: `mu-crest word${a.id === b.archetype ? ' on' : ''}`, title: `${a.name}: ${a.line}`, style: '--ca:#ff2a3d' }, best(a)[0]);
+      chip.onclick = () => setArch(a.id, 0);
+      side.chips.append(chip);
+    }
     const row = (cells: typeof RATING_CELLS) => h('div', { class: 'tb-row' }, ...cells.map(([k, label]) => ratingCell(label, p.ratings[k])));
-    stage.append(
-      h(
-        'div',
-        { class: 'tb-top' },
-        h('div', { class: 'tb-num' }, String(b.number)),
-        h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, p.first), h('div', { class: 'tb-name' }, p.last), h('div', { class: 'tb-meta' }, `DRAFT PROSPECT · ${b.pos} · ${p.height.toFixed(2)} M · AGE 19`)),
-      ),
-      h('div', { class: 'tb-stats' }, row(RATING_CELLS.slice(0, 5)), row(RATING_CELLS.slice(5))),
-    );
+    ratings.innerHTML = '';
+    ratings.append(row(RATING_CELLS.slice(0, 5)), row(RATING_CELLS.slice(5)));
     (go as HTMLButtonElement).disabled = !valid();
+  };
+  const plate = (dir: number) => {
+    const a = ARCHETYPES.find((x) => x.id === b.archetype)!;
+    side.fill(dir, h('div', { class: 'mu-id' }, h('div', { class: 'mu-city' }, `ARCHETYPE · + ${best(a).join(' · ')}`), h('div', { class: `mu-name${nameSize(a.name)}` }, a.name), h('div', { class: 'mu-sub show' }, a.line)));
+  };
+  const setArch = (id: ArchetypeId, dir: number) => {
+    if (id === b.archetype) return;
+    b.archetype = id;
+    audio.click();
+    plate(dir);
+    fx.burstAt(side.plate, ['#ff2a3d', '#2f7bff', '#ffffff'], 16);
+    render();
+    model(true);
   };
   const typed = () => {
     render();
@@ -156,7 +167,7 @@ function createScreen(app: App): Screen {
   };
   first.oninput = typed;
   last.oninput = typed;
-  const step = (d: number) => {
+  const stepNum = (d: number) => {
     const btn = h('button', { class: 'btn small' }, d > 0 ? '+' : '−');
     btn.onclick = () => {
       audio.click();
@@ -176,23 +187,32 @@ function createScreen(app: App): Screen {
     store.data.playerName = `${b.first} ${b.last}`;
     app.show(draftScreen(app, b));
   };
-  f.body.append(
+  const mid = h(
+    'div',
+    { class: 'mu-mid' },
+    h('div', { class: 'mu-title' }, h('span', {}, 'YOUR ROOKIE')),
     h(
       'div',
       { class: 'panel create-id' },
-      h('h3', {}, 'YOUR ROOKIE'),
       h('div', { class: 'row nowrap' }, h('div', { class: 'grow' }, first), h('div', { class: 'grow' }, last)),
-      h('div', { class: 'row create-row' }, h('label', {}, 'POSITION'), posRow, h('label', {}, 'NUMBER'), h('div', { class: 'num-step' }, step(-1), numEl, step(1))),
+      h('div', { class: 'row create-row' }, h('label', {}, 'POSITION'), posRow, h('label', {}, 'NUMBER'), h('div', { class: 'num-step' }, stepNum(-1), numEl, stepNum(1))),
     ),
-    h('div', { class: 'pick-prompt' }, h('b', {}, 'CHOOSE YOUR GAME'), h('span', {}, 'What you are best at. You can still do the rest.')),
-    archRow,
-    h('div', { class: 'fine-print' }, 'Then it is draft night: one of the twelve teams calls your name. A team win pays your stake at that game\'s odds; your own play earns grades and minutes, never money.'),
+    ratings,
+    h('div', { class: 'fine-print mu-rules' }, 'Then it is draft night: one of the twelve teams calls your name, and your pick sets the bet for every game of the career. Your own play earns grades and minutes, never money.'),
   );
-  f.stage.append(stage);
-  f.foot.append(go);
+  f.body.append(h('div', { class: 'mu-body' }, side.el, mid));
+  f.foot.append(h('div', { class: 'mu-hint' }, 'ARROWS OR SWIPE TO CHANGE YOUR GAME'), go);
+  plate(0);
   render();
   model(true);
-  return { el: f.el, destroy: () => clearTimeout(modelTimer) };
+  return {
+    el: f.el,
+    update() {
+      const sh = shoulders();
+      if (sh.a || sh.b) stepArch(sh.a || sh.b);
+    },
+    destroy: () => clearTimeout(modelTimer),
+  };
 }
 
 // ---------------------------------------------------------------------------

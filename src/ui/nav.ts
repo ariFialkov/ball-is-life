@@ -76,6 +76,8 @@ export class MenuNav {
       const el = this.current;
       const range = el instanceof HTMLInputElement && el.type === 'range' ? el : null;
       if (range && (n.left || n.right)) this.stepRange(range, n.right ? 1 : -1);
+      // A carousel (a team, a player, an archetype): left and right turn it, up and down leave it.
+      else if (el?.hasAttribute('data-nav-step') && (n.left || n.right)) el.dispatchEvent(new CustomEvent('navstep', { detail: n.right ? 1 : -1 }));
       else if (n.up) this.move('up', items);
       else if (n.down) this.move('down', items);
       else if (n.left) this.move('left', items);

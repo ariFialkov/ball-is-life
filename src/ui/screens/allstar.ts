@@ -1,8 +1,8 @@
 import { App, h, type Screen } from '../../app/app.ts';
 import { store } from '../../app/store.ts';
 import { TEAMS, teamAccent, type PlayerDef, type TeamDef } from '../../data/teams.ts';
-import { teamLogoDataUrl } from '../../data/logos.ts';
-import { arrow, fineRound, frame, logoImg, ratingCell, stakePanel, teamTheme, teamVars } from '../common.ts';
+import { arrow, fineRound, frame, logoImg, stakePanel, teamTheme, teamVars } from '../common.ts';
+import { duel, nameSize, shoulderSteps, sideFrame, teamPop } from '../matchup.ts';
 import { fx } from '../fx.ts';
 import { threePointContest } from '../../contests/three.ts';
 import { dunkContest } from '../../contests/dunk.ts';
@@ -90,10 +90,15 @@ function contestStep(app: App): Screen {
   };
 }
 
+/**
+ * The player pick: your player stands in the foreground on the left, the three he has to beat on
+ * the right. The arrows (or a swipe, the row of numbers, the keyboard, a controller) go through
+ * every team's best at this contest.
+ */
 function playerStep(app: App, contest: ContestId): Screen {
   const info = CONTESTS.find((c) => c.id === contest)!;
   const key = info.rating;
-  const f = frame({ title: info.name.toUpperCase(), kicker: 'ALL-STAR SATURDAY', onBack: () => app.show(contestStep(app)), split: true, cls: 'pick players' });
+  const f = frame({ title: info.name.toUpperCase(), kicker: 'ALL-STAR SATURDAY', onBack: () => app.show(contestStep(app)), cls: 'matchup stars' });
   f.setSteps(['CONTEST', 'PLAYER'], 1);
   const list = entrants(key);
   let me: Entrant = list.find((e) => e.team.id === store.data.favTeam) ?? list[0];
@@ -102,59 +107,69 @@ function playerStep(app: App, contest: ContestId): Screen {
   const lineOf = (e: Entrant) => platform.lineFor(contestChance(e.def.ratings[key], fieldFor(e).map((b) => b.def.ratings[key])));
   const stake = stakePanel({ label: 'ENTRY STAKE', line: lineOf(me), onChange: () => refresh() });
   const enter = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'ENTER THE CONTEST'));
-  const grid = h('div', { class: 'grid player-grid' });
-  const stage = h('div', { class: 'team-banner' });
+  const step = (d: number) => pick(list[(list.indexOf(me) + d + list.length) % list.length], d);
+  const mine = sideFrame({ side: 'a', tag: 'YOUR PLAYER', onStep: step, first: true });
+  const field = sideFrame({ side: 'b', tag: 'THE FIELD' });
+  field.el.setAttribute('style', '--tc:#eef1ff;--tc2:#2f7bff;--ta:#ffffff;--tt:#05070f;--tat:#05070f');
+  field.cap.className = 'mu-field';
+  const mid = h('div', { class: 'mu-mid' });
+  const preview = h('div', { class: 'mu-line' });
+  const betBox = h('div', { class: 'panel gold bet-box' }, stake.el);
+  const shoulders = shoulderSteps();
   let priced = '';
   const refresh = () => {
-    const k = `${me.def.id}:${platform.state}:${platform.balance}`;
+    const l = lineOf(me);
+    const k = `${me.def.id}:${l?.preset}:${l?.choice}:${platform.state}:${platform.balance}`;
     if (k !== priced) {
       priced = k;
-      stake.setLine(lineOf(me));
-      renderCards();
+      stake.setLine(l);
+      preview.innerHTML = '';
+      if (l) preview.append(h('span', {}, 'THE TITLE PAYS'), h('b', {}, formatOdds(l.odds)), h('span', {}, `${Math.round(l.p * 100)}% CHANCE`));
+      else preview.append(h('span', {}, 'Connecting to the platform…'));
     }
-    (enter as HTMLButtonElement).disabled = !platform.canPlay(stake.stake, lineOf(me));
+    (enter as HTMLButtonElement).disabled = !platform.canPlay(stake.stake, l);
   };
-  const renderCards = () => {
-    grid.innerHTML = '';
-    for (const e of list) {
-      const l = lineOf(e);
-      const card = h(
-        'div',
-        { class: `player-card${e === me ? ' selected' : ''}`, style: teamVars(e.team), 'data-nav': '', 'data-nav-pick': '', title: `${e.def.name} · ${e.team.city} ${e.team.name}` },
-        h('div', { class: 'pc-num' }, h('b', {}, String(e.def.number)), logoImg(e.team, 40)),
-        h('div', { class: 'pc-rate' }, h('b', {}, String(e.def.ratings[key])), h('span', {}, info.label)),
-        h('div', { class: 'pc-odds' }, l ? formatOdds(l.odds) : e.team.abbr),
-        h('div', { class: 'pc-name' }, e.def.last),
-      );
-      card.onclick = () => {
-        audio.click();
-        me = e;
-        fx.burstAt(card, [teamAccent(e.team), '#ffffff']);
-        show();
-        priced = '';
-        refresh();
-      };
-      grid.append(card);
-    }
-  };
-  const show = () => {
-    app.showPlayer(me.def, me.team);
+  const show = (dir: number) => {
+    const bots = fieldFor(me);
+    const best = (k: RatingKey) => Math.max(...bots.map((b) => b.def.ratings[k]));
+    app.showFaceoff({ player: me.def, team: me.team, kit: me.team.kits.away }, bots.map((b) => ({ player: b.def, team: b.team, kit: b.team.kits.away })), '#ffffff');
     teamTheme(f.el, me.team);
-    stage.setAttribute('style', teamVars(me.team));
-    stage.innerHTML = '';
-    const stats = h('div', { class: 'tb-row' }, ratingCell(info.label, me.def.ratings[key]), ...info.also.map(([k, label]) => ratingCell(label, me.def.ratings[k])), ratingCell('OVR', me.def.ratings.ovr));
-    const field = h('div', { class: 'field' }, h('div', { class: 'field-h' }, 'THE FIELD'));
-    for (const b of fieldFor(me)) field.append(h('div', { class: 'field-row', style: teamVars(b.team) }, logoImg(b.team, 24), h('span', {}, b.def.name), h('i', {}, b.team.abbr), h('b', {}, String(b.def.ratings[key]))));
-    stage.append(
-      h(
-        'div',
-        { class: 'tb-top' },
-        h('div', { class: 'tb-num' }, String(me.def.number)),
-        h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, me.def.first), h('div', { class: 'tb-name' }, me.def.last), h('div', { class: 'tb-meta' }, `${me.team.city} ${me.team.name} · ${me.def.pos} · ${me.def.height.toFixed(2)} M`)),
-        h('img', { src: teamLogoDataUrl(me.team, 192), alt: '' }),
-      ),
-      h('div', { class: 'tb-stats' }, stats, field),
+    f.el.style.setProperty('--a2', teamAccent(me.team));
+    f.el.style.setProperty('--b2', '#cfd8ff');
+    fx.setPalette([teamAccent(me.team), '#ffffff']);
+    mine.el.setAttribute('style', teamVars(me.team));
+    mine.fill(
+      dir,
+      h('div', { class: 'mu-num' }, String(me.def.number)),
+      h('div', { class: 'mu-id' }, h('div', { class: 'mu-city' }, me.def.first), h('div', { class: `mu-name${nameSize(me.def.last)}` }, me.def.last), h('div', { class: 'mu-sub' }, `${me.def.ratings[key]} ${info.label}`)),
+      h('div', { class: 'mu-ovr' }, h('b', {}, String(me.def.ratings[key])), h('span', {}, info.label)),
     );
+    mine.cap.innerHTML = '';
+    mine.cap.append(h('b', {}, logoImg(me.team, 40)), h('div', {}, h('span', {}, `${me.team.city} ${me.team.name}`), h('i', {}, `${me.def.pos} · ${me.def.height.toFixed(2)} M · ${me.def.ratings.ovr} OVR`)));
+    mine.chips.innerHTML = '';
+    for (const e of list) {
+      const b = h('button', { class: `mu-crest num${e === me ? ' on' : ''}`, title: `${e.def.name} · ${e.team.name} · ${e.def.ratings[key]}`, style: `${teamVars(e.team)};--ca:${teamAccent(e.team)}` }, String(e.def.number));
+      b.onclick = () => pick(e, 0);
+      mine.chips.append(b);
+    }
+    field.fill(0, h('div', { class: 'mu-id' }, h('div', { class: 'mu-city' }, 'THREE LEAGUE STARS'), h('div', { class: 'mu-name long' }, 'TO BEAT'), h('div', { class: 'mu-sub' }, `BEST ${best(key)}`)), h('div', { class: 'mu-ovr' }, h('b', {}, String(best(key))), h('span', {}, 'BEST')));
+    field.cap.innerHTML = '';
+    for (const b of bots) field.cap.append(h('div', { class: 'mu-rival', style: teamVars(b.team) }, h('em', {}, String(b.def.number)), h('span', {}, b.def.name), h('i', {}, b.team.abbr), h('b', {}, String(b.def.ratings[key]))));
+    mid.innerHTML = '';
+    mid.append(
+      h('div', { class: 'mu-title' }, h('span', {}, 'YOU AGAINST THE FIELD')),
+      duel([[info.label, me.def.ratings[key], best(key)], ...info.also.map(([k, label]): [string, number, number] => [label, me.def.ratings[k], best(k)]), ['OVERALL', me.def.ratings.ovr, best('ovr')]], me.team, '#ffffff'),
+      preview,
+      betBox,
+    );
+    priced = '';
+    refresh();
+  };
+  const pick = (e: Entrant, dir: number) => {
+    if (e === me) return;
+    me = e;
+    show(dir);
+    teamPop(mine.plate, e.team);
   };
   enter.onclick = async () => {
     const e = me;
@@ -162,13 +177,17 @@ function playerStep(app: App, contest: ContestId): Screen {
     const round = await placeRound(enter, { mode: 'allstar', label: `All-Star · ${info.name} · ${e.def.name}`, stake: stake.stake, line: lineOf(e), context: { contest, player: e.def.id } });
     if (round) runContest(app, round, contest, e, bots);
   };
-  f.body.append(h('div', { class: 'pick-prompt' }, h('b', {}, 'CHOOSE YOUR PLAYER'), h('span', {}, `Every team sends its best. A stronger ${info.label.toLowerCase()} rating is likelier to win and pays less; the field is on the right.`)), grid, h('div', { class: 'panel gold bet-box' }, stake.el));
-  f.stage.append(stage);
-  f.foot.append(enter);
-  show();
-  renderCards();
-  refresh();
-  return { el: f.el, update: refresh };
+  f.body.append(h('div', { class: 'mu-body' }, mine.el, mid, field.el));
+  f.foot.append(h('div', { class: 'mu-hint' }, 'ARROWS OR SWIPE TO CHANGE PLAYER · A STRONGER PLAYER IS LIKELIER TO WIN AND PAYS LESS'), enter);
+  show(0);
+  return {
+    el: f.el,
+    update() {
+      refresh();
+      const sh = shoulders();
+      if (sh.a || sh.b) step(sh.a || sh.b);
+    },
+  };
 }
 
 function pickBots(contest: ContestId, exclude: TeamDef, seed: string): { def: PlayerDef; team: TeamDef }[] {

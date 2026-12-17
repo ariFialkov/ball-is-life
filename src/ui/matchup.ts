@@ -12,11 +12,72 @@ import { fx } from './fx.ts';
  * line-ups compared in the middle.
  */
 
+/** One side of a matchup screen: a tag, a plate between two arrows, room for the 3D player, a caption and a row of chips. */
+export interface SideFrame {
+  el: HTMLElement;
+  plate: HTMLElement;
+  cap: HTMLElement;
+  chips: HTMLElement;
+  /** Fills the plate; `dir` slides it in from the right (1) or the left (-1). */
+  fill(dir: number, ...children: (string | Node)[]): void;
+  /** Marks the side the keyboard or the controller is on. */
+  focus(on: boolean): void;
+}
+
+/**
+ * The frame of one side. With `onStep` it is a carousel: the arrows, a swipe across the side, and
+ * (where the menus' own focus is in use) left and right on the plate all ask for the next (1) or
+ * the previous (-1) entry. Without it the side only shows something.
+ */
+export function sideFrame(o: { side: 'a' | 'b'; tag: string; onStep?: (d: number) => void; first?: boolean }): SideFrame {
+  const plate = h('div', { class: 'mu-plate', ...(o.onStep ? { 'data-nav': '', 'data-nav-step': '', ...(o.first ? { 'data-nav-default': '' } : {}) } : {}) });
+  const cap = h('div', { class: 'mu-cap' });
+  const chips = h('div', { class: 'mu-crests', 'data-nav-skip': '' });
+  const step = o.onStep;
+  const btn = (d: number) => {
+    const b = h('button', { class: `mu-arrow ${d < 0 ? 'prev' : 'next'}`, 'aria-label': d < 0 ? 'Previous' : 'Next', 'data-nav-skip': '' }, arrow(d < 0 ? 'left' : 'right'));
+    b.onclick = () => step?.(d);
+    return b;
+  };
+  const el = h('div', { class: `mu-side ${o.side}${step ? '' : ' still'}` }, h('div', { class: 'mu-tag' }, o.tag), h('div', { class: 'mu-pick' }, ...(step ? [btn(-1), plate, btn(1)] : [plate])), h('div', { class: 'mu-gap' }), cap, chips);
+  if (step) {
+    plate.addEventListener('navstep', (e) => step((e as CustomEvent<number>).detail));
+    // A swipe across the side turns the carousel, the way the arrows do.
+    let downX: number | null = null;
+    el.addEventListener('pointerdown', (e) => {
+      downX = (e.target as HTMLElement).closest('button, input, .mu-crest') ? null : e.clientX;
+    });
+    el.addEventListener('pointerup', (e) => {
+      if (downX === null) return;
+      const dx = e.clientX - downX;
+      downX = null;
+      if (Math.abs(dx) > 36) step(dx < 0 ? 1 : -1);
+    });
+    el.addEventListener('pointercancel', () => (downX = null));
+  }
+  return {
+    el,
+    plate,
+    cap,
+    chips,
+    fill(dir, ...children) {
+      plate.classList.remove('from-r', 'from-l');
+      plate.innerHTML = '';
+      plate.append(...children);
+      // Restart the slide.
+      void plate.offsetWidth;
+      if (dir) plate.classList.add(dir > 0 ? 'from-r' : 'from-l');
+    },
+    focus(on) {
+      el.classList.toggle('kb', on);
+    },
+  };
+}
+
 export interface SidePicker {
   el: HTMLElement;
   /** Shows a team; `dir` is the way it came in (-1 from the left, 1 from the right, 0 for no slide). */
   set(team: TeamDef, dir?: number): void;
-  /** Marks the side the keyboard or the controller is on. */
   focus(on: boolean): void;
 }
 
@@ -25,51 +86,45 @@ export interface SidePicker {
  * team outright (the crest row).
  */
 export function sidePicker(o: { side: 'a' | 'b'; tag: string; onStep: (d: number) => void; onPick: (t: TeamDef) => void; disabled?: () => TeamDef | null }): SidePicker {
-  const plate = h('div', { class: 'mu-plate' });
-  const cap = h('div', { class: 'mu-cap' });
-  const crests = h('div', { class: 'mu-crests' });
-  const btn = (d: number) => {
-    const b = h('button', { class: `mu-arrow ${d < 0 ? 'prev' : 'next'}`, 'aria-label': d < 0 ? 'Previous team' : 'Next team' }, arrow(d < 0 ? 'left' : 'right'));
-    b.onclick = () => o.onStep(d);
-    return b;
-  };
-  const el = h('div', { class: `mu-side ${o.side}` }, h('div', { class: 'mu-tag' }, o.tag), h('div', { class: 'mu-pick' }, btn(-1), plate, btn(1)), h('div', { class: 'mu-gap' }), cap, crests);
-  // A swipe across the side changes the team, the way the arrows do.
-  let downX: number | null = null;
-  el.addEventListener('pointerdown', (e) => {
-    downX = (e.target as HTMLElement).closest('button, .mu-crest') ? null : e.clientX;
-  });
-  el.addEventListener('pointerup', (e) => {
-    if (downX === null) return;
-    const dx = e.clientX - downX;
-    downX = null;
-    if (Math.abs(dx) > 36) o.onStep(dx < 0 ? 1 : -1);
-  });
-  el.addEventListener('pointercancel', () => (downX = null));
+  const f = sideFrame(o);
   return {
-    el,
+    el: f.el,
     set(team, dir = 0) {
-      el.setAttribute('style', teamVars(team));
+      f.el.setAttribute('style', teamVars(team));
       const c = captainOf(team);
-      plate.className = `mu-plate${dir ? (dir > 0 ? ' from-r' : ' from-l') : ''}`;
-      plate.innerHTML = '';
-      plate.append(h('img', { src: teamLogoDataUrl(team, 192), alt: '' }), h('div', { class: 'mu-id' }, h('div', { class: 'mu-city' }, team.city), h('div', { class: `mu-name${team.name.length > 8 ? ' xl' : team.name.length > 6 ? ' long' : ''}` }, team.name), h('div', { class: 'mu-sub' }, `${team.ovr} OVR`)), h('div', { class: 'mu-ovr' }, h('b', {}, String(team.ovr)), h('span', {}, 'OVR')));
-      // Restart the slide.
-      void plate.offsetWidth;
-      cap.innerHTML = '';
-      cap.append(h('b', {}, String(c.number)), h('div', {}, h('span', {}, c.name), h('i', {}, `CAPTAIN · ${c.pos} · ${c.ratings.ovr} OVR`)));
-      crests.innerHTML = '';
+      f.fill(
+        dir,
+        h('img', { src: teamLogoDataUrl(team, 192), alt: '' }),
+        h('div', { class: 'mu-id' }, h('div', { class: 'mu-city' }, team.city), h('div', { class: `mu-name${team.name.length > 8 ? ' xl' : team.name.length > 6 ? ' long' : ''}` }, team.name), h('div', { class: 'mu-sub' }, `${team.ovr} OVR`)),
+        h('div', { class: 'mu-ovr' }, h('b', {}, String(team.ovr)), h('span', {}, 'OVR')),
+      );
+      f.cap.innerHTML = '';
+      f.cap.append(h('b', {}, String(c.number)), h('div', {}, h('span', {}, c.name), h('i', {}, `CAPTAIN · ${c.pos} · ${c.ratings.ovr} OVR`)));
+      f.chips.innerHTML = '';
       const off = o.disabled?.() ?? null;
       for (const t of TEAMS) {
         const b = h('button', { class: `mu-crest${t === team ? ' on' : ''}`, title: `${t.city} ${t.name}`, style: `--ca:${teamAccent(t)}`, ...(t === off ? { disabled: '' } : {}) }, h('img', { src: teamLogoDataUrl(t, 64), alt: t.name }));
         b.onclick = () => o.onPick(t);
-        crests.append(b);
+        f.chips.append(b);
       }
     },
-    focus(on) {
-      el.classList.toggle('kb', on);
-    },
+    focus: f.focus,
   };
+}
+
+/** How long a name is, as the plate's type size: long names are set smaller. */
+export function nameSize(name: string): string {
+  return name.length > 8 ? ' xl' : name.length > 6 ? ' long' : '';
+}
+
+/** Two sets of numbers as bars growing out from the middle: `rows` are [label, left, right]. */
+export function duel(rows: [string, number, number][], left: TeamDef, rightColor: string): HTMLElement {
+  const el = h('div', { class: 'mu-duel' });
+  const w = (v: number) => `${Math.max(6, Math.min(100, ((v - 50) / 49) * 100))}%`;
+  for (const [label, a, b] of rows) {
+    el.append(h('div', { class: 'mu-stat' }, h('b', { class: a >= b ? 'up' : '' }, String(a)), h('i', { class: 'l', style: teamVars(left) }, h('u', { style: `width:${w(a)}` })), h('span', {}, label), h('i', { class: 'r', style: `--ta:${rightColor}` }, h('u', { style: `width:${w(b)}` })), h('b', { class: b >= a ? 'up' : '' }, String(b))));
+  }
+  return el;
 }
 
 /** The next team round the league from `from`, skipping `skip` (the other side's team). */
