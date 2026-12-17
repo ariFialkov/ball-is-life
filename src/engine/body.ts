@@ -26,6 +26,44 @@ export const SKELETON_BONES = [
 ] as const;
 export type SkeletonBone = (typeof SKELETON_BONES)[number];
 
+/**
+ * Helper bones for a modelled body (see models/playerModels.ts): they are not posed, they follow
+ * the main bones every frame (Character.followHelpers) and share out a joint's bend or twist so
+ * the mesh does not pinch. They come after the main bones in the skeleton, in this order.
+ */
+export const HELPER_BONES = ['lShoulderHalf', 'rShoulderHalf', 'lClavicle', 'rClavicle', 'lElbowHalf', 'rElbowHalf', 'lKneeHalf', 'rKneeHalf', 'lForearm1', 'lForearm2', 'rForearm1', 'rForearm2'] as const;
+export type HelperBone = (typeof HELPER_BONES)[number];
+export type RigBone = SkeletonBone | HelperBone;
+export const RIG_BONES: readonly RigBone[] = [...SKELETON_BONES, ...HELPER_BONES];
+
+const HELPER_PARENT: Record<HelperBone, SkeletonBone> = {
+  lShoulderHalf: 'chest',
+  rShoulderHalf: 'chest',
+  lClavicle: 'chest',
+  rClavicle: 'chest',
+  lElbowHalf: 'lShoulder',
+  rElbowHalf: 'rShoulder',
+  lKneeHalf: 'lHip',
+  rKneeHalf: 'rHip',
+  lForearm1: 'lElbow',
+  lForearm2: 'lElbow',
+  rForearm1: 'rElbow',
+  rForearm2: 'rElbow',
+};
+
+/** Where every bone sits at rest, in units of the player's height. */
+export type RigRest = Record<RigBone, [number, number, number]>;
+
+export interface BodyOptions {
+  /** Rest positions that replace the built-in proportions (a modelled body brings its own). */
+  rig?: Partial<RigRest>;
+  /** Only the skeleton: no procedural meshes or kit textures (the body is a model). */
+  skeletonOnly?: boolean;
+}
+
+/** The centre of the head, in units of height: where a modelled head is seated. */
+export const HEAD_CENTRE: [number, number, number] = [0, 0.94, 0.004];
+
 const BI = Object.fromEntries(SKELETON_BONES.map((b, i) => [b, i])) as Record<SkeletonBone, number>;
 
 const PARENT: Record<SkeletonBone, SkeletonBone | null> = {
@@ -53,6 +91,9 @@ const HAIR = ['#111111', '#2a1a0a', '#4a2f1a', '#151515'];
 
 export interface BuiltBody {
   bones: Record<SkeletonBone, THREE.Bone>;
+  helpers: Record<HelperBone, THREE.Bone>;
+  /** The player's skin tone. */
+  skin: THREE.Color;
   skeleton: THREE.Skeleton;
   meshes: THREE.SkinnedMesh[];
   textures: THREE.Texture[];
@@ -82,7 +123,7 @@ const shortsLegBlend = (y: number) => smoothstep(0.47, 0.36, y);
  * the jersey (painted canvas with cut-out neckline/armholes) and the shorts.
  * All geometry is generated in height-normalised units and scaled by `h`.
  */
-export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: boolean): BuiltBody {
+export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: boolean, opts: BodyOptions = {}): BuiltBody {
   const h = def.height;
   const bulk = bulkFor(def.pos);
   const limbBulk = 1 + (bulk - 1) * 1.2;
@@ -95,7 +136,7 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
   // ---------------------------------------------------------------- skeleton
   const sx = J.shoulderX * bulk;
   const hx = J.hipX * hipBulk;
-  const rest: Record<SkeletonBone, [number, number, number]> = {
+  const rest: RigRest = {
     hips: [0, J.hips, 0],
     spine: [0, J.spine, 0],
     chest: [0, J.chest, 0],
@@ -113,17 +154,35 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
     rHip: [hx, J.hipY, 0],
     rKnee: [hx, J.kneeY, 0],
     rAnkle: [hx, J.ankleY, 0],
+    lShoulderHalf: [-sx, J.shoulderY, 0],
+    rShoulderHalf: [sx, J.shoulderY, 0],
+    lClavicle: [-0.018 * bulk, J.shoulderY - 0.01, 0.02],
+    rClavicle: [0.018 * bulk, J.shoulderY - 0.01, 0.02],
+    lElbowHalf: [-sx, J.elbowY, 0],
+    rElbowHalf: [sx, J.elbowY, 0],
+    lKneeHalf: [-hx, J.kneeY, 0],
+    rKneeHalf: [hx, J.kneeY, 0],
+    lForearm1: [-sx, J.elbowY + (J.wristY - J.elbowY) / 3, 0],
+    lForearm2: [-sx, J.elbowY + ((J.wristY - J.elbowY) * 2) / 3, 0],
+    rForearm1: [sx, J.elbowY + (J.wristY - J.elbowY) / 3, 0],
+    rForearm2: [sx, J.elbowY + ((J.wristY - J.elbowY) * 2) / 3, 0],
   };
-  const bones = {} as Record<SkeletonBone, THREE.Bone>;
-  for (const name of SKELETON_BONES) {
+  if (opts.rig) for (const [name, at] of Object.entries(opts.rig)) if (at && name in rest) rest[name as RigBone] = at;
+  const all = {} as Record<RigBone, THREE.Bone>;
+  for (const name of RIG_BONES) {
     const b = new THREE.Bone();
     b.name = name;
-    const p = PARENT[name];
+    const p = name in PARENT ? PARENT[name as SkeletonBone] : HELPER_PARENT[name as HelperBone];
     const r = rest[name];
     const pr = p ? rest[p] : [0, 0, 0];
     b.position.set((r[0] - pr[0]) * h, (r[1] - pr[1]) * h, (r[2] - pr[2]) * h);
-    if (p) bones[p].add(b);
-    bones[name] = b;
+    if (p) all[p].add(b);
+    all[name] = b;
+  }
+  const bones = all as Record<SkeletonBone, THREE.Bone>;
+  const helpers = all as unknown as Record<HelperBone, THREE.Bone>;
+  if (opts.skeletonOnly) {
+    return { bones, helpers, skin: col(SKIN_TONES[def.skin % SKIN_TONES.length]), skeleton: new THREE.Skeleton(RIG_BONES.map((b) => all[b])), meshes: [], textures: [], materials: [], repaint: () => undefined };
   }
 
   // ---------------------------------------------------------------- colours
@@ -253,7 +312,7 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
   );
 
   // Head with jaw, cheeks and a rounder skull.
-  const HC: [number, number, number] = [0, 0.94, 0.004];
+  const HC = HEAD_CENTRE;
   const HR: [number, number, number] = [0.054, 0.066, 0.06];
   const xf = (yr: number) => (yr < 0 ? 1 - 0.28 * Math.pow(-yr, 1.4) : 1);
   const zf = (yr: number, front: boolean) => (yr < 0 ? (front ? 1 - 0.06 * -yr : 1 - 0.32 * -yr) : front ? 1 : 1.04);
@@ -679,7 +738,7 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
   const holder = new THREE.Group();
   holder.add(bones.hips);
   holder.updateMatrixWorld(true);
-  const skeleton = new THREE.Skeleton(SKELETON_BONES.map((b) => bones[b]));
+  const skeleton = new THREE.Skeleton(RIG_BONES.map((b) => all[b]));
   const meshes: THREE.SkinnedMesh[] = [];
   for (const [b, m, name] of [
     [body, bodyMat, 'body'],
@@ -702,6 +761,8 @@ export function buildBody(def: PlayerDef, kit: Kit, team: TeamDef, lowDetail: bo
 
   return {
     bones,
+    helpers,
+    skin,
     skeleton,
     meshes,
     textures: [jerseyTex, shortsTex],

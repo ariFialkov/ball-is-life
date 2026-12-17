@@ -111,6 +111,7 @@ export class ReplayRecorder {
         bone.rotation.set(f[i], f[i + 1], f[i + 2]);
         i += 3;
       }
+      r.char.syncHelpers();
     }
     this.match.ball.showAt(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4]);
   }

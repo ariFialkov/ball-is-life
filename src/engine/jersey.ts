@@ -545,6 +545,40 @@ export function paintJersey(team: TeamDef, kit: Kit, def: PlayerDef, bulk: numbe
 }
 
 // ------------------------------------------------------------------ shorts
+/** The part of the body the lettering sheet covers on a modelled player: half its width, and from where to where (units of height). */
+export const DECAL_BOX = { x: 0.13, y0: 0.58, y1: 0.84 };
+
+/**
+ * The lettering for a modelled body: a clear sheet with the front (team name and number) on its
+ * left half and the back (surname and number) on its right, which the body's shader lays over the
+ * chest and the back. `jersey` is the colour it will sit on.
+ */
+export function paintKitDecal(team: TeamDef, kit: Kit, def: PlayerDef, jersey: string, size = 1024, target?: HTMLCanvasElement): HTMLCanvasElement {
+  const canvas = target ?? document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size / 2;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const kY = canvas.height / (DECAL_BOX.y1 - DECAL_BOX.y0);
+  const py = (y: number) => (DECAL_BOX.y1 - y) * kY;
+  const { primary, secondary, accent } = team.colors;
+  const fill = contrast(kit.number, jersey) > 2.2 ? kit.number : bestContrast([jersey], [kit.number, secondary, accent, primary, '#ffffff', '#111111']);
+  const st: TextStyle = { fill, outline: bestContrast([fill, jersey], [kit.trim, secondary, accent, primary, '#111111', '#ffffff']), shadow: tone(jersey, 0.35), italic: team.style === 'pace' };
+  const front = size / 4;
+  const back = (3 * size) / 4;
+  drawText(ctx, team.name.toUpperCase(), front, py(0.733), 0.028 * kY, 1, 0.15 * kY, st, 0.007 * kY, 0.16);
+  {
+    const cap = 0.072 * kY;
+    drawText(ctx, String(def.number), front, py(0.655) + cap / 2, cap, 1, 0.14 * kY, st, 0, 0.16);
+  }
+  drawText(ctx, def.last.toUpperCase().slice(0, 12), back, py(0.765), 0.021 * kY, 1, 0.17 * kY, { ...st, italic: false }, 0.004 * kY, 0.12);
+  {
+    const cap = 0.086 * kY;
+    drawText(ctx, String(def.number), back, py(0.672) + cap / 2, cap, 1, 0.16 * kY, st, 0, 0.15);
+  }
+  return canvas;
+}
+
 export function paintShorts(team: TeamDef, kit: Kit, bulk: number, W: number, H: number, target?: HTMLCanvasElement): HTMLCanvasElement {
   const c = target ?? document.createElement('canvas');
   c.width = W;

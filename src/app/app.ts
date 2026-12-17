@@ -11,6 +11,7 @@ import { audio } from '../engine/audio.ts';
 import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
+import { preloadPlayerModels } from '../engine/models/playerModels.ts';
 
 export interface Screen {
   el: HTMLElement;
@@ -285,6 +286,8 @@ export class App {
   private reel: Match | null = null;
   private showcase: Showcase;
   private mode: 'reel' | 'showcase' | 'game' | 'none' = 'none';
+  private modelsSettled = false;
+  private reelWaiting = false;
   readonly debug = new URLSearchParams(location.search).has('debug');
   /** Test hooks: ?speed=N runs N sim steps per frame, ?autopilot=ai|stall drives the controlled player. */
   readonly timeScale = Math.max(1, Math.min(40, Number(new URLSearchParams(location.search).get('speed') ?? 1) || 1));
@@ -305,6 +308,12 @@ export class App {
     const unlock = () => audio.unlock();
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
+    // The player models load in the background; the highlight reel waits for them (or for word that
+    // they are not coming) so its players are not drawn the old way.
+    void preloadPlayerModels(this.mobile).then(() => {
+      this.modelsSettled = true;
+      if (this.reelWaiting && this.current?.keepReel) this.startReel();
+    });
     this.renderer.onFrame = (dt, t) => this.frame(dt, t);
     this.renderer.start();
   }
@@ -338,6 +347,8 @@ export class App {
   /** Background highlight reel: two random teams, all bots, cinematic camera, CSS film filter. */
   startReel() {
     if (this.mode === 'reel') return;
+    this.reelWaiting = !this.modelsSettled;
+    if (this.reelWaiting) return;
     // Layout tests: no background match.
     if (new URLSearchParams(location.search).has('noreel')) return;
     this.stopScene();

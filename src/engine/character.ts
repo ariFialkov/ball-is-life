@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
 import { buildBody, type BuiltBody, type SkeletonBone } from './body.ts';
+import { bodyRig, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
 import { J, TORSO_N, armholeDistance, bulkFor, jerseyProfile } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
 import { dribbleAt, dribbleTiming, type DribbleParams, type DribbleTiming } from './dribble.ts';
@@ -330,6 +331,11 @@ export class Character {
   private current: Pose = emptyPose();
   private built: BuiltBody;
   private disposed = false;
+  /** The modelled body and head (absent while the models are not in memory: the built-in body is drawn). */
+  private modelBody: ModelBody | null = null;
+  private modelHead: ModelHead | null = null;
+  /** Where the shoulder and the collarbone sit at rest (the collarbone turns as the arm goes up and carries the shoulder with it). */
+  private girdleRest = { l: { sh: new THREE.Vector3(), cl: new THREE.Vector3() }, r: { sh: new THREE.Vector3(), cl: new THREE.Vector3() } };
   readonly meshes: THREE.Mesh[] = [];
   highlight: THREE.Mesh;
   shadowBlob: THREE.Mesh;
@@ -551,9 +557,15 @@ export class Character {
     this.bulk = bulkFor(def.pos);
     this.limbBulk = 1 + (this.bulk - 1) * 1.2;
     this.standHipY = J.hips * h;
-    this.built = buildBody(def, kit, teamById(kit.teamId), !!opts.lowDetail);
+    const team = teamById(kit.teamId);
+    const type = modelsReady() ? bodyTypeFor(def) : null;
+    this.built = buildBody(def, kit, team, !!opts.lowDetail, type ? { rig: bodyRig(type), skeletonOnly: true } : {});
     this.bones = this.built.bones;
     this.hips = this.bones.hips;
+    for (const e of ['l', 'r'] as const) {
+      this.girdleRest[e].sh.copy(this.bones[`${e}Shoulder`].position);
+      this.girdleRest[e].cl.copy(this.built.helpers[`${e}Clavicle`].position);
+    }
     // The spine undoes the pelvis's stride yaw about the vertical before it leans, so a forward-leaning
     // torso doesn't swing side to side with every step.
     this.bones.spine.rotation.order = 'YXZ';
@@ -565,6 +577,13 @@ export class Character {
       this.root.add(m);
       this.meshes.push(m);
     }
+    if (type) {
+      this.modelBody = buildModelBody(type, this.built.skeleton.bones, h, { team, kit, def }, this.built.skin);
+      this.root.add(this.modelBody.mesh);
+      this.meshes.push(this.modelBody.mesh);
+      this.modelHead = buildModelHead(def, this.built.skin, h);
+      if (this.modelHead) this.bones.head.add(this.modelHead.group);
+    }
     // Ball anchors sit in the palms and follow the wrists.
     this.rHand.position.set(0, -0.05 * h, 0.04 * h);
     this.lHand.position.set(0, -0.05 * h, 0.04 * h);
@@ -572,7 +591,9 @@ export class Character {
     this.bones.lWrist.add(this.lHand);
     // Kit lettering uses the web font; repaint once it has loaded.
     kitFontPromise()?.then(() => {
-      if (!this.disposed) this.built.repaint();
+      if (this.disposed) return;
+      this.built.repaint();
+      this.modelBody?.repaint();
     });
     // Selection ring under the controlled player.
     this.highlight = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }));
@@ -668,6 +689,7 @@ export class Character {
     this.current.hipsYaw += (target.hipsYaw - this.current.hipsYaw) * k;
     this.current.jump = target.jump;
     this.applyPose(this.current);
+    this.girdle();
     this.torsoStep(dt);
     this.groundFeet();
     this.dribbleStep(dt);
@@ -700,6 +722,54 @@ export class Character {
       const u = this.pocketW * this.pocketW * (3 - 2 * this.pocketW);
       this.palmBall(this.handedness > 0 ? 'r' : 'l', BALL_R * 0.97, this.hold.ball);
       if (u < 0.999) this.hold.ball.lerp(this.pocketFrom, 1 - u);
+    }
+    this.followHelpers();
+  }
+
+  /**
+   * The collarbones: they swing up and back as the arm is raised and carry the shoulder joint with
+   * them. Done before the hands are placed, so a reach starts from where the shoulder really is.
+   */
+  private girdle() {
+    for (const e of ['l', 'r'] as const) {
+      const cl = this.built.helpers[`${e}Clavicle`];
+      const sh = this.bones[`${e}Shoulder`];
+      const lift = Math.acos(Math.max(-1, Math.min(1, -_gd.set(0, -1, 0).applyQuaternion(sh.quaternion).y)));
+      const s = e === 'l' ? -1 : 1;
+      cl.rotation.set(0, s * CLAVICLE_BACK * smoothRange(110 * DEG, 160 * DEG, lift), s * CLAVICLE_UP * smoothRange(30 * DEG, 150 * DEG, lift));
+      const rest = this.girdleRest[e];
+      sh.position.copy(rest.sh).sub(rest.cl).applyQuaternion(cl.quaternion).add(cl.position);
+    }
+  }
+
+  /** Puts the shoulders and the helper bones where the bones' current rotations say (a replay sets rotations only). */
+  syncHelpers() {
+    for (const e of ['l', 'r'] as const) {
+      const rest = this.girdleRest[e];
+      const cl = this.built.helpers[`${e}Clavicle`];
+      this.bones[`${e}Shoulder`].position.copy(rest.sh).sub(rest.cl).applyQuaternion(cl.quaternion).add(cl.position);
+    }
+    this.followHelpers();
+  }
+
+  /**
+   * The helper bones of a modelled body, set from the pose's own: a bone at each shoulder, elbow
+   * and knee that turns half as far as the joint (the mesh round the joint follows it and does not
+   * pinch), and two along the forearm that share out the wrist's twist.
+   */
+  private followHelpers() {
+    const hb = this.built.helpers;
+    for (const e of ['l', 'r'] as const) {
+      const sh = this.bones[`${e}Shoulder`];
+      const half = hb[`${e}ShoulderHalf`];
+      half.position.copy(sh.position);
+      half.quaternion.identity().slerp(sh.quaternion, 0.5);
+      hb[`${e}ElbowHalf`].quaternion.identity().slerp(this.bones[`${e}Elbow`].quaternion, 0.5);
+      hb[`${e}KneeHalf`].quaternion.identity().slerp(this.bones[`${e}Knee`].quaternion, 0.5);
+      const w = this.bones[`${e}Wrist`].quaternion;
+      const twist = 2 * Math.atan2(w.y, w.w);
+      hb[`${e}Forearm1`].quaternion.setFromAxisAngle(_up, twist / 3);
+      hb[`${e}Forearm2`].quaternion.setFromAxisAngle(_up, (twist * 2) / 3);
     }
   }
 
@@ -2680,6 +2750,8 @@ export class Character {
     for (const m of this.built.materials) m.dispose();
     for (const t of this.built.textures) t.dispose();
     this.built.skeleton.dispose();
+    this.modelBody?.dispose();
+    this.modelHead?.dispose();
     this.highlight.geometry.dispose();
     (this.highlight.material as THREE.Material).dispose();
     this.shadowBlob.geometry.dispose();
@@ -2688,6 +2760,17 @@ export class Character {
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+const DEG = Math.PI / 180;
+/** How far a collarbone swings up and back at the top of the arm's reach. */
+const CLAVICLE_UP = 16 * DEG;
+const CLAVICLE_BACK = 10 * DEG;
+const _gd = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const smoothRange = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
 
 function blendPose(a: Pose, b: Pose, t: number): Pose {
   const out = emptyPose();
