@@ -1,4 +1,4 @@
-import type { Position } from '../data/teams.ts';
+import type { ArchetypeId, Position } from '../data/teams.ts';
 
 /** The game modes a Pick One round can be played in. */
 export type ModeId = 'quick' | 'playoffs' | 'allstar' | 'career';
@@ -85,6 +85,12 @@ export interface CareerSave {
   log: CareerGameLog[];
   /** Next game's share of the minutes (follows performance). */
   minutes: number;
+  /** The build chosen at creation (absent in saves made before the draft). */
+  archetype?: ArchetypeId;
+  number?: number;
+  /** Where the player went in the draft, and the overall he was built around. */
+  pick?: number;
+  ovr?: number;
 }
 
 export interface PlayoffSave {

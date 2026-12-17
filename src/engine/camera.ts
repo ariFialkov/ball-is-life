@@ -10,6 +10,8 @@ export class CameraRig {
   /** Targets for 'manual' mode (set every frame by the All-Star contests). */
   readonly manualPos = new THREE.Vector3(0, 4, 10);
   readonly manualLook = new THREE.Vector3(0, 1, 0);
+  /** How far back the showcase camera stands (a roster needs more room than one player). */
+  showcaseDist = 6.4;
   /** Smoothing rate for manual mode (higher = snappier). */
   manualRate = 3.5;
   private look = new THREE.Vector3(0, 1, 0);
@@ -54,10 +56,14 @@ export class CameraRig {
       case 'cinematic':
         this.updateCinematic(focus, dt, t);
         break;
-      case 'showcase':
-        this.targetPos.set(focus.x + Math.sin(t * 0.12) * 2.5, 1.7, 6.4 + Math.cos(t * 0.1) * 0.6);
-        this.targetLook.set(focus.x, 1.25, 0);
+      case 'showcase': {
+        // The subject sits to the right of a landscape screen, clear of the menu on the left.
+        const d = this.showcaseDist;
+        const shift = this.portrait ? 0 : d * 0.3;
+        this.targetPos.set(focus.x - shift + Math.sin(t * 0.12) * d * 0.1, 1.1 + d * 0.1, d + Math.cos(t * 0.1) * 0.4);
+        this.targetLook.set(focus.x - shift, 1.25, 0);
         break;
+      }
       case 'manual':
         this.targetPos.copy(this.manualPos);
         this.targetLook.copy(this.manualLook);

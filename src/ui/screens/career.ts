@@ -1,7 +1,10 @@
 import { App, h, type Screen } from '../../app/app.ts';
 import { store, type CareerGameLog, type CareerSave, type RoundRecord } from '../../app/store.ts';
-import { TEAMS, teamById, makeCareerPlayer, type Position, type TeamDef } from '../../data/teams.ts';
-import { ART, frame, logoImg, stakePanel, teamCard } from '../common.ts';
+import { ARCHETYPES, DRAFT_TEAM, TEAMS, teamAccent, teamById, makeCareerPlayer, type ArchetypeId, type PlayerDef, type Position, type TeamDef } from '../../data/teams.ts';
+import { teamLogoDataUrl } from '../../data/logos.ts';
+import { ART, arrow, frame, logoImg, ratingCell, stakePanel, teamTheme, teamVars } from '../common.ts';
+import { fx, stopwatch } from '../fx.ts';
+import { ordinal, prospectOvr, rookieMinutes, runDraft, type Draft } from '../../career/draft.ts';
 import { gameScreen } from './game.ts';
 import { resultsScreen } from './results.ts';
 import { menuScreen } from './menu.ts';
@@ -10,7 +13,7 @@ import { Rng } from '../../core/rng.ts';
 import { scriptForResult } from '../../core/script.ts';
 import { GRADES, gradeGame, nextMinutes } from '../../career/progress.ts';
 import { platform, type Round } from '../../platform/rollerz.ts';
-import { matchupChance } from '../../platform/lines.ts';
+import { formatOdds, matchupChance } from '../../platform/lines.ts';
 import { liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
 
 const GRADE_COLORS = ['#ff5c5c', '#ff9a3d', '#ffd166', '#9df22a', '#38ff7a', '#7dffff'];
@@ -67,84 +70,277 @@ function pct(m: number, a: number) {
   return a ? `${Math.round((m / a) * 100)}%` : '—';
 }
 
+/** The player a save describes (older saves have no build: they keep the ratings they always had). */
+function careerPlayer(save: CareerSave): PlayerDef {
+  return makeCareerPlayer(save.first, save.last, save.pos, { archetype: save.archetype, number: save.number, ovr: save.ovr });
+}
+
 // ---------------------------------------------------------------------------
 // Create a player
 
+interface Build {
+  first: string;
+  last: string;
+  pos: Position;
+  archetype: ArchetypeId;
+  number: number;
+}
+
+const RATING_CELLS: [keyof PlayerDef['ratings'], string][] = [
+  ['three', '3PT'], ['mid', 'MID'], ['inside', 'INSIDE'], ['dunk', 'DUNK'], ['speed', 'SPEED'],
+  ['handle', 'HANDLE'], ['pass', 'PASS'], ['def', 'DEF'], ['reb', 'REB'], ['block', 'BLOCK'],
+];
+
 function createScreen(app: App): Screen {
-  const f = frame({ title: 'MY CAREER', kicker: 'CREATE YOUR PLAYER', onBack: () => app.show(menuScreen(app)), split: true });
-  let team: TeamDef = teamById(store.data.favTeam);
-  let pos: Position = 'PG';
-  app.showTeam(team);
-  const first = h('input', { type: 'text', placeholder: 'First name', maxlength: '14', value: store.data.playerFirst ?? '', autocomplete: 'off' }) as HTMLInputElement;
-  const last = h('input', { type: 'text', placeholder: 'Last name', maxlength: '16', value: store.data.playerLast ?? '', autocomplete: 'off' }) as HTMLInputElement;
-  const hint = h('div', { class: 'muted desc', style: 'font-size:12px' }, 'Both names are required: they go on your jersey, the box score and every call.');
+  const f = frame({ title: 'MYCAREER', kicker: 'BUILD YOUR ROOKIE', onBack: () => app.show(menuScreen(app)), split: true, cls: 'pick create' });
+  f.setSteps(['YOUR ROOKIE', 'DRAFT NIGHT', 'LOCKER ROOM'], 0);
+  teamTheme(f.el, DRAFT_TEAM);
+  const b: Build = { first: store.data.playerFirst ?? '', last: store.data.playerLast ?? '', pos: 'PG', archetype: 'sharpshooter', number: 27 };
+  const first = h('input', { type: 'text', placeholder: 'First name', maxlength: '14', value: b.first, autocomplete: 'off' }) as HTMLInputElement;
+  const last = h('input', { type: 'text', placeholder: 'Last name', maxlength: '16', value: b.last, autocomplete: 'off' }) as HTMLInputElement;
   const posRow = h('div', { class: 'toggle' });
-  const renderPos = () => {
-    posRow.innerHTML = '';
-    for (const p of ['PG', 'SG', 'SF', 'PF', 'C'] as Position[]) {
-      const b = h('button', { class: `btn small${p === pos ? ' active' : ''}` }, p);
-      b.onclick = () => {
-        audio.click();
-        pos = p;
-        renderPos();
-      };
-      posRow.append(b);
-    }
-  };
-  renderPos();
-  const grid = h('div', { class: 'grid' });
-  const sign = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'SIGN ROOKIE CONTRACT');
+  const numEl = h('b', { class: 'num-val' }, String(b.number));
+  const archRow = h('div', { class: 'arch-grid' });
+  const stage = h('div', { class: 'team-banner' });
+  const go = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'ENTER THE DRAFT'), arrow());
   const valid = () => first.value.trim().length >= 1 && last.value.trim().length >= 2;
-  const refresh = () => {
-    (sign as HTMLButtonElement).disabled = !valid();
-    hint.style.color = valid() ? '' : '#ffd166';
+  const player = () => makeCareerPlayer(cap(first.value.trim()) || 'Your', cap(last.value.trim()) || 'Rookie', b.pos, { archetype: b.archetype, number: b.number, ovr: prospectOvr(6) });
+  let modelTimer = 0;
+  /** The 3D rookie follows the build, a moment after the typing stops. */
+  const model = (now = false) => {
+    clearTimeout(modelTimer);
+    modelTimer = window.setTimeout(() => f.el.isConnected && app.showPlayer(player(), DRAFT_TEAM), now ? 0 : 450);
   };
-  first.oninput = refresh;
-  last.oninput = refresh;
   const render = () => {
-    grid.innerHTML = '';
-    for (const t of TEAMS) {
-      const c = teamCard(t, t === team);
-      c.onclick = () => {
+    const p = player();
+    posRow.innerHTML = '';
+    for (const pos of ['PG', 'SG', 'SF', 'PF', 'C'] as Position[]) {
+      const btn = h('button', { class: `btn small${pos === b.pos ? ' active' : ''}` }, pos);
+      btn.onclick = () => {
         audio.click();
-        team = t;
-        store.data.favTeam = t.id;
-        store.save();
-        app.showTeam(t);
+        b.pos = pos;
+        render();
+        model(true);
+      };
+      posRow.append(btn);
+    }
+    archRow.innerHTML = '';
+    for (const a of ARCHETYPES) {
+      const up = Object.entries(a.boost).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => RATING_CELLS.find(([key]) => key === k)?.[1] ?? k.toUpperCase());
+      const card = h('div', { class: `arch-card${a.id === b.archetype ? ' selected' : ''}`, 'data-nav': '' }, h('em', {}, up[0]), h('b', {}, a.name), h('span', {}, a.line), h('i', {}, `+ ${up.join(' · ')}`));
+      card.onclick = () => {
+        audio.click();
+        b.archetype = a.id;
+        fx.burstAt(card);
         render();
       };
-      grid.append(c);
+      archRow.append(card);
     }
-    refresh();
+    numEl.textContent = String(b.number);
+    stage.innerHTML = '';
+    const row = (cells: typeof RATING_CELLS) => h('div', { class: 'tb-row' }, ...cells.map(([k, label]) => ratingCell(label, p.ratings[k])));
+    stage.append(
+      h(
+        'div',
+        { class: 'tb-top' },
+        h('div', { class: 'tb-num' }, String(b.number)),
+        h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, p.first), h('div', { class: 'tb-name' }, p.last), h('div', { class: 'tb-meta' }, `DRAFT PROSPECT · ${b.pos} · ${p.height.toFixed(2)} M · AGE 19`)),
+      ),
+      h('div', { class: 'tb-stats' }, row(RATING_CELLS.slice(0, 5)), row(RATING_CELLS.slice(5))),
+    );
+    (go as HTMLButtonElement).disabled = !valid();
   };
-  sign.onclick = () => {
+  const typed = () => {
+    render();
+    model();
+  };
+  first.oninput = typed;
+  last.oninput = typed;
+  const step = (d: number) => {
+    const btn = h('button', { class: 'btn small' }, d > 0 ? '+' : '−');
+    btn.onclick = () => {
+      audio.click();
+      b.number = (b.number + d + 100) % 100;
+      render();
+      model();
+    };
+    return btn;
+  };
+  go.onclick = () => {
     if (!valid()) return;
     audio.click();
-    const f = cap(first.value.trim());
-    const l = cap(last.value.trim());
-    store.data.playerFirst = f;
-    store.data.playerLast = l;
-    store.data.playerName = `${f} ${l}`;
-    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    const save: CareerSave = { id, playerName: `${f} ${l}`, first: f, last: l, pos, teamId: team.id, gamesPlayed: 0, log: [], minutes: 0.4 };
-    store.data.career = save;
-    store.save();
-    app.show(hubScreen(app, save));
+    b.first = cap(first.value.trim());
+    b.last = cap(last.value.trim());
+    store.data.playerFirst = b.first;
+    store.data.playerLast = b.last;
+    store.data.playerName = `${b.first} ${b.last}`;
+    app.show(draftScreen(app, b));
   };
   f.body.append(
-    h('div', { class: 'panel' }, h('h3', {}, 'YOUR PLAYER'), h('div', { class: 'row nowrap' }, h('div', { class: 'grow' }, first), h('div', { class: 'grow' }, last)), h('div', { class: 'row', style: 'margin-top:6px' }, posRow, hint)),
-    h('div', { class: 'title mid' }, 'CHOOSE YOUR TEAM'),
-    grid,
     h(
       'div',
-      { class: 'panel gold' },
-      h('h3', { class: 'opt' }, 'THE CAREER'),
-      h('div', { class: 'muted desc', style: 'font-size:var(--fs-s);margin-bottom:6px' }, 'Start on the bench, get subbed in for your moments. Stake each game from the locker room: a team win pays at that matchup\'s odds. Every game is graded on what you do, and good grades earn you minutes.'),
+      { class: 'panel create-id' },
+      h('h3', {}, 'YOUR ROOKIE'),
+      h('div', { class: 'row nowrap' }, h('div', { class: 'grow' }, first), h('div', { class: 'grow' }, last)),
+      h('div', { class: 'row create-row' }, h('label', {}, 'POSITION'), posRow, h('label', {}, 'NUMBER'), h('div', { class: 'num-step' }, step(-1), numEl, step(1))),
     ),
+    h('div', { class: 'pick-prompt' }, h('b', {}, 'CHOOSE YOUR GAME'), h('span', {}, 'What you are best at. You can still do the rest.')),
+    archRow,
+    h('div', { class: 'fine-print' }, 'Then it is draft night: one of the twelve teams calls your name. A team win pays your stake at that game\'s odds; your own play earns grades and minutes, never money.'),
   );
-  f.foot.append(sign);
+  f.stage.append(stage);
+  f.foot.append(go);
   render();
-  return { el: f.el };
+  model(true);
+  return { el: f.el, destroy: () => clearTimeout(modelTimer) };
+}
+
+// ---------------------------------------------------------------------------
+// Draft night
+
+/**
+ * What the pick means for the bets ahead, from the platform's own lines: a rookie's team is the
+ * underdog more often the earlier it picks, so a win pays more and comes less often. The return
+ * to the player is the same on every line; only the shape differs.
+ */
+function outlook(team: TeamDef): { odds: number; chance: number } | null {
+  const lines = TEAMS.filter((t) => t !== team).map((o) => platform.lineFor(matchupChance(team.ovr, o.ovr)));
+  const ok = lines.filter((l): l is NonNullable<typeof l> => !!l);
+  if (!ok.length) return null;
+  return { odds: ok.reduce((a, l) => a + l.odds, 0) / ok.length, chance: ok.reduce((a, l) => a + l.p, 0) / ok.length };
+}
+
+/**
+ * Draft night: the board fills pick by pick until a team calls the player's name. The save is
+ * written as the show starts, so a reload cannot draw again.
+ */
+function draftScreen(app: App, b: Build): Screen {
+  app.startReel();
+  fx.setPalette();
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const draft: Draft = runDraft(id, b);
+  const mine = draft.picks[draft.yours - 1];
+  const team = teamById(mine.teamId);
+  const save: CareerSave = { id, playerName: `${b.first} ${b.last}`, first: b.first, last: b.last, pos: b.pos, teamId: team.id, gamesPlayed: 0, log: [], minutes: rookieMinutes(draft.yours), archetype: b.archetype, number: b.number, pick: draft.yours, ovr: prospectOvr(draft.yours) };
+  store.data.career = save;
+  store.save();
+  const player = careerPlayer(save);
+
+  const f = frame({ title: 'DRAFT NIGHT', kicker: 'BALL IS LIFE LEAGUE · 2027 DRAFT · ROUND 1', onBack: null, split: true, cls: 'pick draft' });
+  f.setSteps(['YOUR ROOKIE', 'DRAFT NIGHT', 'LOCKER ROOM'], 1);
+  const rows = draft.picks.map((p) => {
+    const t = teamById(p.teamId);
+    return h('div', { class: `dr-row${p.you ? ' you' : ''}`, style: teamVars(t) }, h('b', { class: 'dr-pick' }, String(p.pick)), logoImg(t, 28), h('span', { class: 'dr-team' }, t.abbr), h('span', { class: 'dr-name' }, ''), h('i', { class: 'dr-pos' }, ''));
+  });
+  const board = h('div', { class: 'draft-board' }, h('div', { class: 'dr-head' }, h('span', {}, 'PICK'), h('span', {}, 'TEAM'), h('span', {}, 'SELECTION')), ...rows);
+  const podium = h('div', { class: 'team-banner podium' });
+  const sign = h('button', { class: 'btn primary', 'data-nav-default': '' }, h('span', {}, 'SKIP'));
+
+  const fill = (i: number) => {
+    const p = draft.picks[i];
+    rows[i].classList.remove('clock');
+    rows[i].classList.add('in');
+    rows[i].querySelector('.dr-name')!.textContent = `${p.first} ${p.last}`;
+    rows[i].querySelector('.dr-pos')!.textContent = `${p.pos} · ${p.you ? player.ratings.ovr : p.ovr}`;
+  };
+  const plate = (i: number, called: boolean) => {
+    const p = draft.picks[i];
+    const t = teamById(p.teamId);
+    podium.setAttribute('style', teamVars(t));
+    podium.innerHTML = '';
+    podium.append(
+      h(
+        'div',
+        { class: `tb-top call${called ? ' called' : ''}${p.you && called ? ' you' : ''}` },
+        h('div', { class: 'tb-num' }, h('small', {}, 'PICK'), String(p.pick)),
+        h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, called ? `WITH THE ${ordinal(p.pick)} PICK, THE ${t.name} SELECT` : `THE ${t.city} ${t.name}`), h('div', { class: 'tb-name' }, called ? `${p.first} ${p.last}` : 'ON THE CLOCK'), h('div', { class: 'tb-meta' }, called ? `${p.pos} · ${p.you ? player.ratings.ovr : p.ovr} OVR · ${t.city} ${t.name}` : `${t.ovr} OVR · ${t.arena.name}`)),
+        h('img', { src: teamLogoDataUrl(t, 192), alt: '' }),
+      ),
+    );
+  };
+  /** The player's own pick: the stage goes to his new colours and the numbers that follow from it. */
+  const called = () => {
+    plate(draft.yours - 1, true);
+    teamTheme(f.el, team);
+    app.showPlayer(player, team);
+    const o = outlook(team);
+    const cell = (label: string, value: string, cls = '') => h('div', { class: `rcell ${cls}` }, h('span', {}, label), h('b', {}, value));
+    podium.append(
+      h(
+        'div',
+        { class: 'tb-stats' },
+        h('div', { class: 'tb-row' }, cell('DRAFTED', `#${draft.yours}`), cell('ROOKIE OVR', String(player.ratings.ovr)), cell('MINUTES', `${Math.round(save.minutes * 100)}%`), cell('A WIN PAYS', o ? `~${formatOdds(o.odds)}` : '—', 'elite'), cell('WIN CHANCE', o ? `~${Math.round(o.chance * 100)}%` : '—')),
+        h('div', { class: 'outlook' }, draft.yours <= 4 ? 'A top pick on a rebuilding team: you play more, and your team is the underdog most nights, so its wins pay the most.' : draft.yours <= 8 ? 'A mid-round pick: steady minutes to earn, and a team that is in most games.' : 'A late pick on a contender: wins come more often and pay less, and the minutes have to be earned.'),
+      ),
+    );
+    f.el.classList.add('called');
+    fx.confetti([teamAccent(team), '#ffffff', team.colors.secondary]);
+    audio.cheer(1);
+  };
+
+  // The show: each pick is put on the clock, then called. The player's own pick takes its time.
+  let i = -1;
+  let phase: 'intro' | 'clock' | 'call' | 'rest' | 'done' = 'intro';
+  let t = 0;
+  const tick = stopwatch();
+  const finish = () => {
+    if (phase === 'done') return;
+    const wasCalled = phase === 'rest';
+    phase = 'done';
+    draft.picks.forEach((_, k) => fill(k));
+    if (!wasCalled) called();
+    sign.innerHTML = '';
+    sign.append(h('span', {}, 'SIGN YOUR ROOKIE CONTRACT'), arrow());
+  };
+  sign.onclick = () => {
+    audio.click();
+    if (phase !== 'done') finish();
+    else app.show(hubScreen(app, save));
+  };
+  podium.append(h('div', { class: 'draw-wait' }, h('b', {}, 'DRAFT NIGHT'), h('span', {}, 'Twelve teams. Twelve picks. One of them is yours.')));
+  f.body.append(board);
+  f.stage.append(podium);
+  f.foot.append(sign);
+  return {
+    el: f.el,
+    keepReel: true,
+    update() {
+      if (phase === 'done') return;
+      t += tick();
+      const you = i === draft.yours - 1;
+      if (phase === 'intro' && t > 1.4) {
+        phase = 'clock';
+        t = 0;
+        i = 0;
+        rows[0].classList.add('clock');
+        plate(0, false);
+        audio.click();
+      } else if (phase === 'clock' && t > (you ? 2.6 : 0.8)) {
+        phase = 'call';
+        t = 0;
+        fill(i);
+        if (you) called();
+        else {
+          plate(i, true);
+          fx.burstAt(rows[i], [teamAccent(teamById(draft.picks[i].teamId)), '#ffffff'], 12);
+          audio.click();
+        }
+      } else if (phase === 'call' && t > (you ? 1.6 : 0.9)) {
+        t = 0;
+        if (you) phase = 'rest';
+        else if (++i < draft.picks.length) {
+          phase = 'clock';
+          rows[i].classList.add('clock');
+          plate(i, false);
+        } else finish();
+      } else if (phase === 'rest' && t > 0.3) {
+        // After the player's name, the rest of the board fills in without stopping the show.
+        t = 0;
+        if (++i < draft.picks.length) fill(i);
+        else finish();
+      }
+    },
+  };
 }
 
 function cap(s: string) {
@@ -162,9 +358,10 @@ function opponentFor(save: CareerSave, gameIndex: number): TeamDef {
 
 function hubScreen(app: App, save: CareerSave): Screen {
   app.startReel();
-  const f = frame({ title: 'THE LOCKER ROOM', kicker: 'MY CAREER', onBack: () => app.show(menuScreen(app)) });
+  const f = frame({ title: 'THE LOCKER ROOM', kicker: 'MYCAREER', onBack: () => app.show(menuScreen(app)), cls: 'hub' });
   const team = teamById(save.teamId);
-  const player = makeCareerPlayer(save.first, save.last, save.pos);
+  teamTheme(f.el, team);
+  const player = careerPlayer(save);
   const played = save.log.filter((g) => !g.notes.includes('Settled after a reload'));
   const tot = played.reduce(
     (a, g) => ({ pts: a.pts + g.pts, ast: a.ast + g.ast, reb: a.reb + g.reb, stl: a.stl + g.stl, blk: a.blk + g.blk, fgm: a.fgm + g.fgm, fga: a.fga + g.fga, tpm: a.tpm + g.tpm, tpa: a.tpa + g.tpa }),
@@ -174,14 +371,14 @@ function hubScreen(app: App, save: CareerSave): Screen {
   const staked = save.log.reduce((a, g) => a + (g.stake ?? 0), 0);
   const won = save.log.reduce((a, g) => a + (g.paid ?? 0), 0);
   const jersey = h('div', { class: 'hub-jersey' });
-  jersey.innerHTML = ART.jersey(String(player.number), team.colors.primary);
+  jersey.innerHTML = ART.jersey(String(player.number), teamAccent(team));
   const card = h(
     'div',
     { class: 'panel hub-card', style: `--c:${team.colors.primary}` },
     h(
       'div',
       { class: 'row between nowrap' },
-      h('div', { class: 'row nowrap' }, logoImg(team, 64), jersey, h('div', {}, h('div', { class: 'kicker' }, `${team.city} ${team.name}`), h('div', { class: 'title big' }, fullName(save)), h('div', { class: 'muted', style: 'font-size:var(--fs-s)' }, `${save.pos} · ${player.height.toFixed(2)}m · ${player.ratings.ovr} OVR · AGE ${player.age + save.gamesPlayed} · GAME ${save.gamesPlayed + 1}`))),
+      h('div', { class: 'row nowrap' }, logoImg(team, 64), jersey, h('div', {}, h('div', { class: 'kicker' }, `${team.city} ${team.name}${save.pick ? ` · ${ordinal(save.pick)} PICK, 2027 DRAFT` : ''}`), h('div', { class: 'title big' }, fullName(save)), h('div', { class: 'muted', style: 'font-size:var(--fs-s)' }, `${save.pos} · ${player.height.toFixed(2)}m · ${player.ratings.ovr} OVR · AGE ${player.age + save.gamesPlayed} · GAME ${save.gamesPlayed + 1}`))),
       h(
         'div',
         { style: 'text-align:right' },
@@ -218,7 +415,7 @@ function hubScreen(app: App, save: CareerSave): Screen {
   const opp = opponentFor(save, save.gamesPlayed);
   const lineFor = () => platform.lineFor(matchupChance(team.ovr, opp.ovr));
   const stake = stakePanel({ label: `STAKE ON GAME ${save.gamesPlayed + 1} · ${team.abbr} vs ${opp.abbr}`, line: lineFor(), onChange: () => refresh() });
-  const play = h('button', { class: 'btn primary' }, `PLAY GAME ${save.gamesPlayed + 1} VS ${opp.abbr}`);
+  const play = h('button', { class: 'btn primary' }, h('span', {}, `PLAY GAME ${save.gamesPlayed + 1} VS ${opp.abbr}`));
   let priced = '';
   const refresh = () => {
     const key = `${platform.state}:${platform.balance}`;
@@ -259,7 +456,7 @@ function hubScreen(app: App, save: CareerSave): Screen {
 // A game
 
 function playCareerGame(app: App, save: CareerSave, team: TeamDef, opp: TeamDef, index: number, round: Round) {
-  const player = makeCareerPlayer(save.first, save.last, save.pos);
+  const player = careerPlayer(save);
   const qlen = store.data.settings.quarterLength;
   app.show(
     gameScreen(app, {
