@@ -1,5 +1,5 @@
 /* Ball is Life service worker: app-shell precache + runtime caching so the PWA works offline. */
-const VERSION = 'bil-v5';
+const VERSION = 'bil-v6';
 const SHELL = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -40,6 +40,8 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
+  // Video is fetched in byte ranges, which the cache cannot answer: leave it to the network.
+  if (req.headers.has('range') || url.pathname.endsWith('.mp4')) return;
   // Same-origin assets and fonts: stale-while-revalidate.
   const cacheable = url.origin === location.origin || url.hostname.endsWith('gstatic.com') || url.hostname.endsWith('googleapis.com');
   if (!cacheable) return;

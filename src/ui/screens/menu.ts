@@ -36,7 +36,7 @@ export function menuScreen(app: App): Screen {
     {
       id: 'career',
       name: 'MyCareer',
-      sub: career ? `Continue · ${career.last}` : 'Rookie to legend',
+      sub: career ? `Continue · ${career.last}` : 'Draft night',
       desc: career ? 'Back to the locker room: your next game is waiting.' : 'Build a rookie, hear your name called on draft night and earn your minutes.',
       go: career ? 'CONTINUE' : 'ENTER THE DRAFT',
       open: () => app.show(careerScreen(app)),

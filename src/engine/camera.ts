@@ -61,7 +61,8 @@ export class CameraRig {
         const d = this.showcaseDist;
         const shift = this.portrait ? 0 : d * 0.3;
         this.targetPos.set(focus.x - shift + Math.sin(t * 0.12) * d * 0.1, 1.1 + d * 0.1, d + Math.cos(t * 0.1) * 0.4);
-        this.targetLook.set(focus.x - shift, 1.25, 0);
+        // On a portrait screen the menu has the top half: look above the subject so it sits in the lower one.
+        this.targetLook.set(focus.x - shift, this.portrait ? 1.25 + d * 0.26 : 1.25, 0);
         break;
       }
       case 'manual':

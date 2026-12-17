@@ -9,10 +9,22 @@ A 3D basketball betting game in the style of the modern NBA 2K menus and gamepla
 Ball Is Life 27 is dressed like a sports network broadcast. The 27 nods to the yearly-release
 series and to rosters that keep getting updated.
 
-- **Menus**: bright, logo-led and fitted to the screen. Every screen has a header, a body and an
-  action bar sized to the viewport, so nothing scrolls on desktop or on phones in either
-  orientation. Team pickers are compact logo grids beside the 3D roster. Long lists, such as the
-  career game log and the round history, scroll inside their own panel.
+- **Menus**: red against blue on near-black, heavy italic type on hard-edged slanted slabs, and a
+  team's own colours wherever a screen is about that team (its accents, its glow, the sparks
+  drifting up the screen). Every screen is fitted to the viewport: a header, a body and an action
+  bar, so nothing scrolls on desktop or on phones in either orientation.
+  - **Main menu**: four big picture tiles (Quick Game, MyCareer, Playoffs, All-Star) over the
+    highlight reel, which plays behind a red and blue filter. The tile under the pointer or the
+    controller's focus opens up and plays its loop; the others close and hold still. Left alone,
+    the menu shows the modes off in turn. The loops are recorded from the game itself (see
+    `tools/menu-video`).
+  - **Team pick** (Quick Game, Playoffs): a grid of crests on team colours beside the 3D roster,
+    with the team's name plate above it and its numbers and starting five below.
+  - **Player pick** (All-Star) and **the rookie** (MyCareer): one player on a dark stage lit red
+    and blue.
+  - **The draw** (Playoffs) and **draft night** (MyCareer) are shows: see the modes below.
+  - A red, white and blue wipe crosses the screen between menus. People who ask their system for
+    less motion get no wipe, no sparks and no auto-play.
 - **In game**:
   - a logo scorebug with team-colour slabs, a possession marker and the shot clock;
   - lower-third chyrons with the scorer's line, scoring runs ("CAP ON A 9-0 RUN"), steals and
@@ -102,9 +114,17 @@ Every game you bet on is one Pick One round: pick a stake from the platform's pl
 | Mode | Each round is | A hit means |
 | --- | --- | --- |
 | **Quick Game** | One game, your team against the opponent you pick. | Your team wins. |
-| **My Career** | One career game, staked from the locker room. Create your player (first and last name, free), start on the bench and get subbed in for your "moments" (the stretches you sit are simulated, so you never watch live play from the bench; if the game goes to overtime you play all of it). Every game is graded F to A+ from your real stat line, judged for your position and how far into your career you are; good grades earn you more minutes. Grades never touch money. | Your team wins. |
-| **Playoffs** | One bracket game (QF, SF, Final) of an 8-team single-elimination run. Nothing is staked between games: stake each game from the bracket. | Your team wins and goes through. A loss ends the run. |
-| **All-Star** | One contest entry: 3-Point Contest, Slam Dunk Contest or Skills Challenge against three league stars, in the real formats (a first round, then a final). The field is drawn and shown before you stake. You go first in every round; the bots go after. | You win the title. Any other place pays nothing. |
+| **MyCareer** | One career game, staked from the locker room. Build your rookie for free (name, position, number and one of five archetypes: Sharpshooter, Slasher, Playmaker, Lockdown, Glass Cleaner), then watch draft night: the board fills pick by pick until one of the twelve teams calls your name (see below). Start on the bench and get subbed in for your "moments" (the stretches you sit are simulated, so you never watch live play from the bench; if the game goes to overtime you play all of it). Every game is graded F to A+ from your real stat line, judged for your position and how far into your career you are; good grades earn you more minutes. Grades never touch money. | Your team wins. |
+| **Playoffs** | One bracket game (QF, SF, Final) of an 8-team single-elimination run. Pick your team, then watch the draw: the eight seeds come out one at a time and take their lines in the bracket, ending on your quarter-final. Nothing is staked between games: stake each game from the bracket. | Your team wins and goes through. A loss ends the run. |
+| **All-Star** | One contest entry: pick the 3-Point Contest, the Slam Dunk Contest or the Skills Challenge, then pick the league star you take into it (every team sends its best at that contest; a stronger player is likelier to win and pays less). You face three league stars, in the real formats (a first round, then a final). The field is drawn and shown before you stake. You go first in every round; the bots go after. | You win the title. Any other place pays nothing. |
+
+**Draft night (MyCareer).** The draft is free and decides nothing about money by itself. One round, twelve picks: the order is a lottery weighted to the weakest teams, and where you go is drawn at random (`src/career/draft.ts`, unit tested). What follows from your pick is shown when your name is called, and it is all real:
+
+- **Your team.** A top pick lands on a rebuilding team, a late pick on a contender. Your team is who you bet on, so a top pick is the underdog most nights (its wins pay more and come less often) and a late pick the favourite (wins pay less and come more often). The screen shows the average odds and chance of your team's lines, taken from the platform's own presets. The return to the player is the same on every line.
+- **Your minutes.** A top pick starts with about 55% of the minutes, the last pick with 30%.
+- **Your ratings.** A higher pick is a better prospect (a few points of overall).
+
+The career is saved as the show starts, so a reload cannot draw again.
 
 **2 Players (local co-op).** On a desktop with at least one controller connected, Quick Game shows a **2 PLAYERS** toggle: you and a friend play on the same team, on the same screen, against the bots (the opponents are always bots, so the result still lands on the platform's round exactly like a solo game). With two controllers each player gets one (the keyboard also drives P1); with one controller, one player uses it and the other the keyboard, and **SWAP** flips who gets which. Each player has their own coloured ring and P1 / P2 tag (cyan and magenta), their own shot meter and their own context hints. Passing to a bot hands that bot to the passer; passing to your friend keeps you on your man. On defense each player keeps their own man and Cross / A / E switches to the nearest free teammate (never the other player's man). A player whose controller disconnects is handed to the AI until it is back.
 
@@ -224,13 +244,24 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 - Players look at the game. Everyone off the ball follows the ball with the head, then the neck, with a little turn of the chest (and now and then glances at the basket and back); the player with the ball looks at the rim he's attacking. Breathing gets deeper and faster with effort, from sprints and long runs, and settles while standing. Running arms are loose: the elbow opens on the backswing and the wrists trail. A landing is soaked up through the knees, hips and spine, harder the higher the jump, and a catch gives a little at the knees and waist.
 - The ball never passes through a body either. Each frame it is tested against the torso (the jersey surface, in whichever of the chest / spine / hips frames it hangs off) and the legs (thigh and shin capsules) of every player near it, and pushed back out to the surface it went in through. A dribble is kept off the handler's own thigh and hip (the palm follows it); a just-caught ball is swung round the body to the chest instead of being pulled straight through it; a free ball that runs into someone comes off him, losing most of its speed; a pass slides round a defender pressed up on the passer; and when someone is pressed into the man holding the ball, it is the other body that gives way. Where the ball belongs jumps (a hold going into a pass or a jumper), it is carried there over a few frames, in the holder's own frame so it turns with him. A jumper's ball is handed from the dribble to the shooting palm as the arm comes up (longer when it comes from down by the knee), and a player with the ball in his hands turns no faster than it can be carried round, so it never whips across in a frame.
 - Ball physics: ballistic flight with rim (torus), backboard and floor collisions; scripted makes get a soft rim, scripted misses a realistic rattle-out.
-- 2K-style camera behind the offense (flips with possession) plus a broadcast camera and a cinematic multi-shot reel that plays an all-bot game behind the main menu with a film-grain/scanline/decal overlay.
+- 2K-style camera behind the offense (flips with possession) plus a broadcast camera and a cinematic multi-shot reel that plays an all-bot game behind the main menu with a red-and-blue/film-grain/scanline overlay.
 - PWA: `public/manifest.json` + `public/sw.js` (app-shell precache, stale-while-revalidate runtime cache, installable on iOS/Android/desktop). Fullscreen, safe-area aware, portrait and landscape.
 - Procedural WebAudio SFX (bounces, swish, rim, buzzer, crowd reactions on big plays; no constant background bed) with no audio files.
 
 ### Debug / test hooks
 
 `?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match and `window.__platform` the platform client.
+
+### Menu videos
+
+The main-menu loops and the All-Star contest pictures in `public/menu/` are recorded from the game: `tools/menu-video/capture.mjs` plays each scene in a headless browser, steps it at a fixed frame time and draws it frame by frame (so the result does not depend on how fast the machine renders), then encodes it with ffmpeg (H.264, no sound, the end cross-faded into the start). Quick Game is a dunk from a real bot game, MyCareer one player running the floor, Playoffs a starting five celebrating, All-Star a dunk from the contest. To record them again, run the dev server and:
+
+```
+npx vite --port 5173
+node tools/menu-video/capture.mjs            # every scene; or name some: quick career playoffs allstar three skills
+```
+
+It needs Playwright (set `PLAYWRIGHT` to its module path when it is not installed in the project) and ffmpeg. The service worker leaves video requests to the network, because a cache cannot answer byte ranges.
 
 ## All-Star Saturday
 
