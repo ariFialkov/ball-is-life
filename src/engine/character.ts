@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
 import { buildBody, SKELETON_BONES, type BuiltBody, type SkeletonBone } from './body.ts';
 import { getClip, type Clip } from './anim/clips.ts';
-import { bodyRig, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
+import { bodyArmhole, bodyRig, bodyTorso, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
 import { J, TORSO_N, armholeDistance, bulkFor, jerseyProfile } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
 import { dribbleAt, dribbleTiming, type DribbleParams, type DribbleTiming } from './dribble.ts';
@@ -321,6 +321,8 @@ export class Character {
   readonly h: number;
   /** Torso and limb thickness (see buildBody): what the arms have to stay clear of. */
   private readonly bulk: number;
+  /** The modelled body this player wears (null: the built-in one). */
+  private readonly modelType: string | null;
   private readonly limbBulk: number;
   private standHipY: number;
   state: AnimState = 'idle';
@@ -561,6 +563,7 @@ export class Character {
     this.standHipY = J.hips * h;
     const team = teamById(kit.teamId);
     const type = modelsReady() ? bodyTypeFor(def) : null;
+    this.modelType = type;
     this.built = buildBody(def, kit, team, !!opts.lowDetail, type ? { rig: bodyRig(type), skeletonOnly: true } : {});
     this.bones = this.built.bones;
     this.hips = this.bones.hips;
@@ -1760,10 +1763,23 @@ export class Character {
     _pA.copy(anchor).applyQuaternion(_q2).add(_pW);
     const lb = this.limbBulk;
     let worst = 0;
-    for (const [t, r] of UPPER_ARM) worst = Math.max(worst, this.torsoDepth(_pT.lerpVectors(S, _pE, t), r * lb, t < 0.55));
+    // (A modelled body's upper arm lies against its side, as a real one does: that much is not "in the body".)
+    const soft = this.modelType ? 0.013 * this.h : 0;
+    for (const [t, r] of UPPER_ARM) worst = Math.max(worst, this.torsoDepth(_pT.lerpVectors(S, _pE, t), r * lb, t < 0.55) - (t < 0.95 ? soft : 0));
     for (const [t, r] of FOREARM) worst = Math.max(worst, this.torsoDepth(_pT.lerpVectors(_pE, _pW, t), r * lb));
     worst = Math.max(worst, this.torsoDepth(_pA, 0.022));
     return worst;
+  }
+
+  /** The trunk's cross-section at height `y` (units of height): the model's own, or the built-in jersey's. */
+  private torsoRing(y: number): { rx: number; rz: number; cz: number } {
+    const yc = Math.min(0.86, Math.max(0.42, y));
+    return this.modelType ? bodyTorso(this.modelType, yc) : jerseyProfile(yc, this.bulk);
+  }
+
+  /** Distance from a point on the trunk to the edge of the armhole (negative inside it). */
+  private armhole(x: number, y: number): number {
+    return this.modelType ? bodyArmhole(this.modelType, x, y) : armholeDistance(x, y, this.bulk);
   }
 
   /**
@@ -1786,7 +1802,7 @@ export class Character {
     }
     // Down to the hips, and up past the jersey's top through the base of the neck.
     if (y > 0.9 || y < 0.4) return 0;
-    const ring = jerseyProfile(Math.min(0.86, Math.max(0.42, y)), this.bulk);
+    const ring = this.torsoRing(y);
     const ax = ring.rx + r + 0.004;
     const az = ring.rz + r + 0.004;
     const x = _tv.x / h;
@@ -1795,7 +1811,7 @@ export class Character {
     if (f >= 1) return 0;
     const k = Math.pow(f, 1 / TORSO_N);
     // Where on the surface the sphere comes through (along the ray from the ring's centre).
-    if (armhole && k > 1e-3 && armholeDistance((x / k) * (ring.rx / ax), y, this.bulk) < (y < 0.77 ? 0.012 : 0)) return 0;
+    if (armhole && k > 1e-3 && this.armhole((x / k) * (ring.rx / ax), y) < (y < 0.77 ? 0.012 : 0)) return 0;
     return (1 - k) * Math.min(ax, az) * h;
   }
 
@@ -1947,7 +1963,7 @@ export class Character {
       const y = _bp.y / h + base;
       if (y > 0.9) break;
       if (y < lo) continue;
-      const ring = jerseyProfile(Math.min(0.86, Math.max(0.42, y)), this.bulk);
+      const ring = this.torsoRing(y);
       const ax = ring.rx + r / h + 0.003;
       const az = ring.rz + r / h + 0.003;
       let x = _bp.x / h;

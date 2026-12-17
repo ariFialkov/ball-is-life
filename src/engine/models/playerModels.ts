@@ -55,7 +55,13 @@ const HEADS = data.heads as unknown as HeadDef[];
 interface LoadedBody {
   geometry: THREE.BufferGeometry;
   map: THREE.Texture;
+  /** The trunk's cross-sections from TORSO_Y0 up, one every TORSO_STEP: half width, half depth, centre depth. */
+  torso: Float32Array;
 }
+
+const TORSO_Y0 = 0.42;
+const TORSO_STEP = 0.02;
+const TORSO_RINGS = 23;
 
 interface Eye {
   c: THREE.Vector3;
@@ -122,9 +128,10 @@ export function preloadPlayerModels(low: boolean): Promise<boolean> {
           for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) f[i * a.itemSize + k] = a.getComponent(i, k);
           g.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize));
         }
+        const torso = measureTorso(g, TYPES[type]);
         easeShoulders(g, TYPES[type]);
         g.computeBoundingSphere();
-        bodies.set(type, { geometry: g, map: texture(m) });
+        bodies.set(type, { geometry: g, map: texture(m), torso });
       }),
       ...HEADS.map(async (def, i) => {
         const m = await mesh(`${BASE}heads/${def.name}.glb`);
@@ -139,6 +146,70 @@ export function preloadPlayerModels(low: boolean): Promise<boolean> {
     return false;
   });
   return loading;
+}
+
+// ---------------------------------------------------------------------------
+// The trunk's shape
+
+/**
+ * Measures the trunk of a body (the mesh that follows the hips, spine and chest) as a stack of
+ * cross-sections, so the game knows where the body is when it keeps arms and the ball out of it.
+ */
+function measureTorso(g: THREE.BufferGeometry, type: BodyType): Float32Array {
+  const pos = g.getAttribute('position');
+  const idx = g.getAttribute('skinIndex');
+  const wgt = g.getAttribute('skinWeight');
+  // Everything that is not arm: at these heights that leaves the trunk and the seat of the shorts.
+  const arm = new Set(RIG_BONES.map((b, i) => (/Shoulder|Elbow|Wrist|Forearm/.test(b) ? i : -1)));
+  const out = new Float32Array(TORSO_RINGS * 3);
+  const zf = new Float32Array(TORSO_RINGS).fill(-1);
+  const zb = new Float32Array(TORSO_RINGS).fill(1);
+  for (let i = 0; i < pos.count; i++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (arm.has(idx.getComponent(i, k))) w += wgt.getComponent(i, k);
+    if (w > 0.3) continue;
+    const f = (pos.getY(i) - TORSO_Y0) / TORSO_STEP;
+    for (const n of [Math.floor(f), Math.ceil(f)]) {
+      if (n < 0 || n >= TORSO_RINGS) continue;
+      out[n * 3] = Math.max(out[n * 3], Math.abs(pos.getX(i)));
+      zf[n] = Math.max(zf[n], pos.getZ(i));
+      zb[n] = Math.min(zb[n], pos.getZ(i));
+    }
+  }
+  // From the armpit up the trunk stops short of the shoulder joint: the arm grows out of it there.
+  const [shX, shY] = type.rest.rShoulder;
+  for (let n = 0; n < TORSO_RINGS; n++) {
+    if (TORSO_Y0 + n * TORSO_STEP > shY - 0.08) out[n * 3] = Math.min(out[n * 3], shX - 0.02);
+    out[n * 3 + 1] = zf[n] > zb[n] ? (zf[n] - zb[n]) / 2 : 0;
+    out[n * 3 + 2] = zf[n] > zb[n] ? (zf[n] + zb[n]) / 2 : 0;
+  }
+  return out;
+}
+
+/** A body's trunk at height `y` (units of height): half width, half depth and how far forward its centre sits. */
+export function bodyTorso(type: string, y: number): { rx: number; rz: number; cz: number } {
+  const t = bodies.get(type)!.torso;
+  const f = Math.min(TORSO_RINGS - 1, Math.max(0, (y - TORSO_Y0) / TORSO_STEP));
+  const i = Math.min(TORSO_RINGS - 2, Math.floor(f));
+  const a = f - i;
+  return {
+    rx: t[i * 3] + (t[i * 3 + 3] - t[i * 3]) * a,
+    rz: t[i * 3 + 1] + (t[i * 3 + 4] - t[i * 3 + 1]) * a,
+    cz: t[i * 3 + 2] + (t[i * 3 + 5] - t[i * 3 + 2]) * a,
+  };
+}
+
+/**
+ * Signed distance (units of height, approximate) from a point on a body's trunk to the edge of its
+ * armhole, negative inside it: the same shape the built-in bodies use (see armholeDistance), round
+ * this body's own shoulder joint.
+ */
+export function bodyArmhole(type: string, x: number, y: number): number {
+  const [shX, shY] = TYPES[type].rest.rShoulder;
+  const ax = Math.abs(x);
+  const cy = shY - 0.02;
+  const arm = (Math.hypot((ax - shX) / 0.052, (y - cy) / 0.06) - 1) * 0.052;
+  return y > cy ? Math.min(arm, shX - 0.058 - ax) : arm;
 }
 
 // ---------------------------------------------------------------------------
