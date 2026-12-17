@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { draftOrder, ordinal, prospectOvr, rookieMinutes, runDraft } from '../src/career/draft.ts';
 import { ARCHETYPES, TEAMS, makeCareerPlayer, teamAccent } from '../src/data/teams.ts';
+import draftSource from '../src/career/draft.ts?raw';
+import careerSource from '../src/ui/screens/career.ts?raw';
 
 const you = { first: 'Test', last: 'Rookie', pos: 'SG' as const };
 
@@ -93,13 +94,13 @@ describe('career builds', () => {
 describe('the draft and money', () => {
   // The draft is a free show: it may only pick a team. Results and payouts belong to the platform.
   it('reaches no platform, round or save code', () => {
-    const src = readFileSync(new URL('../src/career/draft.ts', import.meta.url), 'utf8');
+    const src: string = draftSource;
     const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
     expect(imports.sort()).toEqual(['../core/rng.ts', '../data/teams.ts']);
     expect(src).not.toMatch(/platform|sdk|stake|payout|Math\.random/i);
   });
   it('places no round from the draft screen', () => {
-    const src = readFileSync(new URL('../src/ui/screens/career.ts', import.meta.url), 'utf8');
+    const src: string = careerSource;
     const draft = src.slice(src.indexOf('function draftScreen('), src.indexOf('function cap('));
     expect(draft.length).toBeGreaterThan(500);
     expect(draft).not.toMatch(/placeRound|platform\.play|settleRound/);
