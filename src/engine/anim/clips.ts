@@ -1,6 +1,6 @@
 /**
- * Ready-made animation clips for the menus (the idles a player stands in while you pick a team):
- * Mixamo animations baked onto the game's skeleton by tools/anim/bake.mjs. On the court every
+ * Ready-made animation clips for the menus (the idles a player stands in while you pick a team, and
+ * a dribble on the spot): Mixamo animations baked onto the game's skeleton by tools/anim/bake.mjs. On the court every
  * movement is still made by the game's own code (see character.ts); a clip only plays where a
  * player has nothing to do but stand there.
  */
@@ -16,6 +16,8 @@ export interface Clip {
 
 /** The standing idles, plainest first. */
 export const IDLE_CLIPS = ['idle', 'ready', 'proud'] as const;
+/** Dribbling on the spot: the upright one, then the low one. The ball is worked out from the hand (Character.clipBall). */
+export const DRIBBLE_CLIPS = ['dribble2', 'dribble'] as const;
 
 let clips: Record<string, Clip> = {};
 let loading: Promise<void> | null = null;

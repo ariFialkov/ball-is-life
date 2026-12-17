@@ -12,7 +12,8 @@ import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
 import { headNameFor, modelsReady, preloadPlayerModels } from '../engine/models/playerModels.ts';
-import { IDLE_CLIPS, preloadClips } from '../engine/anim/clips.ts';
+import { DRIBBLE_CLIPS, IDLE_CLIPS, getClip, preloadClips } from '../engine/anim/clips.ts';
+import { Ball } from '../engine/ball.ts';
 
 export interface Screen {
   el: HTMLElement;
@@ -100,6 +101,8 @@ interface ShowcaseScene {
   accent: string;
 }
 
+const _ballAt = new THREE.Vector3();
+
 /** The idle 3D subject of the selection screens: a team's starting five in its arena, or one player. */
 class Showcase {
   readonly group = new THREE.Group();
@@ -111,7 +114,8 @@ class Showcase {
   solo = false;
   /** A matchup is on show (see showDuo). */
   isDuo = false;
-  private duo: ({ key: string; char: Character; accent: string } | null)[] = [null, null, null, null];
+  private duo: ({ key: string; char: Character; accent: string; dribbles: boolean } | null)[] = [null, null, null, null];
+  private balls = new Map<Character, Ball>();
   private rightCount = 0;
   private rightAccent = '#2f7bff';
   /** Landscape layouts keep the subject clear of the menu on the left (see the showcase camera). */
@@ -145,10 +149,13 @@ class Showcase {
       const c = cast[i] ?? null;
       const face = c && modelsReady() ? headNameFor(c.player, faces) : null;
       if (face) faces.push(face);
-      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}:${face}` : '';
+      // The player on the left has a ball if he can handle one.
+      const dribbles = !!c && i === 0 && c.player.ratings.handle >= 80;
+      const key = c ? `${c.team.id}:${c.player.id}:${c.player.name}:${c.player.number}:${c.player.pos}:${c.kit.jersey}:${face}:${dribbles}` : '';
       const had = this.duo[i];
       if (had && had.key === key) continue;
       if (had) {
+        this.dropBall(had.char);
         this.group.remove(had.char.root);
         had.char.dispose();
         this.duo[i] = null;
@@ -157,7 +164,7 @@ class Showcase {
       const char = new Character(c.player, c.kit, { lowDetail: this.mobile, head: face ?? undefined });
       char.setState('idle');
       char.stateTime = i * 1.3;
-      this.duo[i] = { key, char, accent: teamAccent(c.team) };
+      this.duo[i] = { key, char, accent: teamAccent(c.team), dribbles };
       this.group.add(char.root);
     }
     this.layoutDuo();
@@ -197,8 +204,50 @@ class Showcase {
    * player at his own time, so a line of them never moves as one). False when the clips are not there.
    */
   private idle(c: Character, i: number, t: number): boolean {
+    // (Not on an upright phone: there the picture ends at his waist, and a dribble happens below it.)
+    if (this.isDuo && i === 0 && this.duo[0]?.dribbles && window.innerWidth >= window.innerHeight && this.dribble(c, t)) return true;
     const turn = Math.floor(t / 11 + i * 0.37);
     return c.playClip(IDLE_CLIPS[(turn + i) % IDLE_CLIPS.length], i * 1.7);
+  }
+
+  /**
+   * The player on the left with a ball: he dribbles on the spot, upright for a while and then low,
+   * squared up to whoever is across from him with the ball in his outside hand. He goes from one to
+   * the other as a dribble starts over, with the ball in his hand. False without the clips.
+   */
+  private dribble(c: Character, t: number): boolean {
+    if (!DRIBBLE_CLIPS.every((n) => getClip(n))) return false;
+    const playing = c.clipPlaying;
+    const now = playing ? DRIBBLE_CLIPS.findIndex((n) => getClip(n) === playing) : -1;
+    const want = Math.floor(t / 6.5) % DRIBBLE_CLIPS.length;
+    if (now < 0 || (now !== want && c.clipLooped)) c.playClip(DRIBBLE_CLIPS[want], 0);
+    return true;
+  }
+
+  /** Puts a ball with a player whose clip has a dribble in it, and takes it away again when it has not. */
+  private ballFor(c: Character, dribbles: boolean) {
+    let b = this.balls.get(c);
+    const playing = c.clipPlaying;
+    if (!dribbles || !DRIBBLE_CLIPS.some((n) => getClip(n) === playing) || !c.clipBall(_ballAt)) {
+      if (b) this.dropBall(c);
+      return;
+    }
+    if (!b) {
+      b = new Ball();
+      b.addTo(this.group);
+      this.balls.set(c, b);
+    }
+    // It turns as it travels, the way a pushed ball does.
+    b.showAt(_ballAt.x, _ballAt.y, _ballAt.z, b.mesh.rotation.x + (_ballAt.y - b.mesh.position.y) * 2.5);
+  }
+
+  private dropBall(c: Character) {
+    const b = this.balls.get(c);
+    if (!b) return;
+    b.removeFrom(this.group);
+    b.mesh.geometry.dispose();
+    (b.mesh.material as THREE.Material).dispose();
+    this.balls.delete(c);
   }
 
   private clearChars() {
@@ -209,6 +258,7 @@ class Showcase {
     this.chars = [];
     for (const d of this.duo) {
       if (!d) continue;
+      this.dropBall(d.char);
       this.group.remove(d.char.root);
       d.char.dispose();
     }
@@ -260,6 +310,7 @@ class Showcase {
           d.char.setState(states[(Math.floor(t / 5 + i * 0.5) + i * 2) % states.length]);
         }
         d.char.update(dt, 0);
+        this.ballFor(d.char, d.dribbles);
       });
       return dist;
     }

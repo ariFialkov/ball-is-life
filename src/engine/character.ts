@@ -336,6 +336,8 @@ export class Character {
   private disposed = false;
   /** The modelled body and head (absent while the models are not in memory: the built-in body is drawn). */
   private clip: { c: Clip; t: number; fade: number; from: THREE.Quaternion[]; fromHips: THREE.Vector3 } | null = null;
+  /** The clip playing started over on the last update (the moment to change to another without a jump). */
+  clipLooped = false;
   private modelBody: ModelBody | null = null;
   private modelHead: ModelHead | null = null;
   /** Where the shoulder and the collarbone sit at rest (the collarbone turns as the arm goes up and carries the shoulder with it). */
@@ -766,32 +768,120 @@ export class Character {
     // Ease in from wherever the bones are now.
     const from = SKELETON_BONES.map((b) => this.bones[b].quaternion.clone());
     this.clip = { c, t: at % c.duration, fade: this.clip || this.tick > 1 ? 0 : 1, from, fromHips: this.hips.position.clone() };
+    this.clipLooped = false;
     return true;
+  }
+
+  /** The clip playing: null when the coded animation is running. */
+  get clipPlaying(): Clip | null {
+    return this.clip?.c ?? null;
+  }
+
+  /** Sets the bones and hips to one moment of a clip (`f` in frames, any fraction). */
+  private poseClip(c: Clip, f: number) {
+    const i0 = Math.floor(f) % c.frames;
+    const i1 = (i0 + 1) % c.frames;
+    const a = f - Math.floor(f);
+    const N = SKELETON_BONES.length;
+    SKELETON_BONES.forEach((b, n) => {
+      _qc0.fromArray(c.rot, (i0 * N + n) * 4);
+      _qc1.fromArray(c.rot, (i1 * N + n) * 4);
+      this.bones[b].quaternion.copy(_qc0.slerp(_qc1, a).normalize());
+    });
+    const h = this.h;
+    _gd.set(c.hips[i0 * 3] + (c.hips[i1 * 3] - c.hips[i0 * 3]) * a, c.hips[i0 * 3 + 1] + (c.hips[i1 * 3 + 1] - c.hips[i0 * 3 + 1]) * a, c.hips[i0 * 3 + 2] + (c.hips[i1 * 3 + 2] - c.hips[i0 * 3 + 2]) * a);
+    this.hips.position.set(_gd.x * h, this.standHipY + _gd.y * h, _gd.z * h);
   }
 
   private stepClip(dt: number) {
     const s = this.clip!;
     const c = s.c;
+    const before = s.t;
     s.t = (s.t + dt) % c.duration;
+    this.clipLooped = s.t < before;
     s.fade = Math.min(1, s.fade + dt / 0.35);
     const k = s.fade * s.fade * (3 - 2 * s.fade);
-    const f = (s.t / c.duration) * c.frames;
-    const i0 = Math.floor(f) % c.frames;
-    const i1 = (i0 + 1) % c.frames;
-    const a = f - Math.floor(f);
-    SKELETON_BONES.forEach((b, n) => {
-      _qc0.fromArray(c.rot, (i0 * SKELETON_BONES.length + n) * 4);
-      _qc1.fromArray(c.rot, (i1 * SKELETON_BONES.length + n) * 4);
-      _qc0.slerp(_qc1, a).normalize();
-      if (k < 1) _qc0.copy(_qc1.copy(s.from[n]).slerp(_qc0, k));
-      this.bones[b].quaternion.copy(_qc0);
-    });
-    const h = this.h;
-    _gd.set(c.hips[i0 * 3] + (c.hips[i1 * 3] - c.hips[i0 * 3]) * a, c.hips[i0 * 3 + 1] + (c.hips[i1 * 3 + 1] - c.hips[i0 * 3 + 1]) * a, c.hips[i0 * 3 + 2] + (c.hips[i1 * 3 + 2] - c.hips[i0 * 3 + 2]) * a);
-    this.hips.position.set(_gd.x * h, this.standHipY + _gd.y * h, _gd.z * h);
-    if (k < 1) this.hips.position.lerpVectors(s.fromHips, this.hips.position, k);
+    this.poseClip(c, (s.t / c.duration) * c.frames);
+    if (k < 1) {
+      SKELETON_BONES.forEach((b, n) => this.bones[b].quaternion.copy(_qc1.copy(s.from[n]).slerp(this.bones[b].quaternion, k)));
+      this.hips.position.lerpVectors(s.fromHips, _gd.copy(this.hips.position), k);
+    }
     this.girdle();
     this.followHelpers();
+  }
+
+  /**
+   * The ball of a dribbling clip. A clip only moves the body; where one hand pumps up and down the
+   * way a dribbling hand does, this works out the ball that goes with it: on the palm while the
+   * hand pushes it down, let go at the bottom of the push, off the floor and back up to meet the
+   * hand at the top. Puts the ball's centre (world) in `out`; false when the clip playing has no
+   * dribble in it (or none is playing).
+   */
+  clipBall(out: THREE.Vector3): boolean {
+    const s = this.clip;
+    if (!s) return false;
+    let d = DRIBBLES.get(s.c);
+    if (d === undefined) DRIBBLES.set(s.c, (d = this.findDribble(s.c)));
+    if (!d) return false;
+    this.root.updateMatrixWorld(true);
+    (d.side === 'l' ? this.lHand : this.rHand).getWorldPosition(out);
+    const floor = this.root.position.y + BALL_R;
+    const held = out.y - BALL_R * 0.9;
+    let away = 0;
+    for (const w of d.flights) {
+      const u = ((s.t - w.t0 + s.c.duration) % s.c.duration) / w.len;
+      if (u >= 1) continue;
+      // Down to the floor at the speed it was pushed, then up losing speed, into the hand.
+      away = u < w.floor ? u / w.floor : (1 - (u - w.floor) / (1 - w.floor)) ** 2;
+      break;
+    }
+    out.y = Math.max(floor, held + (floor - held) * away);
+    return true;
+  }
+
+  /** Looks through a clip for a dribbling hand (see clipBall): which hand, and when the ball is out of it. */
+  private findDribble(c: Clip): Dribble | null {
+    const keep = SKELETON_BONES.map((b) => this.bones[b].quaternion.clone());
+    const hips = this.hips.position.clone();
+    const y = { l: [] as number[], r: [] as number[] };
+    for (let f = 0; f < c.frames; f++) {
+      this.poseClip(c, f);
+      this.root.updateMatrixWorld(true);
+      y.l.push(this.lHand.getWorldPosition(_gd).y - this.root.position.y);
+      y.r.push(this.rHand.getWorldPosition(_gd).y - this.root.position.y);
+    }
+    SKELETON_BONES.forEach((b, n) => this.bones[b].quaternion.copy(keep[n]));
+    this.hips.position.copy(hips);
+    const range = (v: number[]) => Math.max(...v) - Math.min(...v);
+    const side = range(y.l) >= range(y.r) ? 'l' : 'r';
+    const v = y[side];
+    const amp = range(v);
+    // A hand that only drifts is not dribbling.
+    if (amp < 0.1 * this.h) return null;
+    const n = c.frames;
+    const at = (i: number) => v[((i % n) + n) % n];
+    // The turning points of the hand, each placed between frames by the curve through its neighbours.
+    const turns: { f: number; y: number; low: boolean }[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = at(i - 1);
+      const b = at(i);
+      const d = at(i + 1);
+      const low = b < a && b <= d;
+      if (!low && !(b > a && b >= d)) continue;
+      const bend = a - 2 * b + d;
+      turns.push({ f: i + (Math.abs(bend) > 1e-9 ? (0.5 * (a - d)) / bend : 0), y: b, low });
+    }
+    const flights: Dribble['flights'] = [];
+    turns.forEach((lo, i) => {
+      const hi = turns[(i + 1) % turns.length];
+      // (A wobble on the way is not a dribble: the hand has to come most of the way back up.)
+      if (!lo.low || hi.low || hi.y - lo.y < amp * 0.45) return;
+      const len = (((hi.f - lo.f + n) % n) / n) * c.duration;
+      const down = Math.max(0.03, lo.y - BALL_R * 1.9);
+      const up = Math.max(0.03, hi.y - BALL_R * 1.9);
+      flights.push({ t0: (((lo.f % n) + n) % n / n) * c.duration, len, floor: down / (down + up * 1.2) });
+    });
+    return flights.length ? { side, flights } : null;
   }
 
   /** Puts the shoulders and the helper bones where the bones' current rotations say (a replay sets rotations only). */
@@ -2827,6 +2917,12 @@ const DEG = Math.PI / 180;
 const CLAVICLE_UP = 16 * DEG;
 const CLAVICLE_BACK = 10 * DEG;
 const _gd = new THREE.Vector3();
+/** A dribble found in a clip: the hand, and each stretch the ball is out of it (start, length, and how far through it meets the floor). */
+interface Dribble {
+  side: 'l' | 'r';
+  flights: { t0: number; len: number; floor: number }[];
+}
+const DRIBBLES = new WeakMap<Clip, Dribble | null>();
 const _qc0 = new THREE.Quaternion();
 const _qc1 = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);

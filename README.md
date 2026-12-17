@@ -276,11 +276,11 @@ Each body is one mesh with one painted texture, a white kit on a dark-skinned at
 
 The models come from the developer's reskin build and are used as delivered; only their default look was ported (no outline or poster shading). If they cannot be fetched, the game draws the built-in players it used before (`src/engine/body.ts`), so it still runs.
 
-**Menu idles.** On the court every movement is the game's own animation. In the menus (matchup, player pick, rookie, locker room) the players play ready-made standing idles instead: three Mixamo clips baked onto the game's bones in `public/anim/clips.json` (20 frames a second, about 250 KB). `tools/anim/bake.mjs` makes that file from Mixamo FBX files (any clip on the standard Mixamo skeleton works):
+**Menu idles.** On the court every movement is the game's own animation. In the menus (matchup, player pick, rookie, locker room) the players play ready-made clips instead: three standing idles and two dribbles on the spot, Mixamo animations baked onto the game's bones in `public/anim/clips.json` (20 frames a second, about 270 KB). Where one player faces another, the one on the left dribbles if he is a ball handler (handle 80 or better; not on an upright phone, where the picture ends at his waist). A clip only moves the body, so the ball is worked out from it (`Character.clipBall`): the game finds the hand that pumps up and down, keeps the ball on the palm while the hand pushes it down, lets it go at the bottom, takes it to the floor and brings it back up to meet the hand at the top. `tools/anim/bake.mjs` makes that file from Mixamo FBX files (any clip on the standard Mixamo skeleton works):
 
 ```
 npx vite --port 5173
-node tools/anim/bake.mjs idle=Idle.fbx ready=Offensive_Idle.fbx proud=Warrior_Idle.fbx
+node tools/anim/bake.mjs idle=Idle.fbx ready=Offensive_Idle.fbx proud=Warrior_Idle.fbx dribble=Dribble.fbx dribble2=Dribble_2.fbx
 ```
 
 The recorded menu videos and in-game replays always use the game's own animation.
