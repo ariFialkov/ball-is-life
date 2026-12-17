@@ -4,7 +4,8 @@
 The voice model is Chatterbox (Resemble AI, MIT licence), run locally on the CPU. It takes an
 emotion setting per line, which is what lets Walt rise with a big play and Juice holler. Each
 commentator's voice comes from a short reference recording in tools/commentary/voices; both
-references are synthetic voices (blends of Kokoro's stock voices), not recordings of a person.
+references are synthetic voices (blends of Kokoro's stock voices, slowed and roughened: see
+voices/make.py), not recordings of a person. Changing a reference re-records that voice.
 
 Every clip is checked: it is transcribed back with a speech recogniser (Whisper base, through
 sherpa-onnx) and re-recorded with another seed if the words or the length are off; the best take
@@ -19,7 +20,7 @@ Usage (from the repo root; `npm run commentary` does all of it):
   node --experimental-strip-types tools/commentary/export.ts > tools/commentary/.cache/clips.json
   python tools/commentary/generate.py tools/commentary/.cache/clips.json [--shard i/n] [--limit k] [--no-pack]
   python tools/commentary/generate.py tools/commentary/.cache/clips.json --pack-only
-Needs Python 3.11 with: pip install chatterbox-tts "setuptools<81" sherpa-onnx soundfile; ffmpeg on
+Needs Python 3.11 with: pip install chatterbox-tts "setuptools<81" sherpa-onnx soundfile praat-parselmouth; ffmpeg on
 the PATH (set COMMENTARY_PYTHON to that interpreter for `npm run commentary`). Models are fetched once (Chatterbox from Hugging Face, set HF_HUB_DISABLE_XET=1 behind a
 strict proxy; the recogniser from the sherpa-onnx GitHub release). A full recording takes a few
 hours on four CPU cores; run two shards side by side (--shard 0/2 and 1/2) to use them well. The
@@ -53,10 +54,11 @@ DELIVERY = {
 # A word or two pushed that hard comes out strained and high, so Walt's names, numbers, lead-ins
 # and shortest calls get a livelier reading than the small talk, no more.
 SHORT_DELIVERY = {'pbp': {'up': (0.85, 0.4), 'big': (0.95, 0.37), 'max': (1.0, 0.35)}}
-# Walt stays the deep voice however worked up he gets: a take whose pitch (median, Hz) is above
-# this has gone up into a shriek, and is recorded again (the later tries with less pushed into it).
-PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}}
-EASED = {'pbp': [(1.0, 0.35), (0.85, 0.4)]}
+# Walt stays the deep voice however worked up he gets, and Juice hollers like a grown man: a take
+# whose pitch (median, Hz) is above this has gone up into a shriek or a squeak, and is recorded
+# again (the later tries with less pushed into it).
+PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}, 'hype': {'up': 260, 'big': 300, 'max': 340}}
+EASED = {'pbp': [(1.0, 0.35), (0.85, 0.4)], 'hype': [(1.5, 0.28), (1.25, 0.32)]}
 
 
 def delivery(c):
@@ -72,8 +74,18 @@ VOICE = {'pbp': 'walt.flac', 'hype': 'juice.flac'}
 LOUD = {'pbp': {'calm': -19.0, 'up': -17.5, 'big': -16.0, 'max': -15.0}, 'hype': {'calm': -18.0, 'up': -17.0, 'big': -15.0, 'max': -14.0}}
 
 
+_voice_id = {}
+
+
+def voice_id(s):
+    """Which reference a take was made from: a new reference means new takes."""
+    if s not in _voice_id:
+        _voice_id[s] = hashlib.sha1(open(os.path.join(HERE, 'voices', VOICE[s]), 'rb').read()).hexdigest()[:8]
+    return _voice_id[s]
+
+
 def take_path(c):
-    h = hashlib.sha1(json.dumps([VERSION, c['speaker'], c['level'], c['text'], delivery(c)] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
+    h = hashlib.sha1(json.dumps([VERSION, voice_id(c['speaker']), c['speaker'], c['level'], c['text'], delivery(c)] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
     return os.path.join(TAKES, h)
 
 
@@ -96,8 +108,16 @@ def trim(a, floor=0.015, pad=0.035, tail=0.008):
 
 def pitch(a):
     """Median pitch of a clip in Hz (0 if none is found)."""
-    import librosa
     a = a.astype(np.float32)
+    try:
+        import parselmouth
+        f = parselmouth.Sound(a.astype(np.float64), SR).to_pitch(time_step=0.01, pitch_floor=55, pitch_ceiling=500).selected_array['frequency']
+        f = f[f > 0]
+        if len(f) >= 5:
+            return float(np.median(f))
+    except ImportError:
+        pass
+    import librosa
     f0 = librosa.pyin(a, fmin=60, fmax=500, sr=SR)[0]
     v = f0[~np.isnan(f0)]
     if len(v) >= 5 and len(v) >= 0.3 * len(f0):

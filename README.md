@@ -26,40 +26,45 @@ series and to rosters that keep getting updated.
   from a rolling recording of the scene; the match is paused while one plays, so they never touch
   the game.
 - **Commentary**: a two-man booth calls every game (Settings → Commentary turns it off).
-  - **Walt Hammond** (play-by-play) is the old-school voice: deep, gruff, all fundamentals, the one
-    with the substance. He is into the game from the tip and rises with the big moments, and saves
-    the dry delivery for the small talk. He follows the ball in whole sentences: who brings
+  - **Walt Hammond** (play-by-play) is the old-timer: a deep, gravelly voice with decades on the
+    call, all fundamentals, an old announcer's turns of phrase ("Katie, bar the door!"), the one
+    with the substance. He is into the game from the tip and rises with the big moments, and
+    saves the dry delivery for the small talk. He follows the ball in whole sentences: who brings
     it up ("Okafor, walks it up the floor."), where each pass goes ("Swings it to Redmond." "To
     Eaton, in the corner." or just the name), a man sizing up his defender, a screen, a drive, a
     step-back that makes room, the shot as it leaves the hands, the result, who pulled down the
     rebound, and what it did to the score.
-  - **Tre "Juice" Jarvis** (colour) is new school: he loves the game, knows almost nothing about
-    it, and hollers the moment something happens: nonsense ("Hippity dippity doo!"), whatever comes
-    into his head ("I think I just swallowed my gum!"), and tall tales about what he just saw ("He
-    came down on him like a piano off a roof!"). On the big plays (dunks, alley-oops, deep threes,
-    blocks, broken ankles, clutch shots) he hollers straight over Walt's call and has his say as
-    Walt finishes. Now and then he beats Walt to it: "For threeee!" as a shot goes up, or the
-    shooter's name and "Hits it!" before Walt can say it went in.
+  - **Tre "Juice" Jarvis** (colour) is the loudmouth beside him, with a voice like a gravel road:
+    he knows almost nothing about basketball and hollers the moment something happens, crude and
+    full of innuendo ("Thunders it down!" "He just balls on faced him!" "That rim is going to
+    need a cigarette!"), or whatever comes into his head ("I spilled my beer, and I do not even
+    care!"). On the big plays (dunks, alley-oops, deep threes, blocks, broken ankles, clutch
+    shots) he hollers straight over Walt's call and has his say as Walt finishes. Now and then he
+    beats Walt to it: "For threeee!" as a shot goes up, or the shooter's name and "Hits it!"
+    before Walt can say it went in.
   - The two overlap the way a booth does instead of taking strict turns: a reaction starts under
     the tail of the call, and when the play needs calling whoever is mid-thought trails off rather
     than being chopped.
   - In dead time Walt talks basketball and Juice runs with it. Walt does not answer him back,
-    except on the odd night Juice gets a rise out of him (once a game at the very most).
+    except to sign off an opener ("I am fired up, Walt!" "As am I, Juice.") and on the odd night
+    Juice gets a rise out of him (once a game at the very most).
   - Calls only use what has already happened on the floor: a shot is called on the release and its
     result when it lands, so the booth never gives away how a play turns out.
   - Every line is a recorded clip. A player's name is recorded five ways by Walt (said on its own,
     shouted, carrying on into a sentence, "to Okafor", "by Okafor") and shouted by Juice, and
-    joined to the phrase around it; team names are recorded inside whole phrases, once per team; margins ("by six") and points
-    totals are their own clips. The script is `src/commentary/lines.ts` (its header explains how
-    to write a line); the booth logic (what gets called, who speaks, overlaps, no repeats) is
-    `src/commentary/booth.ts`.
+    joined to the phrase around it; team names are recorded inside whole phrases, once per team;
+    margins ("by six") and points totals are their own clips. The script is
+    `src/commentary/lines.ts` (its header explains how to write a line); the booth logic (what
+    gets called, who speaks, overlaps, no repeats) is `src/commentary/booth.ts`.
   - The voices are made with [Chatterbox](https://github.com/resemble-ai/chatterbox) (open
     weights, MIT licence, runs locally). It takes an emotion setting per line, which is what lets
-    Walt rise with a big play and Juice holler. Walt's sentences are pushed hard, his names and shortest
-    calls kept steadier, and the recorder measures the pitch of each of his takes and records again any that
-    leave his low register; Juice's is pushed to where his voice nearly cracks. Each commentator's
-    timbre comes from a short reference in `tools/commentary/voices`; both are synthetic voices, not recordings of a person,
-    and no real person's voice is cloned.
+    Walt rise with a big play and Juice holler. Walt's sentences are pushed hard, his names and
+    shortest calls kept steadier, and Juice's is pushed to where his voice nearly cracks. The
+    recorder measures the pitch of every take and records again any where Walt leaves his low
+    register or Juice goes up into a squeak. Each commentator's timbre comes from a short
+    reference in `tools/commentary/voices`, built by `voices/make.py`: a blend of stock
+    synthetic voices, slowed a little (an older, deeper man) and roughened. Both are synthetic
+    voices, not recordings of a person, and no real person's voice is cloned.
   - Recording (`npm run commentary`, see `tools/commentary/generate.py` for the setup) records a
     few lines per generation and cuts them apart with a forced aligner, because the model is
     unreliable on one or two words said alone. Every clip is checked by transcribing it back with a

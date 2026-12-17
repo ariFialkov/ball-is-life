@@ -68,7 +68,8 @@ describe('commentary', () => {
 
   it('has Walt answer Juice back only in the lines kept for the rare occasion', () => {
     for (const x of EXCHANGES) {
-      if (x.rare) continue;
+      // (Or signs off an opener with him: "I am fired up, Walt!" "As am I, Juice.")
+      if (x.rare || x.reply) continue;
       // Walt opens with the game or not at all; he never follows Juice.
       const firstJuice = x.lines.findIndex(([s]) => s === 'hype');
       expect(x.lines.slice(firstJuice + 1).some(([s]) => s === 'pbp'), x.lines[0][1]).toBe(false);
