@@ -11,6 +11,9 @@
   --text: #ffffff;
   --muted: #a3a8c2;
   --hot: #ff2a3d;
+  --red: #ff2a3d;
+  --blue: #2f7bff;
+  --ink: #05070f;
   --hot2: #ff7a1a;
   --volt: #00d9ff;
   --gold: #ffd23f;
@@ -42,21 +45,6 @@ button { font-family: inherit; color: inherit; }
 #ui > * { pointer-events: auto; }
 #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 #overlay > * { pointer-events: auto; }
-
-/* ---------- Highlight reel filter (menus) ---------- */
-#reel-overlay { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 1.2s ease; z-index: 1; }
-#reel-overlay.show { opacity: 1; }
-#reel-overlay::before { content: ''; position: absolute; inset: 0; background:
-  radial-gradient(ellipse at 70% 40%, rgba(0,0,0,0) 30%, rgba(0,0,0,0.78) 100%),
-  linear-gradient(115deg, rgba(255, 42, 61, 0.22), rgba(0, 120, 255, 0.24));
-  mix-blend-mode: multiply; }
-#reel-overlay::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4,5,11,0.92) 0%, rgba(4,5,11,0.55) 38%, rgba(4,5,11,0) 70%); }
-#reel-overlay .grain { position: absolute; inset: -50%; width: 200%; height: 200%; opacity: 0.1; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); animation: grain 0.6s steps(4) infinite; }
-@keyframes grain { 0% { transform: translate(0,0);} 25% { transform: translate(-3%, 2%);} 50% { transform: translate(2%, -3%);} 75% { transform: translate(-1%, -1%);} 100% { transform: translate(0,0);} }
-#reel-overlay .scanlines { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.1) 0 2px, transparent 2px 5px); opacity: 0.45; }
-#reel-overlay .decal { position: absolute; z-index: 1; font-family: var(--font-display); font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.08em; padding: 5px 18px; transform: skew(-14deg); color: #fff; }
-#reel-overlay .decal-a { right: -10px; top: 34%; font-size: var(--fs-s); background: linear-gradient(90deg, var(--hot), var(--hot2)); }
-#reel-overlay .decal-b { right: -10px; top: calc(34% + 2.4em); font-size: var(--fs-s); background: linear-gradient(90deg, #1446ff, var(--volt)); }
 
 /* ---------- Brand ---------- */
 .brand { display: inline-flex; align-items: stretch; gap: 0; transform: skew(-10deg); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
@@ -158,36 +146,9 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .win { color: var(--lime); }
 .lose { color: var(--danger); }
 .notice { background: rgba(255,210,63,0.1); box-shadow: inset 3px 0 0 var(--gold); padding: 8px 12px; font-size: var(--fs-s); }
-.fade-in { animation: fadeIn 0.35s ease both; }
+.fade-in { }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
 @keyframes slideIn { from { opacity: 0; transform: translateX(-40px) skew(-10deg);} to { opacity: 1; transform: none;} }
-
-/* ---------- Main menu: brand hero + mode tiles ---------- */
-.menu-layout { grid-template-rows: auto minmax(0, 1fr) auto; }
-.menu-layout > .frame-body { justify-content: space-between; }
-.menu-hero { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: clamp(6px, 1.6vh, 16px); min-height: 0; padding-left: 0.3em; }
-.menu-hero .tag { font-family: var(--font-display); font-weight: 800; font-style: italic; text-transform: uppercase; letter-spacing: 0.18em; font-size: var(--fs-m); color: #fff; opacity: 0.9; }
-/* Padding leaves room for the skew overhang (tan 6° × half the height), the focus lift/scale and the focus ring on every edge. */
-.menu-buttons { --th: clamp(96px, 26vh, 230px); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(8px, 1.1vw, 14px); padding: calc(var(--th) * 0.03 + 20px) calc(var(--th) * 0.06 + 20px) 14px; }
-.menu-tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 2px; height: var(--th); padding: clamp(8px, 1.6vh, 16px); border: 0; border-radius: 4px; cursor: pointer; color: #fff; text-align: left; overflow: hidden; background: #05060c; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16), 0 8px 18px rgba(0,0,0,0.4); transform: skew(-6deg); transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s; animation: slideIn 0.45s ease both; font-family: var(--font-display); }
-.menu-tile:nth-child(2) { animation-delay: 0.05s; } .menu-tile:nth-child(3) { animation-delay: 0.1s; } .menu-tile:nth-child(4) { animation-delay: 0.15s; } .menu-tile:nth-child(5) { animation-delay: 0.2s; }
-.menu-tile > * { transform: skew(6deg); position: relative; }
-.menu-tile > .art-bg { position: absolute; inset: 0; transform: none; pointer-events: none; }
-.menu-tile .art-bg svg { display: block; width: 100%; height: 100%; }
-.menu-tile .art { position: absolute; right: -3%; top: 1%; width: 80%; height: 80%; transform: skew(6deg); pointer-events: none; transition: transform 0.25s ease; }
-.menu-tile .art svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 10px 16px rgba(0,0,0,0.55)); }
-.menu-tile:hover .art, .menu-tile.nav-focus .art { transform: skew(6deg) scale(1.06); }
-.menu-tile .label { font-weight: 900; font-style: italic; font-size: clamp(18px, min(2.6vw, 4.6vh), 38px); line-height: 0.9; text-transform: uppercase; text-shadow: 0 3px 12px rgba(0,0,0,0.6); }
-.menu-tile .sub { font-weight: 700; font-size: clamp(9px, min(1.1vw, 1.8vh), 13px); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.85); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.menu-tile::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--acc, rgba(255,255,255,0.35)); }
-.menu-tile:hover { transform: skew(-6deg) translateY(-4px); filter: brightness(1.12); }
-.menu-tile.nav-focus { transform: skew(-6deg) translateY(-6px) scale(1.03); box-shadow: 0 0 0 7px color-mix(in srgb, var(--acc) 55%, transparent), 0 12px 34px rgba(0,0,0,0.5) !important; }
-.menu-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
-@media (max-aspect-ratio: 1/1) {
-  .menu-buttons { --th: clamp(70px, 13vh, 150px); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .menu-tile .art { top: 0; right: -2%; width: 66%; height: 68%; }
-  .menu-tile:last-child { grid-column: 1 / -1; }
-}
 
 /* ---------- Results / final graphics ---------- */
 .final-card { width: min(100%, 980px); max-height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: var(--gap); }
@@ -210,19 +171,6 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .final-lines { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-s); color: #dfe3f2; }
 .grade { font-family: var(--font-display); font-weight: 900; font-style: italic; font-size: var(--fs-xl); line-height: 1; }
 .results-score { display: none; }
-
-/* ---------- Bracket ---------- */
-.bracket { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-size: var(--fs-s); height: 100%; }
-.bracket .round { display: flex; flex-direction: column; justify-content: space-around; gap: 6px; min-height: 0; }
-.bracket .round h4 { margin: 0; text-align: center; font-family: var(--font-display); font-style: italic; font-weight: 900; text-transform: uppercase; letter-spacing: 0.1em; color: var(--gold); font-size: var(--fs-s); }
-.bracket .mu { background: rgba(255,255,255,0.06); box-shadow: inset 3px 0 0 var(--hot); padding: 4px 8px; display: flex; flex-direction: column; gap: 2px; font-family: var(--font-display); font-weight: 800; font-size: var(--fs-m); }
-.bracket .mu div { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
-.bracket .mu img { width: 1.2em; height: 1.2em; vertical-align: middle; margin-right: 4px; }
-.bracket .mu .w { color: var(--lime); }
-.bracket .mu .you { color: var(--gold); }
-.bracket .ladder { display: flex; flex-direction: column; gap: 4px; justify-content: center; }
-.bracket .ladder div { display: flex; justify-content: space-between; font-family: var(--font-display); font-weight: 800; font-size: var(--fs-m); padding: 2px 6px; }
-.bracket .ladder div.you { background: linear-gradient(90deg, var(--hot), var(--hot2)); color: #fff; }
 
 /* ---------- Settings ---------- */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; }

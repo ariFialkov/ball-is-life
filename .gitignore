@@ -5,3 +5,4 @@ dist
 .DS_Store
 tools/commentary/.cache/
 __pycache__/
+tools/menu-video/.cache/

@@ -3,13 +3,14 @@ import { Renderer } from '../engine/renderer.ts';
 import { Input, TouchControls } from '../engine/input.ts';
 import { CameraRig } from '../engine/camera.ts';
 import { Match } from '../match/match.ts';
-import { TEAMS, type TeamDef } from '../data/teams.ts';
+import { TEAMS, teamAccent, type Kit, type PlayerDef, type TeamDef } from '../data/teams.ts';
 import { Arena } from '../engine/arena.ts';
 import { Character } from '../engine/character.ts';
 import { store } from './store.ts';
 import { audio } from '../engine/audio.ts';
 import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
+import { fx } from '../ui/fx.ts';
 
 export interface Screen {
   el: HTMLElement;
@@ -19,31 +20,95 @@ export interface Screen {
   keepReel?: boolean;
 }
 
-/** Idle roster showcase shown on the team-select screens. */
+/** A dark stage with red and blue rim lights, for one player with no arena around him. */
+class Studio {
+  readonly group = new THREE.Group();
+  private ring: THREE.Mesh;
+
+  constructor() {
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshStandardMaterial({ color: 0x0a0c16, roughness: 0.35, metalness: 0.2 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.36, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.position.y = 0.01;
+    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    key.position.set(2, 6, 7);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    const red = new THREE.DirectionalLight(0xff2a3d, 3.2);
+    red.position.set(-6, 3, -4);
+    const blue = new THREE.DirectionalLight(0x2f7bff, 3.2);
+    blue.position.set(6, 3, -4);
+    this.group.add(floor, this.ring, key, key.target, red, red.target, blue, blue.target, new THREE.HemisphereLight(0xcfd8ff, 0x10121c, 0.7));
+  }
+
+  place(x: number, accent: string) {
+    this.ring.position.x = x;
+    (this.ring.material as THREE.MeshBasicMaterial).color.set(accent);
+    for (const c of this.group.children) {
+      if (c instanceof THREE.DirectionalLight) c.target.position.set(x, 1.2, 0);
+    }
+  }
+}
+
+interface ShowcaseScene {
+  /** What is on show: the same key again changes nothing. */
+  key: string;
+  team: TeamDef;
+  players: PlayerDef[];
+  kit: Kit;
+  /** The team's arena, or the dark studio. */
+  arena: boolean;
+  accent: string;
+}
+
+/** The idle 3D subject of the selection screens: a team's starting five in its arena, or one player. */
 class Showcase {
   readonly group = new THREE.Group();
   private chars: Character[] = [];
   private arena: Arena | null = null;
-  private team: TeamDef | null = null;
-  /** Landscape layouts push the roster to the right so the UI grid stays readable. */
+  private arenaTeam: TeamDef | null = null;
+  private studio: Studio | null = null;
+  private key = '';
+  solo = false;
+  /** Landscape layouts keep the subject clear of the menu on the left (see the showcase camera). */
   get offsetX() {
-    return window.innerWidth > window.innerHeight ? 3.2 : 0;
+    return 0;
   }
 
   constructor(private scene: THREE.Scene, private mobile: boolean) {}
 
-  setTeam(team: TeamDef) {
-    if (this.team === team) return;
-    this.clear();
-    this.team = team;
-    this.arena = new Arena({ homeTeam: team, mobile: this.mobile });
-    this.group.add(this.arena.group);
-    const rng = new Rng(`showcase:${team.id}`);
-    team.roster.slice(0, 5).forEach((p, i) => {
-      const c = new Character(p, team.kits.away, { lowDetail: this.mobile });
-      c.root.position.set((i - 2) * 1.45 + this.offsetX, 0, Math.abs(i - 2) * -0.6);
-      c.root.rotation.y = (i - 2) * -0.18;
-      c.setState(i === 2 ? 'idleBall' : rng.chance(0.5) ? 'idle' : 'defense');
+  show(o: ShowcaseScene) {
+    if (o.key === this.key) return;
+    this.key = o.key;
+    for (const c of this.chars) {
+      this.group.remove(c.root);
+      c.dispose();
+    }
+    this.chars = [];
+    if (o.arena) {
+      if (this.studio) this.group.remove(this.studio.group);
+      if (this.arenaTeam !== o.team) {
+        if (this.arena) this.group.remove(this.arena.group);
+        this.arena = new Arena({ homeTeam: o.team, mobile: this.mobile });
+        this.arenaTeam = o.team;
+      }
+      this.group.add(this.arena!.group);
+    } else {
+      if (this.arena) this.group.remove(this.arena.group);
+      this.studio ??= new Studio();
+      this.studio.place(this.offsetX, o.accent);
+      this.group.add(this.studio.group);
+    }
+    this.solo = o.players.length === 1;
+    const rng = new Rng(`showcase:${o.key}`);
+    const mid = (o.players.length - 1) / 2;
+    o.players.forEach((p, i) => {
+      const c = new Character(p, o.kit, { lowDetail: this.mobile });
+      c.root.position.set((i - mid) * 1.45 + this.offsetX, 0, Math.abs(i - mid) * -0.6);
+      c.root.rotation.y = (i - mid) * -0.18;
+      c.setState(this.solo ? 'idle' : i === Math.round(mid) ? 'idleBall' : rng.chance(0.5) ? 'idle' : 'defense');
       c.stateTime = rng.float(0, 3);
       this.chars.push(c);
       this.group.add(c.root);
@@ -55,12 +120,12 @@ class Showcase {
     for (const [i, c] of this.chars.entries()) {
       // Rotate idle variations occasionally.
       if (Math.floor(t / 4 + i) !== Math.floor((t - dt) / 4 + i)) {
-        const states = ['idle', 'idleBall', 'defense', 'celebrate', 'dribble'] as const;
+        const states = this.solo ? (['idle', 'defense', 'idle', 'celebrate', 'idle'] as const) : (['idle', 'idleBall', 'defense', 'celebrate', 'dribble'] as const);
         c.setState(states[(Math.floor(t / 4) + i) % states.length]);
       }
       c.update(dt, c.state === 'dribble' ? 0.15 : 0);
     }
-    this.arena?.update(t);
+    if (this.arena && this.arena.group.parent) this.arena.update(t);
   }
 
   clear() {
@@ -69,7 +134,9 @@ class Showcase {
     for (const c of this.chars) c.dispose();
     this.chars = [];
     this.arena = null;
-    this.team = null;
+    this.arenaTeam = null;
+    this.studio = null;
+    this.key = '';
   }
 }
 
@@ -119,10 +186,21 @@ export class App {
       this.current.destroy?.();
       this.current.el.remove();
     }
+    const first = !this.current;
     this.current = screen;
     this.ui.appendChild(screen.el);
     this.ui.scrollTop = 0;
     if (screen.keepReel) this.startReel();
+    // Menus get the wipe and the drifting sparks; a game or a contest gets a clean picture.
+    const menu = screen.el.classList.contains('screen');
+    fx.setAmbient(menu);
+    if (menu && !first) fx.wipe();
+    this.syncBody();
+  }
+
+  /** Lets the stylesheet know what the 3D canvas is showing behind the menus. */
+  private syncBody() {
+    document.body.dataset.scene = this.mode;
   }
 
   /** Background highlight reel: two random teams, all bots, cinematic camera, CSS film filter. */
@@ -153,16 +231,30 @@ export class App {
     this.camera.snap();
     this.reelOverlay.classList.add('show');
     this.mode = 'reel';
+    this.syncBody();
   }
 
+  /** A team's starting five in its arena, behind a selection screen. */
   showTeam(team: TeamDef) {
+    this.toShowcase(6.4);
+    this.showcase.show({ key: `team:${team.id}`, team, players: team.roster.slice(0, 5), kit: team.kits.away, arena: true, accent: teamAccent(team) });
+  }
+
+  /** One player on the dark stage, in a team's colours (the draft class's own before he has a team). */
+  showPlayer(player: PlayerDef, team: TeamDef, kit: Kit = team.kits.away) {
+    this.toShowcase(4.3);
+    this.showcase.show({ key: `player:${team.id}:${player.id}:${player.name}:${player.number}:${player.pos}:${kit.jersey}`, team, players: [player], kit, arena: false, accent: teamAccent(team) });
+  }
+
+  private toShowcase(dist: number) {
     if (this.mode !== 'showcase') {
       this.stopScene();
       this.mode = 'showcase';
       this.camera.mode = 'showcase';
     }
-    this.showcase.setTeam(team);
+    this.camera.showcaseDist = dist;
     this.reelOverlay.classList.remove('show');
+    this.syncBody();
   }
 
   /** Hand the scene over to a game screen (which manages its own Match). */
@@ -170,6 +262,7 @@ export class App {
     this.stopScene();
     this.mode = 'game';
     this.reelOverlay.classList.remove('show');
+    this.syncBody();
   }
 
   private stopScene() {
@@ -180,6 +273,7 @@ export class App {
     this.showcase.clear();
     this.reelOverlay.classList.remove('show');
     this.mode = 'none';
+    this.syncBody();
   }
 
   private frame(dt: number, t: number) {
@@ -196,6 +290,7 @@ export class App {
       this.showcase.update(dt, t);
       this.camera.update(dt, new THREE.Vector3(this.showcase.offsetX, 0, 0), t);
     }
+    fx.update(dt);
     this.current?.update?.(dt, t);
   }
 }

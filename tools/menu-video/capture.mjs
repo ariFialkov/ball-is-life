@@ -1,0 +1,351 @@
+/**
+ * Records the main-menu tile loops and the contest stills from the game itself.
+ *
+ * Each scene is stepped at a fixed frame time and drawn frame by frame (so the result does not
+ * depend on how fast this machine renders), then encoded with ffmpeg to public/menu/:
+ *   <scene>.mp4  a short loop (H.264, no sound), the end cross-faded into the start
+ *   <scene>.jpg  its poster
+ *
+ * Usage (the dev server must be running: npx vite --port 5173):
+ *   node tools/menu-video/capture.mjs [scene ...] [--still]
+ * Scenes: quick career playoffs allstar three skills. --still writes one test frame per scene.
+ * Needs Playwright (set PLAYWRIGHT to its module path when it is not installed in the project)
+ * and ffmpeg.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const out = path.join(root, 'public/menu');
+const tmp = path.join(root, 'tools/menu-video/.cache');
+const args = process.argv.slice(2);
+const still = args.includes('--still');
+const want = args.filter((a) => !a.startsWith('--'));
+const FPS = 30;
+// Taller than wide: the tiles are, and the lower part of each sits under the tile's text, so
+// every scene keeps its subject in the upper two thirds of the frame.
+const W = 600;
+const H = 720;
+/** Loop length and the cross-fade back into the start, in frames. */
+const LEN = { quick: 132, career: 96, playoffs: 150, allstar: 102 };
+const FADE = 12;
+
+fs.mkdirSync(out, { recursive: true });
+fs.mkdirSync(tmp, { recursive: true });
+
+const browser = await chromium.launch();
+const page = await (await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 })).newPage();
+page.on('pageerror', (e) => console.log('page error:', e.message));
+// A seeded Math.random, so a scene plays out the same on every pass.
+await page.addInitScript(() => {
+  // No live reload: a take must not restart when a source file is saved.
+  window.WebSocket = class {
+    addEventListener() {}
+    removeEventListener() {}
+    send() {}
+    close() {}
+  };
+  let s = 0x2f6e2b1;
+  window.__seed = (v) => (s = v >>> 0 || 1);
+  Math.random = () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+});
+await page.exposeFunction('__save', (scene, i, url) => {
+  const dir = path.join(tmp, scene);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${String(i).padStart(4, '0')}.jpg`), Buffer.from(url.split(',')[1], 'base64'));
+});
+await page.exposeFunction('__log', (...a) => console.log(...a));
+await page.goto((process.env.URL ?? 'http://localhost:5173') + '/?noreel', { waitUntil: 'load' });
+await page.waitForFunction(() => !!window.__app, null, { timeout: 120000 });
+await page.waitForTimeout(1500);
+
+// Everything below runs in the page.
+await page.evaluate(async ({ FPS }) => {
+  const THREE = await import('/node_modules/.vite/deps/three.js').catch(() => import('three'));
+  const { Match } = await import('/src/match/match.ts');
+  const { TEAMS, teamById } = await import('/src/data/teams.ts');
+  const { Arena } = await import('/src/engine/arena.ts');
+  const { Character } = await import('/src/engine/character.ts');
+  const { RIM_X, RIM_H } = await import('/src/engine/constants.ts');
+  const { dunkContest } = await import('/src/contests/dunk.ts');
+  const { threePointContest } = await import('/src/contests/three.ts');
+  const { skillsChallenge } = await import('/src/contests/skills.ts');
+  const app = window.__app;
+  const R = app.renderer;
+  R.stop();
+  app.ui.style.display = 'none';
+  const dt = 1 / FPS;
+  const cam = R.camera;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const look = V(0, 1, 0);
+  const shoot = (pos, at, fov = 36, ease = 1) => {
+    look.lerp(at, ease);
+    cam.position.copy(pos);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    cam.lookAt(look);
+  };
+  const draw = () => R.renderer.render(R.scene, cam);
+  const grab = () => R.canvas.toDataURL('image/jpeg', 0.95);
+  const empty = () => {
+    app.show({ el: document.createElement('div') });
+    app.takeScene();
+  };
+
+  /**
+   * A clip from a real (bot) game. The game runs until `done` says the last `n` frames are the
+   * clip (a game does not replay the same way twice, so every frame is drawn and the last `n`
+   * are kept). `cam` returns true when the camera jumped, which starts the clip over.
+   */
+  const matchClip = async (name, o, n) => {
+    empty();
+    window.__seed(o.rand);
+    app.camera.mode = 'broadcast';
+    const m = new Match({ teams: o.teams.map(teamById), script: null, quarterLength: 600, userControlled: false, homeIndex: 1, scene: R.scene, camera: app.camera, input: app.input, mobile: false, reel: true, seed: o.seed });
+    const ring = [];
+    let poster = null;
+    for (let i = 0; i < FPS * 900 && poster === null; i++) {
+      m.update(dt);
+      const events = m.takeEvents();
+      if (o.cam(m, i)) ring.length = 0;
+      draw();
+      ring.push(grab());
+      if (ring.length > n) ring.shift();
+      poster = o.done(m, i, events, ring.length === n);
+    }
+    m.dispose();
+    if (poster === null) throw new Error(`${name}: nothing found`);
+    for (let i = 0; i < ring.length; i++) await window.__save(name, i, ring[i]);
+    await window.__save(`${name}-poster`, 0, ring[Math.max(0, Math.min(n - 1, poster))]);
+  };
+
+  /** QUICK GAME: a dunk in a game, from low on the sideline. */
+  const quick = (n) => {
+    let side = 0;
+    let after = -1;
+    const tail = Math.round(FPS * 1.6);
+    return matchClip(
+      'quick',
+      {
+        teams: ['rms', 'atl'],
+        seed: 'menu-quick-3',
+        rand: 77,
+        cam: (m) => {
+          const b = m.ball.pos;
+          const was = side;
+          if (!side || Math.abs(b.x) > 2.5) side = Math.sign(b.x) || 1;
+          const cut = side !== was;
+          const h = m.holder;
+          const at = (h ? V(h.pos.x, 0.5 + h.char.root.position.y * 0.7, h.pos.z) : V(b.x, Math.max(0.5, b.y - 0.8), b.z)).lerp(V(side * RIM_X, RIM_H - 1.7, 0), 0.5);
+          shoot(V(side * (RIM_X - 5.5), 2.3, 7.4), at, 31, cut ? 1 : 0.16);
+          return cut;
+        },
+        done: (m, i, events, full) => {
+          for (const e of events) if (e.type === 'dunk' && e.text.startsWith('THROWS')) after = tail;
+          if (after > 0 && --after === 0) {
+            if (full) return n - tail - 3;
+            after = -1;
+          }
+          return null;
+        },
+      },
+      n,
+    );
+  };
+
+  /** A court with a few players on it, for the posed scene. */
+  const stage = (team, defs, place) => {
+    empty();
+    const g = new THREE.Group();
+    const arena = new Arena({ homeTeam: team, mobile: false });
+    g.add(arena.group);
+    const chars = defs.map((p, i) => {
+      const c = new Character(p, team.kits.home, {});
+      place(c, i);
+      g.add(c.root);
+      return c;
+    });
+    R.scene.add(g);
+    return { arena, chars, done: () => (R.scene.remove(g), chars.forEach((c) => c.dispose())) };
+  };
+
+  /** MY CAREER: one player running the floor, the camera backing away in front of him. */
+  const career = async (n, emit) => {
+    window.__seed(5);
+    const team = teamById('atl');
+    const speed = 3.4;
+    const s = stage(team, [team.roster[0]], (c) => {
+      c.root.position.set(-9, 0, 0.6);
+      c.root.rotation.y = Math.PI / 2;
+      c.setState('run');
+    });
+    const c = s.chars[0];
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      c.root.position.x += speed * dt;
+      c.update(dt, speed);
+      s.arena.update(i * dt);
+      const p = c.root.position;
+      look.set(p.x, 0.92, p.z);
+      shoot(V(p.x + 3.5, 0.85 + u * 0.15, p.z + 1.2 - u * 0.5), look.clone(), 38);
+      draw();
+      await emit(i, i === Math.round(n * 0.3));
+    }
+    s.done();
+  };
+
+  /** PLAYOFFS: the starting five celebrating at centre court. */
+  const playoffs = async (n, emit) => {
+    window.__seed(9);
+    const team = teamById('cap');
+    const s = stage(team, team.roster.slice(0, 5), (c, i) => {
+      c.root.position.set((i - 2) * 1.0, 0, -Math.abs(i - 2) * 0.9);
+      c.root.rotation.y = (i - 2) * -0.16;
+      c.setState('celebrate');
+      c.stateTime = i * 0.37;
+    });
+    look.set(0, 1.5, 0);
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const a = Math.sin(u * Math.PI * 2) * 0.42;
+      for (const c of s.chars) c.update(dt, 0);
+      s.arena.update(i * dt);
+      shoot(V(Math.sin(a) * 6.4, 0.75, Math.cos(a) * 6.4), V(0, 0.85, -0.3), 46);
+      draw();
+      await emit(i, i === Math.round(n * 0.25));
+    }
+    s.done();
+  };
+
+  const contestOpts = (seed) => {
+    const team = teamById('svp');
+    const bots = ['ncv', 'cap', 'pac'].map((id) => ({ def: teamById(id).roster[2], team: teamById(id) }));
+    return { team, player: { ...team.roster[1] }, userName: team.roster[1].name, bots, place: 2, botsAbove: [true, false, false], strip: '', seed, onFinish: () => undefined };
+  };
+  const hideHud = () => document.querySelectorAll('.hud, .contest-hud, .touch-controls, .contest-picker').forEach((e) => (e.style.display = 'none'));
+
+  /** ALL-STAR: a contest dunk by one of the field, from the baseline. */
+  const allstar = async (n, emit) => {
+    window.__seed(21);
+    const screen = dunkContest(app, contestOpts('menu-dunk-2'));
+    app.show(screen);
+    const c = window.__contest;
+    hideHud();
+    // Straight to a bot's turn (the player normally goes first).
+    c.scene.closePicker();
+    if (c.turn) c.turn.char.root.visible = false;
+    c.queue = [];
+    c.turn = null;
+    // A high score to beat, so the bot plans dunks it makes.
+    c.r1.set(-1, 94);
+    c.beginTurn(0);
+    const ring = [];
+    let after = -1;
+    look.set(c.rim.x - 4, 1.6, 0);
+    for (let i = 0; i < FPS * 90; i++) {
+      screen.update(dt, i * dt);
+      c.scene.closePicker();
+      hideHud();
+      const t = c.turn;
+      const ch = t?.char;
+      const a = t?.attempt;
+      if (!ch) break;
+      const p = ch.root.position;
+      const near = Math.min(0.45, Math.max(0, 1 - Math.hypot(c.rim.x - p.x, p.z) / 6) * 0.6);
+      shoot(V(c.rim.x - 3.4, 0.75, 5.8), V(p.x, 0.6 + p.y * 0.75, p.z).lerp(V(c.rim.x, c.rim.y - 1.3, 0), near), 44, 0.35);
+      draw();
+      // A take starts when he sets off and ends a little after the slam.
+      if (a && a.state === 'run' && a.t < dt * 1.5) {
+        ring.length = 0;
+        look.set(p.x, 0.6, p.z);
+        continue;
+      }
+      ring.push(grab());
+      if (ring.length > n) ring.shift();
+      if (after < 0 && a && a.made === true) after = Math.round(FPS * 1.3);
+      if (after > 0 && --after === 0) {
+        if (ring.length >= 90) break;
+        after = -1;
+      }
+    }
+    if (ring.length < 90) throw new Error(`allstar: only ${ring.length} frames`);
+    for (let i = 0; i < ring.length; i++) await window.__save('allstar', i, ring[i]);
+    await window.__save('allstar-poster', 0, ring[ring.length - Math.round(FPS * 1.3) - 8]);
+    app.show({ el: document.createElement('div') });
+  };
+
+  /** Contest stills: the player at the start of each contest, seen from the basket side. */
+  const contestStill = (make, name, wait) => async () => {
+    window.__seed(3);
+    const screen = make(app, contestOpts(`menu-${name}`));
+    app.show(screen);
+    const c = window.__contest;
+    for (let i = 0, left = FPS * wait; i < FPS * 30 && left > 0; i++) {
+      screen.update(dt, i * dt);
+      document.querySelector('.contest-picker button')?.click();
+      hideHud();
+      if (c.scene.chars.length) left--;
+    }
+    const p = c.scene.chars[0].root.position;
+    const to = V(RIM_X - p.x, 0, -p.z).normalize();
+    look.set(p.x, 0.85, p.z);
+    shoot(V(p.x + to.x * 3.4 - to.z * 1.6, 1.1, p.z + to.z * 3.4 + to.x * 1.6), look.clone(), 40);
+    draw();
+    await window.__save(`${name}-poster`, 0, grab());
+    app.show({ el: document.createElement('div') });
+  };
+
+  window.__scenes = {
+    quick,
+    career,
+    playoffs,
+    allstar,
+    three: contestStill(threePointContest, 'three', 1.2),
+    skills: contestStill(skillsChallenge, 'skills', 1.2),
+  };
+  window.__run = async (name, n, still) => {
+    const emit = async (i, poster) => {
+      if (still && !poster) return;
+      const url = grab();
+      if (!still) await window.__save(name, i, url);
+      if (poster) await window.__save(`${name}-poster`, 0, url);
+    };
+    await window.__scenes[name](n, emit);
+    void still;
+  };
+}, { FPS });
+
+const scenes = want.length ? want : ['quick', 'career', 'playoffs', 'allstar', 'three', 'skills'];
+for (const name of scenes) {
+  const n = LEN[name] ? LEN[name] + FADE : 0;
+  fs.rmSync(path.join(tmp, name), { recursive: true, force: true });
+  const t0 = Date.now();
+  await page.evaluate(([name, n, still]) => window.__run(name, n, still), [name, n, still]);
+  const poster = path.join(tmp, `${name}-poster`, '0000.jpg');
+  if (fs.existsSync(poster)) execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', poster, '-q:v', '4', path.join(out, `${name}.jpg`)]);
+  if (LEN[name] && !still) {
+    const dir = path.join(tmp, name);
+    const len = Math.min(LEN[name], fs.readdirSync(dir).length - FADE);
+    // Frames FADE.. play first; the last FADE frames of the take fade into frames 0..FADE, so the loop closes.
+    execFileSync('ffmpeg', [
+      '-y', '-loglevel', 'error',
+      '-framerate', String(FPS), '-start_number', String(FADE), '-i', path.join(dir, '%04d.jpg'),
+      '-framerate', String(FPS), '-start_number', '0', '-i', path.join(dir, '%04d.jpg'),
+      '-filter_complex', `[0:v]trim=end_frame=${len},setpts=PTS-STARTPTS[a];[1:v]trim=end_frame=${FADE},setpts=PTS-STARTPTS[b];[a][b]xfade=transition=fade:duration=${FADE / FPS}:offset=${(len - FADE) / FPS},format=yuv420p[v]`,
+      '-map', '[v]', '-c:v', 'libx264', '-profile:v', 'main', '-preset', 'slow', '-crf', '25', '-movflags', '+faststart', '-an',
+      path.join(out, `${name}.mp4`),
+    ]);
+  }
+  console.log(name, 'done in', Math.round((Date.now() - t0) / 1000), 's');
+}
+await browser.close();

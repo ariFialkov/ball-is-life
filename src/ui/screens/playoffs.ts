@@ -1,9 +1,10 @@
 import { App, h, type Screen } from '../../app/app.ts';
 import { store, type PlayoffSave, type RoundRecord } from '../../app/store.ts';
-import { TEAMS, teamById, type TeamDef } from '../../data/teams.ts';
+import { TEAMS, teamAccent, teamById, type TeamDef } from '../../data/teams.ts';
 import { Rng } from '../../core/rng.ts';
 import { scriptForResult } from '../../core/script.ts';
-import { frame, logoImg, stakePanel, teamCard } from '../common.ts';
+import { arrow, frame, logoImg, stakePanel, teamBanner, teamGrid, teamTheme, teamVars, versus } from '../common.ts';
+import { fx, stopwatch } from '../fx.ts';
 import { gameScreen } from './game.ts';
 import { resultsScreen, type ResultRound } from './results.ts';
 import { menuScreen } from './menu.ts';
@@ -51,26 +52,27 @@ function applyResult(save: PlayoffSave, round: number, mine: TeamDef, opp: TeamD
 }
 
 function setupScreen(app: App): Screen {
-  const f = frame({ title: 'PLAYOFFS', kicker: '8-TEAM BRACKET · SINGLE ELIMINATION', onBack: () => app.show(menuScreen(app)), split: true });
+  const f = frame({ title: 'PLAYOFFS', kicker: '8 TEAMS · SINGLE ELIMINATION', onBack: () => app.show(menuScreen(app)), split: true, cls: 'pick' });
   let mine: TeamDef = teamById(store.data.favTeam);
-  app.showTeam(mine);
-  const grid = h('div', { class: 'grid' });
-  const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, 'ENTER THE PLAYOFFS');
-  const render = () => {
-    grid.innerHTML = '';
-    for (const t of TEAMS) {
-      const c = teamCard(t, t === mine);
-      c.onclick = () => {
-        audio.click();
-        mine = t;
-        store.data.favTeam = t.id;
-        store.save();
-        app.showTeam(t);
-        render();
-      };
-      grid.append(c);
-    }
+  const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'DRAW THE BRACKET'), arrow());
+  const banner = h('div', { style: 'display:contents' });
+  const show = () => {
+    app.showTeam(mine);
+    teamTheme(f.el, mine);
+    banner.innerHTML = '';
+    banner.append(teamBanner(mine));
   };
+  const grid = teamGrid(TEAMS, {
+    selected: () => mine,
+    onPick: (t, card) => {
+      mine = t;
+      store.data.favTeam = t.id;
+      store.save();
+      fx.burstAt(card, [teamAccent(t), '#ffffff']);
+      grid.render();
+      show();
+    },
+  });
   start.onclick = () => {
     audio.click();
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -80,20 +82,16 @@ function setupScreen(app: App): Screen {
     const save: PlayoffSave = { id, teamId: mine.id, bracket: field.map((t) => t.id), results: [], roundsWon: 0, finished: false, staked: 0, paid: 0 };
     store.data.playoffs = save;
     store.save();
-    app.show(bracketScreen(app, save));
+    app.show(drawScreen(app, save));
   };
+  f.setSteps(['YOUR TEAM', 'THE DRAW', 'THE BRACKET'], 0);
   f.body.append(
-    h('div', { class: 'title mid' }, 'CHOOSE YOUR TEAM'),
-    grid,
-    h(
-      'div',
-      { class: 'panel gold' },
-      h('h3', {}, 'HOW IT PAYS'),
-      h('div', { class: 'muted', style: 'font-size:var(--fs-s);margin:6px 0' }, 'Three games to the title. Every game is its own bet: pick your stake before tip-off, and a win pays at that matchup\'s odds. Lose and you are out.'),
-    ),
+    h('div', { class: 'pick-prompt' }, h('b', {}, 'CHOOSE YOUR TEAM'), h('span', {}, 'Three games to the title. Every game is its own bet, staked before tip-off: win and move on, lose and you are out.')),
+    grid.el,
   );
+  f.stage.append(banner);
   f.foot.append(start);
-  render();
+  show();
   return { el: f.el };
 }
 
@@ -128,43 +126,138 @@ function resolveBotGames(save: PlayoffSave, round: number) {
   }
 }
 
+/**
+ * The bracket as a picture: quarter-finals, semi-finals, the final and the champion, joined by
+ * lines. `hidden` holds back quarter-final seeds that the draw has not shown yet.
+ */
+function bracketView(save: PlayoffSave, hidden: Set<string> = new Set()): { el: HTMLElement; seedEl: (id: string) => HTMLElement | null } {
+  const el = h('div', { class: 'bracket' });
+  const bySeed = new Map<string, HTMLElement>();
+  const row = (id: string, r: number, res: PlayoffSave['results'][number] | undefined) => {
+    const t = id === '?' ? null : teamById(id);
+    const seed = t ? save.bracket.indexOf(id) + 1 : 0;
+    const cls = ['br-team'];
+    if (!t) cls.push('tbd');
+    if (res) cls.push(res.winner === id ? 'won' : 'lost');
+    if (id === save.teamId) cls.push('you');
+    if (r === 0 && hidden.has(id)) cls.push('wait');
+    const line = h('div', { class: cls.join(' '), ...(t ? { style: teamVars(t) } : {}) });
+    if (t) line.append(h('b', { class: 'br-seed' }, String(seed)), logoImg(t, 28), h('span', { class: 'br-name' }, h('em', {}, t.name), h('abbr', {}, t.abbr)), h('span', { class: 'br-score' }, res ? String(res.home === id ? res.score[0] : res.score[1]) : ''));
+    else line.append(h('b', { class: 'br-seed' }, ''), h('span', { class: 'br-name' }, 'TO BE DECIDED'));
+    if (t && r === 0) bySeed.set(id, line);
+    return line;
+  };
+  for (let r = 0; r < 3; r++) {
+    const col = h('div', { class: `br-col r${r}` }, h('h4', {}, `${PLAYOFF_ROUND_NAMES[r]}${r < 2 ? 's' : ''}`));
+    const games = roundTeams(save, r).map(([a, b]) => {
+      const res = save.results.find((x) => x.round === r && ((x.home === a && x.away === b) || (x.home === b && x.away === a)));
+      return h('div', { class: `br-mu${a === save.teamId || b === save.teamId ? ' yours' : ''}` }, row(a, r, res), row(b, r, res));
+    });
+    const list = h('div', { class: 'br-games' });
+    if (r < 2) for (let i = 0; i < games.length; i += 2) list.append(h('div', { class: 'br-pair' }, games[i], games[i + 1]));
+    else list.append(...games);
+    col.append(list);
+    el.append(col);
+  }
+  const final = save.results.find((x) => x.round === 2);
+  const champ = final ? teamById(final.winner) : null;
+  const cup = h('div', { class: `br-cup${champ ? ' won' : ''}`, ...(champ ? { style: teamVars(champ) } : {}) });
+  cup.innerHTML = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M18 8h28v14c0 9-6 16-14 16S18 31 18 22z" fill="currentColor"/><path d="M18 12H8c0 10 5 15 12 16M46 12h10c0 10-5 15-12 16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M28 38h8v8h8l3 10H17l3-10h8z" fill="currentColor"/></svg>';
+  cup.append(h('span', {}, champ ? champ.name : 'CHAMPION'));
+  el.append(h('div', { class: 'br-col r3' }, h('h4', {}, 'Champion'), h('div', { class: 'br-games' }, cup)));
+  return { el, seedEl: (id) => bySeed.get(id) ?? null };
+}
+
+/**
+ * The draw: the eight teams come out one at a time, lowest seed first, and take their line in the
+ * bracket. Nothing is decided here that the bracket screen would not show; it is the reveal.
+ */
+function drawScreen(app: App, save: PlayoffSave): Screen {
+  app.startReel();
+  const f = frame({ title: 'THE DRAW', kicker: 'PLAYOFFS · 8 TEAMS · SINGLE ELIMINATION', onBack: null, cls: 'draw' });
+  const mine = teamById(save.teamId);
+  teamTheme(f.el, mine);
+  f.setSteps(['YOUR TEAM', 'THE DRAW', 'THE BRACKET'], 1);
+  const order = [...save.bracket].reverse();
+  const hidden = new Set(save.bracket);
+  const view = bracketView(save, hidden);
+  const card = h('div', { class: 'draw-card' });
+  const go = h('button', { class: 'btn primary', 'data-nav-default': '' }, h('span', {}, 'SKIP'));
+  let shown = 0;
+  let t = -0.7;
+  const tick = stopwatch();
+  let done = false;
+  const reveal = (id: string) => {
+    const team = teamById(id);
+    const seed = save.bracket.indexOf(id) + 1;
+    hidden.delete(id);
+    const line = view.seedEl(id);
+    line?.classList.remove('wait');
+    line?.classList.add('pop');
+    card.innerHTML = '';
+    card.append(
+      h('div', { class: `draw-team${id === save.teamId ? ' you' : ''}`, style: teamVars(team) }, h('div', { class: 'draw-seed' }, h('span', {}, 'SEED'), h('b', {}, String(seed))), logoImg(team, 160), h('div', { class: 'draw-id' }, h('div', { class: 'draw-city' }, team.city), h('div', { class: 'draw-name' }, team.name), h('div', { class: 'draw-ovr' }, `${team.ovr} OVR${id === save.teamId ? ' · YOUR TEAM' : ''}`))),
+    );
+    audio.click();
+    if (line) fx.burstAt(line, [teamAccent(team), '#ffffff'], id === save.teamId ? 40 : 14);
+  };
+  const finish = () => {
+    if (done) return;
+    done = true;
+    for (const id of order.slice(shown)) reveal(id);
+    shown = order.length;
+    const pair = roundTeams(save, 0).find(([a, b]) => a === save.teamId || b === save.teamId)!;
+    const opp = teamById(pair[0] === save.teamId ? pair[1] : pair[0]);
+    card.innerHTML = '';
+    card.append(h('div', { class: 'draw-yours' }, h('div', { class: 'kicker' }, `YOUR QUARTER-FINAL · SEED ${save.bracket.indexOf(mine.id) + 1} v SEED ${save.bracket.indexOf(opp.id) + 1}`), versus(mine, opp)));
+    f.el.classList.add('drawn');
+    go.innerHTML = '';
+    go.append(h('span', {}, 'TO THE BRACKET'), arrow());
+    fx.confetti([teamAccent(mine), '#ffffff', mine.colors.secondary], 90);
+    audio.cheer(0.6);
+  };
+  go.onclick = () => {
+    audio.click();
+    if (!done) finish();
+    else app.show(bracketScreen(app, save));
+  };
+  f.body.append(h('div', { class: 'draw-layout' }, view.el, card));
+  f.foot.append(go);
+  card.append(h('div', { class: 'draw-wait' }, h('b', {}, 'THE DRAW'), h('span', {}, 'Eight teams. Three rounds. One champion.')));
+  return {
+    el: f.el,
+    keepReel: true,
+    update() {
+      if (done) return;
+      t += tick();
+      // Your own team gets a longer look.
+      const gap = shown > 0 && order[shown - 1] === save.teamId ? 1.5 : 0.75;
+      if (t >= gap) {
+        t = 0;
+        if (shown < order.length) reveal(order[shown++]);
+        else finish();
+      }
+    },
+  };
+}
+
 function bracketScreen(app: App, save: PlayoffSave): Screen {
   app.startReel();
-  const f = frame({ title: 'THE BRACKET', kicker: 'PLAYOFFS', onBack: () => app.show(menuScreen(app)) });
+  const f = frame({ title: 'THE BRACKET', kicker: 'PLAYOFFS', onBack: () => app.show(menuScreen(app)), cls: 'bracket-screen' });
   const mine = teamById(save.teamId);
+  teamTheme(f.el, mine);
   const round = save.roundsWon;
   resolveBotGames(save, round);
   store.save();
   const myPair = roundTeams(save, round).find(([a, b]) => a === save.teamId || b === save.teamId);
   const oppId = myPair ? (myPair[0] === save.teamId ? myPair[1] : myPair[0]) : null;
   const opp = oppId && oppId !== '?' ? teamById(oppId) : null;
-
-  const bracket = h('div', { class: 'bracket' });
-  for (let r = 0; r < 3; r++) {
-    const col = h('div', { class: 'round' }, h('h4', {}, PLAYOFF_ROUND_NAMES[r]));
-    for (const [a, b] of roundTeams(save, r)) {
-      const res = save.results.find((x) => x.round === r && ((x.home === a && x.away === b) || (x.home === b && x.away === a)));
-      const line = (id: string) => {
-        const t = id === '?' ? null : teamById(id);
-        const w = res && res.winner === id;
-        const score = res ? (res.home === id ? res.score[0] : res.score[1]) : '';
-        const name = h('span', {});
-        if (t) name.append(logoImg(t, 20), `${t.abbr} ${t.ovr}`);
-        else name.append('TBD');
-        return h('div', { class: `${w ? 'w' : ''} ${id === save.teamId ? 'you' : ''}` }, name, h('span', {}, String(score)));
-      };
-      col.append(h('div', { class: 'mu' }, line(a), line(b)));
-    }
-    bracket.append(col);
-  }
-  const runCol = h('div', { class: 'round ladder' }, h('h4', {}, 'YOUR RUN'));
-  runCol.append(h('div', {}, h('span', {}, 'Games won'), h('span', {}, `${save.roundsWon} / 3`)), h('div', {}, h('span', {}, 'Staked'), h('span', {}, platform.format(save.staked))), h('div', { class: save.paid > 0 ? 'w' : '' }, h('span', {}, 'Won'), h('span', {}, platform.format(save.paid))));
-  bracket.append(runCol);
+  const view = bracketView(save);
 
   const actions = f.foot;
   const lineFor = () => (opp ? platform.lineFor(matchupChance(mine.ovr, opp.ovr)) : null);
   const stake = stakePanel({ label: opp ? `STAKE ON ${mine.abbr} vs ${opp.abbr}` : 'STAKE', line: lineFor(), onChange: () => refresh() });
-  const play = h('button', { class: 'btn primary' }, opp ? `PLAY ${PLAYOFF_ROUND_NAMES[round].toUpperCase()} VS ${opp.abbr}` : 'WAITING');
+  const play = h('button', { class: 'btn primary' }, h('span', {}, opp ? `PLAY THE ${PLAYOFF_ROUND_NAMES[round].toUpperCase()}` : 'WAITING'));
   const leave = h('button', { class: 'btn' }, 'LEAVE THE RUN');
   leave.onclick = () => {
     if (!confirm('Leave this playoff run? Nothing is staked between games, so nothing is lost.')) return;
@@ -194,8 +287,18 @@ function bracketScreen(app: App, save: PlayoffSave): Screen {
     if (r) playRound(app, save, mine, opp, round, r);
   };
   actions.append(leave, play);
-  const strip = `${mine.city.toUpperCase()} ${mine.name.toUpperCase()} · SEED ${save.bracket.indexOf(save.teamId) + 1}`;
-  f.body.append(h('div', { class: 'kicker' }, strip), h('div', { class: 'panel fill' }, bracket), h('div', { class: 'panel gold' }, stake.el));
+  const run = h(
+    'div',
+    { class: 'run-strip' },
+    h('div', {}, h('span', {}, 'YOUR RUN'), h('b', {}, `${mine.name} · SEED ${save.bracket.indexOf(save.teamId) + 1}`)),
+    h('div', {}, h('span', {}, 'WON'), h('b', {}, `${save.roundsWon} / 3`)),
+    h('div', {}, h('span', {}, 'STAKED'), h('b', {}, platform.format(save.staked))),
+    h('div', { class: save.paid > 0 ? 'win' : '' }, h('span', {}, 'PAID'), h('b', {}, platform.format(save.paid))),
+  );
+  const next = h('div', { class: 'panel gold next-game' });
+  if (opp) next.append(h('h3', {}, `NEXT · ${PLAYOFF_ROUND_NAMES[round].toUpperCase()}`), versus(mine, opp), stake.el);
+  else next.append(stake.el);
+  f.body.append(run, h('div', { class: 'bracket-layout' }, view.el, next));
   refresh();
   return { el: f.el, keepReel: true, update: refresh };
 }

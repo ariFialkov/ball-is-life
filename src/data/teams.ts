@@ -175,6 +175,11 @@ function makeRatings(rng: Rng, pos: Position, targetOvr: number, style: TeamDef[
   if (style === 'pace') { r.speed += 5; r.handle += 2; }
   if (style === 'inside') { r.inside += 5; r.dunk += 3; r.reb += 3; }
   if (style === 'defense') { r.def += 6; r.steal += 3; r.block += 3; }
+  return settle(r);
+}
+
+/** Rounds every rating into range and works out the overall from them. */
+function settle(r: Ratings): Ratings {
   for (const k of Object.keys(r) as (keyof Ratings)[]) r[k] = Math.round(clamp(r[k], 35, 99));
   r.ovr = Math.round(
     clamp(
@@ -282,23 +287,88 @@ function assignNames(teams: TeamDef[]): TeamDef[] {
   return teams;
 }
 
+/**
+ * The draft class's own colours: what a MyCareer prospect wears before a team picks him. Not a
+ * league team (it has no roster and plays no games).
+ */
+export const DRAFT_TEAM: TeamDef = {
+  id: 'bil',
+  city: 'Ball Is Life',
+  name: 'Prospect',
+  abbr: 'BIL',
+  colors: { primary: '#0b0d1a', secondary: '#ff2a3d', accent: '#2f7bff' },
+  motif: 'bolt',
+  arena: { name: 'Draft Hall', capacity: 0, city: 'Ball Is Life' },
+  kits: {
+    home: { teamId: 'bil', jersey: '#f7f7f7', trim: '#ff2a3d', shorts: '#f7f7f7', number: '#0b0d1a' },
+    away: { teamId: 'bil', jersey: '#0b0d1a', trim: '#ff2a3d', shorts: '#0b0d1a', number: '#ffffff' },
+  },
+  style: 'balanced',
+  roster: [],
+  ovr: 0,
+};
+
 export function teamById(id: string): TeamDef {
+  if (id === DRAFT_TEAM.id) return DRAFT_TEAM;
   const t = TEAMS.find((x) => x.id === id);
   if (!t) throw new Error(`Unknown team ${id}`);
   return t;
 }
 
+/** A team's brighter colour: for glows and accents on a dark screen (some primaries are near black). */
+export function teamAccent(team: TeamDef): string {
+  const vivid = (hex: string) => {
+    const c = hex.replace('#', '');
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16));
+    const max = Math.max(r, g, b);
+    return max < 70 ? 0 : max - Math.min(r, g, b) + max * 0.35;
+  };
+  const { primary, secondary, accent } = team.colors;
+  return [primary, secondary, accent].reduce((best, c) => (vivid(c) > vivid(best) + 20 ? c : best), primary);
+}
+
+/** A MyCareer build: where a rookie's ratings lean. */
+export type ArchetypeId = 'sharpshooter' | 'slasher' | 'playmaker' | 'lockdown' | 'big';
+
+export interface Archetype {
+  id: ArchetypeId;
+  name: string;
+  line: string;
+  /** Rating changes on top of the position's shape. */
+  boost: Partial<Record<Exclude<keyof Ratings, 'ovr'>, number>>;
+}
+
+export const ARCHETYPES: Archetype[] = [
+  { id: 'sharpshooter', name: 'Sharpshooter', line: 'Deep range and a quick release', boost: { three: 12, mid: 8, handle: 2, inside: -6, dunk: -8, reb: -4, block: -4 } },
+  { id: 'slasher', name: 'Slasher', line: 'Lives at the rim, finishes over people', boost: { dunk: 12, inside: 8, speed: 6, three: -8, mid: -4, pass: -4, def: -2 } },
+  { id: 'playmaker', name: 'Playmaker', line: 'Handles, vision, runs the show', boost: { handle: 10, pass: 12, speed: 4, dunk: -6, reb: -6, block: -6, inside: -4 } },
+  { id: 'lockdown', name: 'Lockdown', line: 'Takes the other team\'s best player away', boost: { def: 12, steal: 10, block: 4, speed: 2, three: -6, mid: -6, handle: -4, pass: -4 } },
+  { id: 'big', name: 'Glass Cleaner', line: 'Boards, blocks and second chances', boost: { reb: 12, block: 10, inside: 6, three: -8, handle: -8, speed: -4 } },
+];
+
+export interface CareerBuild {
+  archetype?: ArchetypeId;
+  number?: number;
+  /** The overall the ratings are built around (a higher draft pick is a better prospect). */
+  ovr?: number;
+}
+
 /** The rookie the player controls in career mode. */
-export function makeCareerPlayer(first: string, last: string, pos: Position): PlayerDef {
+export function makeCareerPlayer(first: string, last: string, pos: Position, build: CareerBuild = {}): PlayerDef {
   const name = `${first} ${last}`.trim();
   const rng = new Rng(`career:${name}`);
-  const ratings = makeRatings(rng, pos, 74, 'balanced');
+  const ratings = makeRatings(rng, pos, build.ovr ?? 74, 'balanced');
+  const arch = ARCHETYPES.find((a) => a.id === build.archetype);
+  if (arch) {
+    for (const [k, v] of Object.entries(arch.boost)) ratings[k as keyof Ratings] += v;
+    settle(ratings);
+  }
   return {
     id: 'you',
     first,
     last,
     name,
-    number: 1,
+    number: build.number ?? 1,
     pos,
     height: { PG: 1.9, SG: 1.96, SF: 2.01, PF: 2.06, C: 2.1 }[pos],
     skin: 2,
@@ -306,4 +376,9 @@ export function makeCareerPlayer(first: string, last: string, pos: Position): Pl
     age: 19,
     ratings,
   };
+}
+
+/** A name for someone outside the league (a draft prospect), from the league's name pools. */
+export function prospectName(rng: Rng): { first: string; last: string } {
+  return { first: rng.pick(FIRST), last: rng.pick(LAST) };
 }

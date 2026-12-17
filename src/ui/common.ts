@@ -2,7 +2,8 @@ import { h } from '../app/app.ts';
 import { platform } from '../platform/rollerz.ts';
 import { formatOdds, type Line } from '../platform/lines.ts';
 import { store } from '../app/store.ts';
-import type { TeamDef } from '../data/teams.ts';
+import { isLight, teamAccent, type PlayerDef, type TeamDef } from '../data/teams.ts';
+import { fx } from './fx.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
 import { audio } from '../engine/audio.ts';
 
@@ -30,58 +31,179 @@ export function refreshBalances() {
   });
 }
 
-/** The header every screen shares: back, kicker + title, the brand, the balance. */
+/** An arrow for buttons and slabs (the typeface's own chevron reads as a comma in italics). */
+export function arrow(dir: 'right' | 'left' = 'right'): HTMLElement {
+  const el = h('i', { class: `arrow ${dir}`, 'aria-hidden': 'true' });
+  el.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 12h14M12 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="square" stroke-linejoin="miter"/></svg>';
+  return el;
+}
+
+/** The header every screen shares: back, kicker + title, the steps of a flow, the brand, the balance. */
 export function topbar(title: string, onBack: (() => void) | null, extra?: HTMLElement, kicker?: string): HTMLElement {
   const head = h('div', { class: 'frame-head' });
   if (onBack) {
-    const b = h('button', { class: 'btn back', 'data-nav-back': '' }, '‹ BACK');
+    const b = h('button', { class: 'btn back', 'data-nav-back': '' }, arrow('left'), h('span', {}, 'BACK'));
     b.onclick = () => {
       audio.click();
       onBack();
     };
     head.append(b);
   }
-  const titleBox = h('div', { class: 'grow' });
+  const titleBox = h('div', { class: 'head-title' });
   if (kicker) titleBox.append(h('div', { class: 'kicker' }, kicker));
   titleBox.append(h('h2', { class: 'title big' }, title));
-  head.append(titleBox);
+  head.append(titleBox, h('div', { class: 'grow' }));
   if (extra) head.append(extra);
   head.append(brand('mini'), balanceEl());
   return head;
+}
+
+export interface Frame {
+  el: HTMLElement;
+  head: HTMLElement;
+  body: HTMLElement;
+  stage: HTMLElement;
+  foot: HTMLElement;
+  /** Shows where a flow is: the steps' names, and which one is current (from 0). */
+  setSteps(names: string[], current: number): void;
+  setTitle(title: string, kicker?: string): void;
 }
 
 /**
  * A screen laid out to fit the viewport: header, body (stacked, or split with an open stage on
  * the right for the 3D scene), and an action bar. Nothing scrolls at the page level.
  */
-export function frame(o: { title: string; kicker?: string; onBack: (() => void) | null; split?: boolean; extra?: HTMLElement }) {
-  const el = h('div', { class: 'screen fade-in' });
-  const head = topbar(o.title, o.onBack, o.extra, o.kicker);
+export function frame(o: { title: string; kicker?: string; onBack: (() => void) | null; split?: boolean; extra?: HTMLElement; cls?: string }): Frame {
+  const el = h('div', { class: `screen${o.cls ? ` ${o.cls}` : ''}` });
+  const steps = h('div', { class: 'steps' });
+  const head = topbar(o.title, o.onBack, steps, o.kicker);
   const body = h('div', { class: `frame-body${o.split ? ' split' : ''}` });
   const left = h('div', { class: 'col' });
   const right = h('div', { class: 'col stage' });
   if (o.split) body.append(left, right);
   const foot = h('div', { class: 'frame-foot' });
   el.append(head, body, foot);
-  return { el, head, body: o.split ? left : body, stage: right, foot };
+  return {
+    el,
+    head,
+    body: o.split ? left : body,
+    stage: right,
+    foot,
+    setSteps(names, current) {
+      steps.innerHTML = '';
+      names.forEach((n, i) => steps.append(h('div', { class: `step${i === current ? ' on' : i < current ? ' done' : ''}` }, h('b', {}, `0${i + 1}`), h('span', {}, n))));
+    },
+    setTitle(title, kicker) {
+      head.querySelector('.title')!.textContent = title;
+      const k = head.querySelector('.kicker');
+      if (k && kicker != null) k.textContent = kicker;
+    },
+  };
 }
+
+/** A team's colours as CSS variables: its primary and secondary, the one that shows on dark, and the ink that reads on the primary. */
+export function teamVars(team: TeamDef): string {
+  return `--tc:${team.colors.primary};--tc2:${team.colors.secondary};--ta:${teamAccent(team)};--tt:${isLight(team.colors.primary) ? '#05070f' : '#ffffff'};--tat:${isLight(teamAccent(team)) ? '#05070f' : '#ffffff'}`;
+}
+
+/** Puts a screen in a team's colours (its accents, glows and the drifting sparks); null takes them off. */
+export function teamTheme(el: HTMLElement, team: TeamDef | null) {
+  el.classList.toggle('themed', !!team);
+  if (!team) {
+    fx.setPalette();
+    return;
+  }
+  el.style.cssText += `;${teamVars(team)}`;
+  fx.setPalette([teamAccent(team), isLight(team.colors.secondary) ? '#ffffff' : teamAccent(team)]);
+}
+
+/** A labelled 0-99 rating bar. */
+export function ratingBar(label: string, value: number): HTMLElement {
+  const v = Math.round(value);
+  return h('div', { class: `rbar${v >= 90 ? ' elite' : ''}` }, h('span', {}, label), h('i', {}, h('u', { style: `width:${Math.max(4, Math.min(100, ((v - 40) / 59) * 100))}%` })), h('b', {}, String(v)));
+}
+
+/** A team's five headline numbers, from its starters. */
+export function teamRatings(team: TeamDef): { label: string; value: number }[] {
+  const five = team.roster.slice(0, 5);
+  const avg = (f: (p: PlayerDef) => number) => five.reduce((a, p) => a + f(p), 0) / five.length;
+  return [
+    { label: 'OFFENSE', value: avg((p) => (p.ratings.three + p.ratings.mid + p.ratings.inside + p.ratings.pass) / 4) },
+    { label: 'DEFENSE', value: avg((p) => (p.ratings.def * 2 + p.ratings.steal + p.ratings.block) / 4) },
+    { label: '3-POINT', value: avg((p) => p.ratings.three) },
+    { label: 'INSIDE', value: avg((p) => (p.ratings.inside + p.ratings.dunk + p.ratings.reb) / 3) },
+    { label: 'PACE', value: avg((p) => (p.ratings.speed + p.ratings.handle) / 2) },
+  ];
+}
+
+/** A rating as a small cell: label, number, a thin bar. */
+export function ratingCell(label: string, value: number): HTMLElement {
+  const v = Math.round(value);
+  return h('div', { class: `rcell${v >= 90 ? ' elite' : ''}` }, h('span', {}, label), h('b', {}, String(v)), h('i', {}, h('u', { style: `width:${Math.max(4, Math.min(100, ((v - 40) / 59) * 100))}%` })));
+}
+
+/**
+ * The team on the stage: its name plate at the top, how it plays and who starts along the bottom,
+ * and the 3D roster showing in between.
+ */
+export function teamBanner(team: TeamDef, tag?: string): HTMLElement {
+  const el = h('div', { class: 'team-banner', style: teamVars(team) });
+  const stats = h('div', { class: 'tb-row' });
+  for (const r of teamRatings(team)) stats.append(ratingCell(r.label, r.value));
+  const five = h('div', { class: 'tb-row tb-five' });
+  for (const p of team.roster.slice(0, 5)) five.append(h('div', {}, h('b', {}, String(p.number)), h('span', {}, p.last), h('i', {}, `${p.pos} · ${p.ratings.ovr}`)));
+  el.append(
+    h(
+      'div',
+      { class: 'tb-top' },
+      h('img', { src: teamLogoDataUrl(team, 192), alt: '' }),
+      h('div', { class: 'tb-id' }, h('div', { class: 'tb-city' }, tag ? `${tag} · ${team.city}` : team.city), h('div', { class: 'tb-name' }, team.name), h('div', { class: 'tb-meta' }, `${team.arena.name} · ${STYLE_NAMES[team.style]}`)),
+      h('div', { class: 'tb-ovr' }, h('b', {}, String(team.ovr)), h('span', {}, 'OVR')),
+    ),
+    h('div', { class: 'tb-stats' }, stats, five),
+  );
+  return el;
+}
+
+/** The two teams of a game, side by side in their own colours. */
+export function versus(a: TeamDef, b: TeamDef, mid = 'VS'): HTMLElement {
+  const side = (t: TeamDef, r: boolean) =>
+    h('div', { class: `vs-side${r ? ' r' : ''}`, style: teamVars(t) }, h('img', { src: teamLogoDataUrl(t, 192), alt: '' }), h('div', { class: 'vs-id' }, h('div', { class: 'vs-city' }, t.city), h('div', { class: 'vs-name' }, t.name), h('div', { class: 'vs-ovr' }, `${t.ovr} OVR`)));
+  return h('div', { class: 'versus' }, side(a, false), h('div', { class: 'vs-mid' }, h('span', {}, mid)), side(b, true));
+}
+
+const STYLE_NAMES: Record<TeamDef['style'], string> = { pace: 'RUN AND GUN', threes: 'THREE-POINT SHOOTING', inside: 'INSIDE POWER', balanced: 'BALANCED', defense: 'DEFENCE FIRST' };
 
 /** A small round-id line for an action bar or a result. */
 export function fineRound(roundId: string): HTMLElement {
   return h('div', { class: 'fine', title: roundId }, `ROUND ${roundId}`);
 }
 
+/** A team tile for the pick grid: its logo on its own colours. */
 export function teamCard(team: TeamDef, selected = false): HTMLElement {
-  const card = h('div', { class: `team-card${selected ? ' selected' : ''}`, style: `--c:${team.colors.primary}` });
-  card.append(
-    h('img', { src: teamLogoDataUrl(team, 128), alt: team.name }),
-    h('div', { class: 'city' }, team.city),
-    h('div', { class: 'name' }, team.name),
-    h('div', { class: 'ovr' }, `${team.ovr} OVR`),
-    h('div', { class: 'chip' }, team.style),
-  );
-  card.setAttribute('title', `${team.city} ${team.name} · ${team.ovr} OVR · ${team.style}`);
+  const card = h('div', { class: `team-card${selected ? ' selected' : ''}`, style: `--c:${team.colors.primary};--c2:${team.colors.secondary};--ca:${teamAccent(team)}` });
+  card.append(h('img', { src: teamLogoDataUrl(team, 128), alt: team.name }), h('div', { class: 'name' }, team.name), h('div', { class: 'ovr' }, String(team.ovr)));
+  card.setAttribute('title', `${team.city} ${team.name} · ${team.ovr} OVR`);
   return card;
+}
+
+/** The team grid of the pick screens. `disabled` greys a team out (your own, when picking an opponent). */
+export function teamGrid(teams: readonly TeamDef[], o: { selected: () => TeamDef; disabled?: (t: TeamDef) => boolean; onPick: (t: TeamDef, card: HTMLElement) => void }): { el: HTMLElement; render: () => void } {
+  const el = h('div', { class: 'grid team-grid' });
+  const render = () => {
+    el.innerHTML = '';
+    for (const t of teams) {
+      const card = teamCard(t, t === o.selected());
+      if (o.disabled?.(t)) card.classList.add('disabled');
+      card.onclick = () => {
+        audio.click();
+        o.onPick(t, card);
+      };
+      el.append(card);
+    }
+  };
+  render();
+  return { el, render };
 }
 
 export interface StakePanelOptions {
@@ -154,11 +276,8 @@ export function settingsSummary(): string {
   return `${s.quarterLength / 60} MIN QUARTERS · ${s.camera.toUpperCase()} CAM`;
 }
 
-/** Line-art for the main-menu tiles. */
+/** A jersey with a number on it, in a team's colour. */
 export const ART = {
-  trophy: `<svg viewBox="0 0 100 100" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round"><path d="M30 14h40v18c0 16-9 28-20 28S30 48 30 32z" fill="rgba(255,210,63,0.9)" stroke="#fff"/><path d="M30 20H16c0 14 6 20 15 22M70 20h14c0 14-6 20-15 22"/><path d="M50 60v14M36 86h28l-4-12H40z" fill="rgba(255,210,63,0.9)"/></svg>`,
-  star: `<svg viewBox="0 0 100 100"><path d="M50 6l12 30 32 2-25 20 9 32-28-18-28 18 9-32L6 38l32-2z" fill="rgba(255,255,255,0.95)" stroke="#00d9ff" stroke-width="4" stroke-linejoin="round"/></svg>`,
-  gear: `<svg viewBox="0 0 100 100" fill="none" stroke="rgba(255,255,255,0.9)" stroke-width="7"><circle cx="50" cy="50" r="15"/><path d="M50 8v14M50 78v14M8 50h14M78 50h14M20 20l10 10M70 70l10 10M80 20L70 30M30 70L20 80"/></svg>`,
   jersey: (num: string, color: string) =>
     `<svg viewBox="0 0 100 100"><path d="M30 8l-22 12 8 22 10-4v54h48V38l10 4 8-22-22-12c-2 8-9 12-20 12S32 16 30 8z" fill="${color}" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><text x="50" y="74" text-anchor="middle" font-family="Barlow Condensed, Impact, sans-serif" font-weight="900" font-size="38" fill="#fff">${num}</text></svg>`,
 };
