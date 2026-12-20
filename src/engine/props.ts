@@ -229,17 +229,19 @@ export function makeBallRack(team: TeamDef, len: number): THREE.Group {
 }
 
 /**
- * Where the trophy is held: how far above its foot, and how far out from its middle, each palm
- * goes (Character.gripProp). The hands are closed fists: the palm point is on the inside of the
- * fist near its top, so the fist itself is a little further out and lower, round the handle.
+ * Where the trophy is held: each handle starts as a straight bar running out level from the foot
+ * of the bowl, TROPHY_GRIP_Y above the trophy's foot, and a fist closes round it TROPHY_GRIP_R out
+ * from the middle (Character.gripBars), thumb toward the bowl.
  */
-export const TROPHY_GRIP_Y = 0.205;
-export const TROPHY_GRIP_R = 0.115;
+export const TROPHY_GRIP_Y = 0.095;
+export const TROPHY_GRIP_R = 0.14;
+/** Radius of the handles' bar (m). */
+export const TROPHY_BAR_R = 0.0115;
 
 /**
  * The championship trophy: a gold cup with a handle either side (along its own X) on a short stem
- * and a dark foot, a gold basketball sitting in it. Short below the handles, so held overhead its
- * foot clears the head. Stands on y = 0.
+ * and a dark foot, a gold basketball sitting in it. Short below the handles, so held overhead by
+ * them it clears the head. Stands on y = 0.
  */
 export function makeTrophy(): THREE.Group {
   const g = new THREE.Group();
@@ -272,10 +274,16 @@ export function makeTrophy(): THREE.Group {
     ball.add(t);
   }
   g.add(foot, cup, ball);
-  // The handles: out from low on the bowl, up, and back in under the rim. The fist goes round the upright part.
+  // The handles: a level bar out from the foot of the bowl (where the hands go), a rounded corner,
+  // up, and back in under the rim.
   for (const side of [1, -1]) {
-    const path = new THREE.CatmullRomCurve3(([[0.07, 0.102], [0.15, 0.088], [0.196, 0.122], [0.2, 0.19], [0.172, 0.24], [0.118, 0.25]] as [number, number][]).map(([r, y]) => new THREE.Vector3(r * side, y, 0)));
-    const handle = new THREE.Mesh(new THREE.TubeGeometry(path, 28, 0.0115, 10), gold);
+    const Y = TROPHY_GRIP_Y;
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    const P = (r: number, y: number) => new THREE.Vector3(r * side, y, 0);
+    path.add(new THREE.LineCurve3(P(0.062, Y), P(0.198, Y)));
+    path.add(new THREE.QuadraticBezierCurve3(P(0.198, Y), P(0.226, Y), P(0.226, Y + 0.028)));
+    path.add(new THREE.CatmullRomCurve3([P(0.226, Y + 0.028), P(0.226, Y + 0.1), P(0.205, 0.235), P(0.165, 0.262), P(0.118, 0.262)]));
+    const handle = new THREE.Mesh(new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, 64, TROPHY_BAR_R, 10), gold);
     handle.name = side > 0 ? 'trophyHandleR' : 'trophyHandleL';
     g.add(handle);
   }

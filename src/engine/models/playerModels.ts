@@ -339,12 +339,68 @@ const RIM = `float rimF = pow( 1.0 - clamp( dot( normal, normalize( vViewPositio
 	outgoingLight += vec3( 1.0, 0.94, 0.89 ) * rimF * 0.22 * diffuseColor.rgb;
 #include <opaque_fragment>`;
 
+/**
+ * The hands are sculpted relaxed: the palm, then the fingers bent forward at the knuckles and
+ * straight on from there, a hook. To close one round a bar (a trophy's handle) the shader bends
+ * the outer part of the fingers on round toward the palm before the mesh is skinned, in the wrist's
+ * own frame (where, for the right hand, the fingers hang along -y, the palm faces -x and the thumb
+ * is on the +z side; the left hand is its mirror in x).
+ *
+ * In that frame, in units of height: a bar gripped in the fist runs along z through CHANNEL (right
+ * hand; the left's has x the other way). The fingers bend about an axis along z through PIVOT, the
+ * more the further they are along it, up to TURN radians, all but the thumb.
+ */
+export const FIST = { CHANNEL: [-0.036, -0.062, -0.004] as const, PIVOT: [-0.03, -0.074] as const, TURN: 1.35 };
+
+const r4 = (v: number) => v.toFixed(4);
+/** The fist (see FIST): bends a point (or, with `dir`, a normal) of either hand. */
+const FIST_GLSL = `
+uniform vec2 uFist;
+uniform mat4 uWristL; uniform mat4 uWristLInv; uniform mat4 uWristR; uniform mat4 uWristRInv;
+float bilBoneW(float bone) {
+  vec4 on = step(abs(skinIndex - vec4(bone)), vec4(0.5));
+  return dot(on, skinWeight);
+}
+// One hand, in its wrist's frame, as the right hand (s = -1 mirrors the left onto it).
+vec3 bilCurl(vec3 p, float s, float k, bool dir, vec3 at) {
+  vec3 q = vec3(at.x * s, at.y, at.z);
+  float w = (1.0 - smoothstep(-0.040, -0.026, q.x)) * (1.0 - smoothstep(-0.070, -0.058, q.y)) * (1.0 - smoothstep(0.016, 0.030, q.z));
+  float a = -${r4(FIST.TURN)} * k * w;
+  float c = cos(a), sn = sin(a);
+  vec3 v = vec3(p.x * s, p.y, p.z);
+  vec2 piv = dir ? vec2(0.0) : vec2(${r4(FIST.PIVOT[0])}, ${r4(FIST.PIVOT[1])});
+  vec2 d = v.xy - piv;
+  v.xy = vec2(d.x * c - d.y * sn, d.x * sn + d.y * c) + piv;
+  return vec3(v.x * s, v.y, v.z);
+}
+vec3 bilFist(vec3 at, vec3 p, bool dir) {
+  if (uFist.x + uFist.y < 0.001) return p;
+  float hom = dir ? 0.0 : 1.0;
+  float wr = bilBoneW(${RIG_BONES.indexOf('rWrist')}.0) * uFist.y;
+  float wl = bilBoneW(${RIG_BONES.indexOf('lWrist')}.0) * uFist.x;
+  if (wr > 0.001) {
+    vec3 a = (uWristRInv * vec4(at, 1.0)).xyz;
+    vec3 q = bilCurl((uWristRInv * vec4(p, hom)).xyz, 1.0, uFist.y, dir, a);
+    p = mix(p, (uWristR * vec4(q, hom)).xyz, bilBoneW(${RIG_BONES.indexOf('rWrist')}.0));
+  }
+  if (wl > 0.001) {
+    vec3 a = (uWristLInv * vec4(at, 1.0)).xyz;
+    vec3 q = bilCurl((uWristLInv * vec4(p, hom)).xyz, -1.0, uFist.x, dir, a);
+    p = mix(p, (uWristL * vec4(q, hom)).xyz, bilBoneW(${RIG_BONES.indexOf('lWrist')}.0));
+  }
+  return dir ? normalize(p) : p;
+}
+`;
+
 export interface ModelBody {
   mesh: THREE.SkinnedMesh;
   /** Draws the lettering again (the web font has arrived). */
   repaint(): void;
+  /** Closes each hand (0: as sculpted, 1: a fist round a bar; see FIST below). */
+  fist(l: number, r: number): void;
   dispose(): void;
 }
+
 
 /**
  * A player's body: the shared mesh of his build, bound to his own bones and sized to his height,
@@ -371,12 +427,22 @@ export function buildModelBody(type: string, bones: THREE.Bone[], h: number, who
     uTRef: { value: new THREE.Vector4(t.tint.white, t.tint.grey, t.tint.skin, 1) },
     uTCut: { value: new THREE.Vector2(t.tint.waist, t.tint.ankle) },
   };
+  // The wrists at bind (units of height) and back, for the fists.
+  const wristAt = (name: RigBone) => new THREE.Matrix4().fromArray(t.bind[RIG_BONES.indexOf(name)]);
+  const fistUniforms = {
+    uFist: { value: new THREE.Vector2(0, 0) },
+    uWristL: { value: wristAt('lWrist') },
+    uWristLInv: { value: wristAt('lWrist').invert() },
+    uWristR: { value: wristAt('rWrist') },
+    uWristRInv: { value: wristAt('rWrist').invert() },
+  };
   const mat = rimMaterial({ map: body.map, roughness: 0.62 });
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms);
+    Object.assign(s.uniforms, uniforms, fistUniforms);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBindP;\nvarying vec3 vBindN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBindP = position;\nvBindN = normal;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBindP;\nvarying vec3 vBindN;\n${FIST_GLSL}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = bilFist(position, objectNormal, true);')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBindP = position;\nvBindN = normal;\ntransformed = bilFist(position, position, false);');
     s.fragmentShader = s.fragmentShader
       .replace(
         '#include <common>',
@@ -455,6 +521,9 @@ varying vec3 vBindP; varying vec3 vBindN;`,
     repaint() {
       paintKitDecal(team, kit, def, kit.jersey, 1024, decal.image as HTMLCanvasElement);
       decal.needsUpdate = true;
+    },
+    fist(l, r) {
+      fistUniforms.uFist.value.set(l, r);
     },
     dispose() {
       mesh.skeleton.dispose();

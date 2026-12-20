@@ -238,9 +238,10 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
    * over his head; the other four, behind him, clap until it goes up and then go wild.
    *
    * His clip (a Mixamo trophy lift) dips, then drives both hands up over the head. The trophy waits
-   * exactly where the middle of his hands is at the bottom of the dip; his hands close on its bowl
-   * as he goes down (gripProp), and from there the trophy goes where his hands go and the hands
-   * are held on it, so it never slides in them.
+   * exactly between his fists at the bottom of the dip, its handles' bars along the line between
+   * them; his hands close round the bars as he goes down (gripBars: the fingers close, each bar runs
+   * through the hollow of its fist), and from there the trophy goes where his fists go and they are
+   * held on it, so it never slides in them.
    */
   const playoffs = async (n, emit) => {
     window.__seed(9);
@@ -276,7 +277,10 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
     R.scene.add(probe.root);
     probe.playClip(CL.trophy, GRAB);
     probe.update(0, 0);
-    const rest = probe.handsMid(V(0, 0, 0)).clone();
+    const fl = probe.fistPoint('l', V(0, 0, 0)).clone();
+    const fr = probe.fistPoint('r', V(0, 0, 0)).clone();
+    const rest = fl.clone().add(fr).multiplyScalar(0.5);
+    const restAxis = fr.clone().sub(fl).setY(0).normalize();
     R.scene.remove(probe.root);
     probe.dispose();
     const trophy = makeTrophy();
@@ -335,6 +339,8 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
     const up = V(0, 1, 0);
     const axis = V(1, 0, 0);
     const lp = V(0, 0, 0);
+    const gl = V(0, 0, 0);
+    const gr = V(0, 0, 0);
     const fwd = V(0, 0, 1);
     const basis = new THREE.Matrix4();
     const state = CAST.map(() => ({ k: -1, until: 0 }));
@@ -343,19 +349,29 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
       const t = i * dt;
       cap.update(dt * rate(t), 0);
       const tau = cap.clipTime;
-      // The trophy: on its stand until his hands have closed on it, then wherever the middle of them is, level with the line between them.
-      cap.handsMid(mid);
-      cap.lHand.getWorldPosition(lp);
-      cap.rHand.getWorldPosition(axis).sub(lp).normalize();
+      // The trophy: on its stand until his hands have closed on it, then between his fists, its
+      // bars along the line between them, standing up.
       const held = tau >= GRAB;
-      // (Up, he carries it a little in front of where the clip has his hands: over his brow, clear of his head.)
-      const centre = held ? mid.addScaledVector(fwd.set(0, 0, 1), 0.09 * smooth(0.45, 0.8, tau)) : rest;
-      // Its handles lie along the line between his hands (level, while it stands on the stand).
-      if (!held) axis.setY(0).normalize();
+      cap.fistPoint('l', lp);
+      cap.fistPoint('r', mid);
+      if (held) axis.subVectors(mid, lp).normalize();
+      else axis.copy(restAxis);
+      // (Up, a little further forward than the clip has his fists, so the trophy's foot is clear of his head.)
+      const raise = smooth(0.5, 0.8, tau);
+      const centre = held ? mid.clone().add(lp).multiplyScalar(0.5).add(fwd.set(0, 0.0, 0.1 * raise)) : rest.clone();
+      // His fists on its bars, closing as they get there.
+      cap.gripBars(gl.copy(centre).addScaledVector(axis, -TROPHY_GRIP_R), gr.copy(centre).addScaledVector(axis, TROPHY_GRIP_R), axis, smooth(0.16, GRAB, tau));
+      // Held, it then goes exactly where his fists got to (at full stretch an arm can fall short of
+      // where it was asked to go): the bars run through them whatever.
+      if (held) {
+        cap.fistPoint('l', lp);
+        cap.fistPoint('r', mid);
+        axis.subVectors(mid, lp).normalize();
+        centre.copy(mid).add(lp).multiplyScalar(0.5);
+      }
       up.set(0, 1, 0).addScaledVector(axis, -axis.y).normalize();
       trophy.quaternion.setFromRotationMatrix(basis.makeBasis(axis, up, fwd.crossVectors(axis, up)));
       trophy.position.copy(centre).addScaledVector(up, -TROPHY_GRIP_Y);
-      cap.gripProp(centre.clone(), TROPHY_GRIP_R, smooth(0.16, GRAB, tau));
 
       s.chars.slice(1).forEach((c, k) => {
         const m = CAST[k];

@@ -3941,6 +3941,8 @@ export class Match {
     const turnCap = dt * (this.holder === a ? 10 : 16);
     a.yaw += turning ? clamp(diff, -dt * 9.5, dt * 9.5) : clamp(diff * Math.min(1, dt * 12), -turnCap, turnCap);
     c.root.rotation.y = a.yaw + spinOffset;
+    // Where he is turning to: his eyes get there before his body does.
+    c.headingGoal = a.facing + spinOffset;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
     c.dribbling = this.holder === a && live && act === 'none' && this.gathered !== a && !(m && m.from !== m.to);
     // Ball held in both hands: put it where it belongs for the pose; the palms go onto it.

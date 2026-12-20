@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { teamById, type Kit, type PlayerDef } from '../data/teams.ts';
 import { buildBody, SKELETON_BONES, type BuiltBody, type SkeletonBone } from './body.ts';
 import { getClip, type Clip } from './anim/clips.ts';
-import { bodyArmhole, bodyRig, bodyTorso, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
+import { FIST, bodyArmhole, bodyRig, bodyTorso, bodyTypeFor, buildModelBody, buildModelHead, modelsReady, type ModelBody, type ModelHead } from './models/playerModels.ts';
 import { J, TORSO_N, armholeDistance, bulkFor, jerseyProfile } from './bodyShape.ts';
 import { BALL_R } from './constants.ts';
 import { dribbleAt, dribbleTiming, type DribbleParams, type DribbleTiming } from './dribble.ts';
@@ -182,7 +182,25 @@ const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _g1 = new THREE.Vector3();
-const _gripAxis = new THREE.Vector3();
+const _gz = new THREE.Vector3();
+const _gk = new THREE.Vector3();
+const _gx = new THREE.Vector3();
+const _gw = new THREE.Vector3();
+const _gq = new THREE.Quaternion();
+const _gq2 = new THREE.Quaternion();
+const _gm = new THREE.Matrix4();
+const _ik1 = new THREE.Vector3();
+const _ik2 = new THREE.Vector3();
+const _ik3 = new THREE.Vector3();
+const _ik4 = new THREE.Vector3();
+const _ik5 = new THREE.Vector3();
+const _ik6 = new THREE.Vector3();
+const _ik7 = new THREE.Vector3();
+const _ik8 = new THREE.Vector3();
+const _ik9 = new THREE.Vector3();
+const _ikq = new THREE.Quaternion();
+const _ikq2 = new THREE.Quaternion();
+const _ikq3 = new THREE.Quaternion();
 const _g2 = new THREE.Vector3();
 const _g3 = new THREE.Vector3();
 const _g4 = new THREE.Vector3();
@@ -474,7 +492,6 @@ export class Character {
   readonly lookAltPt = new THREE.Vector3();
   private lookW = 0;
   private lookYaw = 0;
-  private lookYawV = 0;
   private lookPitch = 0;
   private lookPitchV = 0;
   private glanceT = 1.5 + Math.random() * 3;
@@ -495,8 +512,16 @@ export class Character {
   private readonly tiltKeep = { l: 0, r: 0 };
   private lookChest = 1;
   /** How far the eyes lead the body into a turn (rad), eased (critically damped) so it never flickers. */
-  private turnLead = 0;
-  private turnLeadV = 0;
+  /** Where the eyes point (world yaw), and how fast that is turning: held in the world, so a body turning under them does not carry them round. */
+  private lookWorld = 0;
+  private lookWorldV = 0;
+  private lookInit = false;
+  /**
+   * Where the body is turning to (world yaw), when the caller knows (the match: the player's facing,
+   * which the body then catches up with). The eyes get there first. Null: worked out from how fast
+   * the body is turning, which can only follow.
+   */
+  headingGoal: number | null = null;
 
   // --- Dribble: the hand pushes and receives the ball (see dribble.ts); the arm reaches it with IK.
   /** Set by the caller each frame: a live dribble with no hand switch in progress. */
@@ -786,32 +811,90 @@ export class Character {
     return this.rHand.getWorldPosition(out).add(_g4).multiplyScalar(0.5);
   }
 
+  /** Where a bar held in this hand's fist runs through it (world; see FIST), as the hand is now. */
+  fistPoint(side: 'l' | 'r', out: THREE.Vector3): THREE.Vector3 {
+    const wr = this.bones[`${side}Wrist`];
+    wr.updateWorldMatrix(true, false);
+    const [cx, cy, cz] = FIST.CHANNEL;
+    return out.set(side === 'r' ? cx : -cx, cy, cz).multiplyScalar(this.h).applyMatrix4(wr.matrixWorld);
+  }
+
   /**
-   * Both hands onto something round held between them while a clip plays (the bowl of a trophy):
-   * each palm flat on its own side of it, `r` from the middle `centre` (world), along the line the
-   * clip has the hands on. `w` (0..1) eases the hands on from where the clip has them. Call after
-   * update(): a clip knows nothing of what is in the hands, so left alone they wander off it.
+   * Both hands closed round a bar each while a clip plays (a trophy's handles): `l` and `r` are
+   * where on each bar the fist goes (world), `across` the way the bars run, from the left hand to the
+   * right (each fist has its thumb toward the other). Each hand is turned so the bar runs through
+   * the hollow of its fist and is put there by moving the arm (the elbow staying on the side the
+   * clip has it); how far round the bar the hand is (knuckles up, forward, down) is the clip's own,
+   * so the wrists stay as the clip has them as nearly as a grip allows. The fingers close round it.
+   * `w` (0..1) eases the hands on from where the clip has them. Call after update().
    */
-  gripProp(centre: THREE.Vector3, r: number, w = 1) {
+  gripBars(l: THREE.Vector3, r: THREE.Vector3, across: THREE.Vector3, w = 1) {
+    this.modelBody?.fist(smoothRange(0.55, 1, w), smoothRange(0.55, 1, w));
     if (w <= 0) return;
     this.root.updateMatrixWorld(true);
-    this.lHand.getWorldPosition(_g4);
-    this.rHand.getWorldPosition(_g5);
-    // (Its own vector: the arm solver uses the shared ones.)
-    const axis = _gripAxis.subVectors(_g5, _g4);
-    if (axis.lengthSq() < 1e-8) return;
-    axis.normalize();
-    const g = this.holdGoal;
     for (const side of ['l', 'r'] as const) {
-      const s = side === 'r' ? 1 : -1;
-      g.normal.copy(axis).multiplyScalar(-s);
-      g.target.copy(centre).addScaledVector(axis, s * r);
-      g.flex = 0.1;
-      g.w = w;
-      // (Unguarded: the guard that keeps a reach out of the chest takes a target over the head for one through it.)
-      this.solveHand(side, g, false);
+      const wr = this.bones[`${side}Wrist`];
+      // The bar through the fist runs along the wrist's z (thumb side +): toward the other hand.
+      const z = _gz.copy(across).multiplyScalar(side === 'r' ? -1 : 1).normalize();
+      // Knuckles (the wrist's -y) as the clip has them, turned round the bar to square with it.
+      wr.getWorldQuaternion(_gq);
+      const k = _gk.set(0, -1, 0).applyQuaternion(_gq);
+      k.addScaledVector(z, -k.dot(z));
+      if (k.lengthSq() < 1e-6) k.set(0, 1, 0).addScaledVector(z, -z.y);
+      k.normalize();
+      const y = _gk.negate();
+      const x = _gx.crossVectors(y, z);
+      _gq2.setFromRotationMatrix(_gm.makeBasis(x, y, z));
+      // Where the wrist goes for the bar to be in the hollow of the fist.
+      const [cx, cy, cz] = FIST.CHANNEL;
+      _gw.set(side === 'r' ? cx : -cx, cy, cz).multiplyScalar(this.h).applyQuaternion(_gq2);
+      _gw.negate().add(side === 'r' ? r : l);
+      this.placeWrist(side, _gw, _gq2, w);
     }
     this.followHelpers();
+  }
+
+  /**
+   * Puts one wrist at `pos` turned `q` (world), by the shoulder and the elbow (two-bone IK, the
+   * elbow staying on the side it is), blended over the pose as it is by `w`.
+   */
+  private placeWrist(side: 'l' | 'r', pos: THREE.Vector3, q: THREE.Quaternion, w: number) {
+    const sh = this.bones[`${side}Shoulder`];
+    const el = this.bones[`${side}Elbow`];
+    const wr = this.bones[`${side}Wrist`];
+    const S = sh.getWorldPosition(_ik1);
+    const E = el.getWorldPosition(_ik2);
+    const W = wr.getWorldPosition(_ik3);
+    const a = E.distanceTo(S);
+    const b = W.distanceTo(E);
+    const T = _ik4.copy(W).lerp(pos, w);
+    const u = _ik5.subVectors(T, S);
+    const d = Math.max(Math.abs(a - b) + 1e-4, Math.min(a + b - 1e-4, u.length()));
+    u.normalize();
+    // The elbow's side: where it is now, square to the shoulder-to-wrist line.
+    const v = _ik6.subVectors(E, S);
+    v.addScaledVector(u, -v.dot(u));
+    if (v.lengthSq() < 1e-8) v.set(0, -1, 0).addScaledVector(u, u.y);
+    v.normalize();
+    const ca = Math.max(-1, Math.min(1, (a * a + d * d - b * b) / (2 * a * d)));
+    const E2 = _ik7.copy(S).addScaledVector(u, a * ca).addScaledVector(v, a * Math.sqrt(1 - ca * ca));
+    // Shoulder: the upper arm onto its new line (the least turn that does it).
+    const turnBone = (bone: THREE.Bone, from: THREE.Vector3, to: THREE.Vector3) => {
+      _ikq.setFromUnitVectors(from.normalize(), to.normalize());
+      bone.getWorldQuaternion(_ikq2).premultiply(_ikq);
+      bone.parent!.getWorldQuaternion(_ikq3).invert();
+      bone.quaternion.copy(_ikq3.multiply(_ikq2));
+      bone.updateWorldMatrix(false, true);
+    };
+    turnBone(sh, _ik8.subVectors(E, S), _ik9.subVectors(E2, S));
+    // Elbow: the forearm onto the line to the wrist.
+    const W1 = wr.getWorldPosition(_ik3);
+    turnBone(el, _ik8.subVectors(W1, E2), _ik9.copy(S).addScaledVector(u, d).sub(E2));
+    // Wrist: turned as asked.
+    wr.getWorldQuaternion(_ikq2).slerp(q, w);
+    el.getWorldQuaternion(_ikq3).invert();
+    wr.quaternion.copy(_ikq3.multiply(_ikq2));
+    wr.updateWorldMatrix(false, true);
   }
 
   /** The clip playing: null when the coded animation is running. */
@@ -1508,14 +1591,6 @@ export class Character {
     // A small dip of the chest as each foot lands, and the shoulders turning against the hips.
     B.chest.rotation.x += 0.5 * lean + 0.65 * this.fold + 0.035 * g * Math.max(0, -Math.cos(2 * this.phase));
     B.chest.rotation.y += -s * 0.06 * g;
-    // Into a turn the eyes go first, then the shoulders; the hips follow.
-    const leadT = Math.max(-0.3, Math.min(0.3, this.yawRate * 0.05)) * gw * grounded;
-    const Kl = 120;
-    this.turnLeadV += ((leadT - this.turnLead) * Kl - this.turnLeadV * 2 * Math.sqrt(Kl)) * dt;
-    this.turnLead += this.turnLeadV * dt;
-    B.chest.rotation.y += 0.45 * this.turnLead;
-    B.neck.rotation.y += 0.5 * this.turnLead;
-    B.head.rotation.y += 0.7 * this.turnLead;
     // Breathing lifts the chest (harder when winded).
     B.chest.rotation.x -= grounded * Math.sin(this.breathPh) * (0.012 + 0.02 * this.exert);
     if (gw > 0.001) {
@@ -1539,8 +1614,14 @@ export class Character {
 
   /**
    * Eyes on the play: the head (and a little of the chest) turns to what he is watching, with now and
-   * then a quick glance at something else, through critically damped springs (a head turns quickly but
-   * never snaps). Beyond what the neck can turn it holds at the limit rather than whipping round.
+   * then a quick glance at something else.
+   *
+   * The eyes are aimed in the world, not on the body: when the body turns under them they stay on
+   * what they are looking at (the neck turns the other way), and are only carried round when the
+   * neck can turn no further. Into a turn they lead: they go at once to where the body is turning
+   * (headingGoal), faster than the body turns, and the shoulders and then the hips follow them
+   * round, the way a player looks where he is going before he goes there. Beyond what the neck can
+   * turn they hold at the limit on the side he is turning to.
    */
   private lookStep(dt: number, gw: number) {
     const B = this.bones;
@@ -1556,42 +1637,69 @@ export class Character {
     }
     const tgt = this.glanceOn > 0 && this.lookAlt ? this.lookAlt : this.lookAt;
     this.lookW += ((tgt ? gw : 0) - this.lookW) * Math.min(1, dt * 5);
-    let yT = 0;
+    const yaw = this.root.rotation.y;
+    _tq.copy(this.hips.quaternion).multiply(B.spine.quaternion).multiply(B.chest.quaternion);
+    _tf.set(0, 0, 1).applyQuaternion(_tq);
+    const chestW = yaw + Math.atan2(_tf.x, _tf.z);
+    // What is left of the turn the body is making: what the caller says, else a guess from how fast it is turning.
+    const left = this.headingGoal !== null ? wrapPi(this.headingGoal - yaw) : Math.max(-0.6, Math.min(0.6, this.yawRate * 0.08));
+    const turning = smoothRange(0.15, 0.6, Math.abs(left)) * gw;
+    let want = chestW;
     let pT = 0;
     if (tgt) {
-      const yaw = this.root.rotation.y;
       const dx = tgt.x - this.root.position.x;
       const dz = tgt.z - this.root.position.z;
-      const lx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
-      const lz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
-      _tq.copy(this.hips.quaternion).multiply(B.spine.quaternion).multiply(B.chest.quaternion);
-      _tf.set(0, 0, 1).applyQuaternion(_tq);
-      const chestYaw = Math.atan2(_tf.x, _tf.z);
-      const raw = wrapPi(Math.atan2(lx, lz) - chestYaw);
-      // (Right behind him: keep turning the way he already is, rather than flipping sides.)
-      yT = Math.abs(raw) > 1.35 ? Math.sign(this.lookYaw || raw) * 1.35 : raw;
+      want = Math.atan2(dx, dz);
       const eye = this.h * J.head + this.current.hipsY + this.current.jump;
-      const dist = Math.max(0.4, Math.hypot(lx, lz));
+      const dist = Math.max(0.4, Math.hypot(dx, dz));
       pT = Math.max(-0.4, Math.min(0.55, Math.atan2(eye - tgt.y, dist) - 0.06));
     }
+    // Into a turn: to where he is going (the ball or the basket is usually there too).
+    if (turning > 0) want += wrapPi(yaw + left - want) * turning;
+    // Beyond what the neck can turn: the limit, on the side he is turning to; else the side it is
+    // on, or, right behind him, the side he already looks to (rather than flipping sides).
+    const LIM = 1.4;
+    const rel = wrapPi(want - chestW);
+    if (Math.abs(rel) > LIM) {
+      const side = Math.abs(left) > 0.15 ? Math.sign(left) : Math.abs(rel) > 2.7 ? Math.sign(this.lookYaw || rel) : Math.sign(rel);
+      want = chestW + side * LIM;
+    }
+    if (!this.lookInit) {
+      this.lookInit = true;
+      this.lookWorld = want;
+      this.lookWorldV = 0;
+    }
+    // Quick into a turn (well ahead of the body, which turns at up to 16 rad/s), easy otherwise; a
+    // moment to get going either way, so the head never jerks.
+    const d = wrapPi(want - this.lookWorld);
+    const rate = 7 + 15 * turning;
+    const cap = 6 + 16 * turning;
+    const v = Math.max(-cap, Math.min(cap, d * rate));
+    this.lookWorldV += (v - this.lookWorldV) * Math.min(1, dt * 35);
+    this.lookWorld = wrapPi(this.lookWorld + this.lookWorldV * dt);
+    // (Held to what the neck can do: past it, the body carries the head round.)
+    let ry = wrapPi(this.lookWorld - chestW);
+    if (Math.abs(ry) > LIM + 0.05) {
+      ry = Math.sign(ry) * (LIM + 0.05);
+      this.lookWorld = wrapPi(chestW + ry);
+    }
+    this.lookYaw = ry;
     const K = 70;
     const C = 2 * Math.sqrt(K);
-    this.lookYawV += ((yT - this.lookYaw) * K - this.lookYawV * C) * dt;
-    this.lookYawV = Math.max(-7, Math.min(7, this.lookYawV));
-    this.lookYaw += this.lookYawV * dt;
     this.lookPitchV += ((pT - this.lookPitch) * K - this.lookPitchV * C) * dt;
     this.lookPitch += this.lookPitchV * dt;
-    const w = this.lookW;
-    if (w < 0.001) return;
-    const ly = this.lookYaw * w;
-    const lp = this.lookPitch * w;
+    if (gw < 0.001) return;
+    // (With nothing to look at and nowhere to turn to, `want` is straight ahead and this settles to 0.)
+    const ly = ry * gw;
+    const lp = this.lookPitch * this.lookW;
     // With the ball in his hands the chest stays square to it (a twist would carry the torso into
-    // the arms holding it): the neck and head take the whole turn.
+    // the arms holding it): the neck and head take the whole turn. Into a turn the shoulders go
+    // round ahead of the hips too.
     this.lookChest += ((this.hold || this.dribbling ? 0 : 1) - this.lookChest) * Math.min(1, dt * 8);
-    const cs = 0.18 * this.lookChest;
+    const cs = (0.18 + 0.1 * turning) * this.lookChest;
     B.chest.rotation.y += cs * ly;
-    B.neck.rotation.y += (0.35 + (0.18 - cs) * 0.45) * ly;
-    B.head.rotation.y += (0.47 + (0.18 - cs) * 0.55) * ly;
+    B.neck.rotation.y += (0.42 - cs * 0.45) * ly;
+    B.head.rotation.y += (0.58 - cs * 0.55) * ly;
     B.neck.rotation.x += 0.4 * lp;
     B.head.rotation.x += 0.6 * lp;
   }
