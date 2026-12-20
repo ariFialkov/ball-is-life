@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BallAura, type AuraKind } from './ballAura.ts';
 import { BACKBOARD_BOTTOM, BACKBOARD_H, BACKBOARD_W, BACKBOARD_X, BALL_R, GRAVITY, RIM_H, RIM_R, RIM_TUBE, RIM_X } from './constants.ts';
 
 export type BallMode = 'held' | 'dribble' | 'shot' | 'pass' | 'loose';
@@ -31,6 +32,8 @@ export class Ball {
     value: 1 | 2 | 3;
     /** A free throw. */
     ft?: boolean;
+    /** A bad shot (badly timed, heavily contested, from far too deep): three of those missed in a row and he goes ice cold. */
+    bad?: boolean;
     releasedAt: number;
     scored: boolean;
     touchedRim: boolean;
@@ -49,6 +52,8 @@ export class Ball {
   events: BallEvent[] = [];
   lastTouchTeam = -1;
   private shadow: THREE.Mesh;
+  private aura: BallAura | null = null;
+  private parent: THREE.Object3D | null = null;
   private lastFloorBounce = 0;
 
   constructor(style: BallStyle = 'standard') {
@@ -65,10 +70,29 @@ export class Ball {
 
   addTo(scene: THREE.Object3D) {
     scene.add(this.mesh, this.shadow);
+    this.parent = scene;
+    if (this.aura) scene.add(this.aura.group);
   }
 
   removeFrom(scene: THREE.Object3D) {
     scene.remove(this.mesh, this.shadow);
+    if (this.aura) scene.remove(this.aura.group);
+    this.parent = null;
+  }
+
+  /** Sets the ball alight (a player on fire has it) or frosts it over (one gone ice cold), or puts it out: it fades either way (see BallAura). */
+  setAura(kind: AuraKind | null) {
+    if (!this.aura) {
+      if (!kind || typeof document === 'undefined') return;
+      this.aura = new BallAura(this.mesh);
+      this.parent?.add(this.aura.group);
+    }
+    this.aura.set(kind);
+  }
+
+  /** Moves the flames or frost on with the ball (each frame, after the ball has moved). */
+  updateAura(dt: number) {
+    this.aura?.update(dt, this.vel);
   }
 
   /** Place the ball at a position with no velocity. */

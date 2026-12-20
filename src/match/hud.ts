@@ -42,6 +42,9 @@ export class Hud {
   private toastTimer = 0;
   private bannerTimer = 0;
   private chyronTimer = 0;
+  /** The lower third on screen, and one waiting for a replay to end. */
+  private chyronLast: { team: TeamDef; title: string; line: string; seconds: number } | null = null;
+  private chyronLater: { team: TeamDef; title: string; line: string; seconds: number } | null = null;
   /** Scoring run tracking for the "on a run" chyron. */
   private run = { team: -1, pts: 0, shown: 0 };
   private tmp = new THREE.Vector3();
@@ -159,13 +162,18 @@ export class Hud {
     this.bannerTimer = seconds;
   }
 
-  /** Lower third: team colour, logo, a name and a line. */
+  /** Lower third: team colour, logo, a name and a line. During a replay it waits for the replay to end (the letterbox would cover it). */
   chyron(team: TeamDef, title: string, line: string, seconds = 3.2) {
+    if (this.el.classList.contains('replaying')) {
+      this.chyronLater = { team, title, line, seconds };
+      return;
+    }
     this.chyronEl.innerHTML = `<div class="ch" style="--c:${team.colors.primary};--c2:${team.colors.secondary}"><img src="${teamLogoDataUrl(team, 96)}" alt=""><div class="ch-txt"><div class="ch-title">${title}</div><div class="ch-line">${line}</div></div></div>`;
     this.chyronEl.classList.remove('show');
     void this.chyronEl.offsetWidth;
     this.chyronEl.classList.add('show');
     this.chyronTimer = seconds;
+    this.chyronLast = { team, title, line, seconds };
   }
 
   /** The pre-game open: TONIGHT, the two teams, the arena. */
@@ -189,13 +197,25 @@ export class Hud {
 
   /** Replay presentation: letterbox and the REPLAY bug with a caption. */
   showReplay(on: boolean, caption = '') {
+    const was = this.el.classList.contains('replaying');
     if (on) {
       this.bannerEl.classList.remove('show');
       this.bannerTimer = 0;
+      // A lower third still up goes away for the replay and comes back after it with the time it had left.
+      if (!was && this.chyronTimer > 0 && this.chyronLast) {
+        this.chyronLater = { ...this.chyronLast, seconds: Math.max(1.6, this.chyronTimer) };
+        this.chyronTimer = 0;
+        this.chyronEl.classList.remove('show');
+      }
     }
     this.replayEl.classList.toggle('show', on);
     (this.replayEl.querySelector('.replay-bug span') as HTMLElement).textContent = caption;
     this.el.classList.toggle('replaying', on);
+    if (!on && was && this.chyronLater) {
+      const c = this.chyronLater;
+      this.chyronLater = null;
+      this.chyron(c.team, c.title, c.line, c.seconds);
+    }
   }
 
   toast(text: string, color = '#fff') {
@@ -246,6 +266,17 @@ export class Hud {
       if ((e.type === 'steal' || e.type === 'block') && e.athlete) {
         const a = e.athlete;
         this.chyron(team, `#${a.def.number} ${a.def.name.toUpperCase()}`, `${a.stats.stl} STL · ${a.stats.blk} BLK · ${a.stats.reb} REB`, 2.6);
+      }
+      if (e.type === 'streak' && e.athlete) {
+        // On fire / ice cold: a toast in the streak's own colour, and his line.
+        const a = e.athlete;
+        const hot = e.streak === 'hot';
+        const cold = e.streak === 'cold';
+        this.toast(e.text, hot ? '#ff7a1a' : cold ? '#7fd3ff' : '#ffffff');
+        if (hot || cold) {
+          const st = a.stats;
+          this.chyron(team, `#${a.def.number} ${a.def.name.toUpperCase()} · ${hot ? 'ON FIRE' : 'ICE COLD'}`, `${st.fgm}/${st.fga} FG · ${hot ? `${a.streak.made} STRAIGHT` : 'SHOOTING SLUMP'} · ${hot ? 'SHOOTING UP' : 'SHOOTING DOWN'}`, 3);
+        }
       }
       if (e.type === 'period') this.scoreGraphic(match, e.text, e.text === 'HALFTIME' ? 4.5 : 3, e.text === 'HALFTIME');
       if (e.type === 'end') this.scoreGraphic(match, 'FINAL', 3.5, true);

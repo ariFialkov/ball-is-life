@@ -29,6 +29,19 @@ export interface Stats {
   pf: number;
 }
 
+/** On fire or ice cold (see Match.streakShot). */
+export type StreakState = 'hot' | 'cold' | null;
+export interface Streak {
+  made: number;
+  missed: number;
+  bad: number;
+  state: StreakState;
+}
+/** Makes in a row to go on fire; bad misses in a row to go ice cold; how much it moves his shooting ratings. */
+export const HOT_AFTER = 3;
+export const COLD_AFTER = 3;
+export const STREAK_BOOST = 0.08;
+
 const emptyStats = (): Stats => ({ pts: 0, ast: 0, reb: 0, stl: 0, blk: 0, fga: 0, fgm: 0, tpa: 0, tpm: 0, to: 0, fta: 0, ftm: 0, pf: 0 });
 
 type ActionType = 'none' | 'shoot' | 'fake' | 'layup' | 'dunk' | 'pass' | 'block' | 'steal' | 'catch';
@@ -81,6 +94,8 @@ interface Action {
   offBalance?: number;
   /** Turnaround jumper, sprinting with his back to the rim (0..1): spins in the air. The hardest jumper. */
   turn?: number;
+  /** Floater, going at the rim and pulling up just short of a layup (0..1): one hand, high and soft. */
+  floater?: number;
   /** A person's jumper: green window half-width (s), fixed when he rises up. */
   greenW?: number;
   /** Released inside the green window: it goes in (unless blocked). */
@@ -223,6 +238,8 @@ export interface Athlete {
   cutting: boolean;
   driving: boolean;
   stats: Stats;
+  /** His shooting run this game: makes in a row, misses in a row (and the bad ones), and whether he is on fire or ice cold. */
+  streak: Streak;
   onCourt: boolean;
   isUser: boolean;
   lastCatch: number;
@@ -275,7 +292,10 @@ interface ScreenState {
 }
 
 export interface MatchEvent {
-  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft' | 'call';
+  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft' | 'call' | 'streak';
+  /** 'streak': a player going on fire ('hot'), ice cold ('cold'), or back to normal (null) from `was`. */
+  streak?: StreakState;
+  was?: StreakState;
   team: 0 | 1;
   text: string;
   points?: number;
@@ -290,7 +310,7 @@ export interface MatchEvent {
   /** A dribble move starting. */
   move?: MoveKind;
   /** A shot leaving the hands. Says nothing about whether it will go in. */
-  shot?: { value: 2 | 3; dist: number; dunk: boolean; layup: boolean; oop: boolean; contest: number; fade: number };
+  shot?: { value: 2 | 3; dist: number; dunk: boolean; layup: boolean; oop: boolean; contest: number; fade: number; floater?: boolean };
 }
 
 export interface CareerOptions {
@@ -405,8 +425,8 @@ export function greenRange(dist: number): number {
  * hard to hit: harder for a fadeaway, then off balance, then a turnaround, and hardest of all from half
  * court and beyond. Better shooters get a little more room; contests and the director's pressure less.
  */
-export function greenWindow(o: { fade: number; offBalance: number; turn: number; dist: number; rating: number; contest: number; director: number }): number {
-  const style = (1 - 0.3 * o.fade) * (1 - 0.45 * Math.abs(o.offBalance)) * (1 - 0.6 * o.turn);
+export function greenWindow(o: { fade: number; offBalance: number; turn: number; floater?: number; dist: number; rating: number; contest: number; director: number }): number {
+  const style = (1 - 0.3 * o.fade) * (1 - 0.45 * Math.abs(o.offBalance)) * (1 - 0.6 * o.turn) * (1 - 0.2 * (o.floater ?? 0));
   const w = GREEN_BASE * style * greenRange(o.dist) * clamp(o.rating / 80, 0.75, 1.15) * (1 - 0.45 * clamp(o.contest, 0, 1)) * clamp(o.director, 0.35, 1.25);
   return Math.max(GREEN_MIN, w);
 }
@@ -414,13 +434,39 @@ export function greenWindow(o: { fade: number; offBalance: number; turn: number;
  * Release error that drops a jumper's timing quality to zero. Green is within 10% of it. Harder shots
  * have tighter windows: a fadeaway, then an off-balance jumper, then (tightest) a turnaround.
  */
-export function shotWindow(fade: number, offBalance = 0, turn = 0): number {
-  return 0.3 - 0.12 * fade - 0.15 * Math.abs(offBalance) - 0.18 * turn;
+export function shotWindow(fade: number, offBalance = 0, turn = 0, floater = 0): number {
+  return 0.3 - 0.12 * fade - 0.15 * Math.abs(offBalance) - 0.18 * turn - 0.06 * floater;
 }
 
 /** The timing window of a jumper in progress. */
-export function shotWindowOf(act: { fade?: number; offBalance?: number; turn?: number }): number {
-  return shotWindow(act.fade ?? 0, act.offBalance ?? 0, act.turn ?? 0);
+export function shotWindowOf(act: { fade?: number; offBalance?: number; turn?: number; floater?: number }): number {
+  return shotWindow(act.fade ?? 0, act.offBalance ?? 0, act.turn ?? 0, act.floater ?? 0);
+}
+
+/**
+ * How far from the rim a player takes off for a finish (m): a layup from within `layup`, a dunk from
+ * within `dunk` (0: he cannot dunk). Further the faster he is coming at the rim (`toward`, m/s), the
+ * taller he is and the higher he gets up (the dunk rating stands for his vertical): sprinting in,
+ * a big athletic wing goes up from nearly 4 m; walking in, anyone has to be close.
+ */
+export function finishRange(o: { toward: number; height: number; dunk: number }): { layup: number; dunk: number } {
+  const v = clamp(o.toward, 0, SPRINT_SPEED);
+  const tall = o.height - 2.0;
+  const hops = (o.dunk - 75) / 100;
+  const layup = clamp(1.9 + 0.3 * v + 0.8 * tall + 0.5 * hops, 1.8, 4.0);
+  const dunk = o.dunk < 68 ? 0 : clamp(1.5 + 0.27 * v + 1.2 * tall + 1.3 * hops, 1.3, 3.7);
+  return { layup, dunk };
+}
+
+/**
+ * A floater: going at the rim (`toward`, m/s, toward it) and pulling up from just past where he
+ * would lay it in (`dist`, m, up to FLOATER_MAX): a one-handed push off one foot, high and soft over
+ * the big man. Returns how much of one it is (0: not a floater).
+ */
+export const FLOATER_MAX = 5.8;
+export function floaterAmount(m: { toward: number; dist: number; layupRange: number }): number {
+  if (m.toward < 2.0 || m.dist < m.layupRange - 0.2 || m.dist > FLOATER_MAX) return 0;
+  return clamp((m.toward - 1.6) / 2.5, 0.5, 1);
 }
 
 /**
@@ -651,6 +697,10 @@ export class Match {
   /** Scratch for planBlock only (it is called from the middle of other work that holds the shared ones). */
   private readonly tmpBlkTo = new THREE.Vector3();
   private readonly tmpBlkSide = new THREE.Vector3();
+  /** The rim protector worked out this frame (see rimProtector). */
+  private protectorAt = -1;
+  private protectorTeam = -1;
+  private protectorCache: Athlete | null = null;
   private readonly tmpR = new THREE.Vector3();
   private readonly tmpM = new THREE.Vector3();
   readonly tmp = new THREE.Vector3();
@@ -748,6 +798,7 @@ export class Match {
       facing: 0,
       target: new THREE.Vector3(),
       action: { type: 'none', t: 0, dur: 0, releaseAt: 0, released: false, quality: 0 },
+      streak: { made: 0, missed: 0, bad: 0, state: null },
       cooldown: 0,
       stunned: 0,
       decisionTimer: 0,
@@ -1664,8 +1715,14 @@ export class Match {
     if (this.pickedUp && this.pickedUp !== this.holder) this.pickedUp = null;
     this.updateBall(dt, mods, this.phase === 'live');
     this.processBallEvents(mods);
+    // On fire or ice cold: his ball (in his hands, or his shot on its way) burns or frosts over.
+    const bs = this.ball.shot;
+    const owner = this.holder ?? (this.ball.mode === 'shot' && bs ? this.athletes[this.athleteIndex(bs.shooterTeam as 0 | 1, bs.shooterIndex)] : null);
+    const st = owner?.streak.state;
+    this.ball.setAura(st === 'hot' ? 'fire' : st === 'cold' ? 'frost' : null);
     // (Whatever happened to it this frame, it ends the frame outside every body.)
     if (this.clearBall(this.ball.pos, this.holder || this.ball.mode === 'pass' ? null : this.ball.vel, this.holder)) this.ball.syncVisual();
+    this.ball.updateAura(dt);
 
     // Camera.
     const cam = this.opts.camera;
@@ -1814,9 +1871,10 @@ export class Match {
         const b = this.basket(a.team, this.tmp3);
         const d = Math.hypot(b.x - a.pos.x, b.z - a.pos.z);
         const toward = (b.x - a.pos.x) * Math.sin(a.facing) + (b.z - a.pos.z) * Math.cos(a.facing) > 0;
-        if (d < 2.6 && toward) {
-          const dunk = a.def.ratings.dunk >= 68 && (a.vel.length() > 2.5 || a.def.ratings.dunk > 85) && d < 2.4;
-          this.startAction(a, dunk ? 'dunk' : 'layup');
+        // How far out he can take off from depends on how fast he is coming at the rim, his height and his vertical.
+        const range = finishRange({ toward: d > 0.01 ? (a.vel.x * (b.x - a.pos.x) + a.vel.z * (b.z - a.pos.z)) / d : 0, height: a.def.height, dunk: a.def.ratings.dunk });
+        if (d < Math.max(range.layup, range.dunk) && toward) {
+          this.startAction(a, d < range.dunk ? 'dunk' : 'layup');
         } else if (!catchAndShoot && !(by === 'stick' ? s.held.stick : s.held.a)) {
           // Tapped and let go between two frames: straight into the pump fake.
           this.startAction(a, 'fake');
@@ -2206,9 +2264,18 @@ export class Match {
     if (a.driving) {
       a.target.set(basket.x - this.attackDir(a.team) * 0.6, 0, basket.z + (a.pos.z > 0 ? 0.5 : -0.5));
       a.sprint = true;
-      if (d < 2.3) {
-        const dunk = a.def.ratings.dunk >= 70 && this.rng.chance(0.65 + (needScore ? 0.3 : 0));
+      // Takes off from as far as his speed, height and vertical allow; a big man waiting under the
+      // rim gets a floater from just outside layup range instead.
+      const toRim = d > 0.01 ? (a.vel.x * (basket.x - a.pos.x) + a.vel.z * (basket.z - a.pos.z)) / d : 0;
+      const range = finishRange({ toward: toRim, height: a.def.height, dunk: a.def.ratings.dunk });
+      const guard = this.rimGuard(a);
+      // (With a big man waiting he goes up closer, or floats it over him from outside.)
+      if (d < Math.max(range.layup, range.dunk) * (guard ? 0.75 : 0.88)) {
+        const dunk = d < range.dunk && a.def.ratings.dunk >= 70 && this.rng.chance(0.65 + (needScore ? 0.3 : 0));
         this.startAction(a, dunk ? 'dunk' : 'layup');
+        a.driving = false;
+      } else if (guard && d < FLOATER_MAX - 0.6 && toRim > 2.2 && a.cooldown <= 0 && this.rng.chance(dt * 4.5 * ((a.def.ratings.inside + a.def.ratings.mid) / 160))) {
+        this.startAction(a, 'shoot');
         a.driving = false;
       } else if (defender && openness < 1.5 && openness > 0.9 && a.cooldown <= 0 && this.rng.chance(dt * 1.1)) {
         this.startDribbleMove(a, this.rng.pick(['cross', 'spin', 'hesi', 'behind'] as MoveKind[]), mods);
@@ -2232,8 +2299,9 @@ export class Match {
     const three = this.isThree(a.team, a.pos);
     const shotClockPressure = this.shotClock < 4.5;
     // 1. Easy finish.
-    if (d < 2.4 && (openness > 0.9 || shotClockPressure || needScore)) {
-      const dunk = r.dunk >= 70 && this.rng.chance(0.6);
+    const easy = finishRange({ toward: d > 0.01 ? (a.vel.x * (basket.x - a.pos.x) + a.vel.z * (basket.z - a.pos.z)) / d : 0, height: a.def.height, dunk: r.dunk });
+    if (d < Math.max(2.4, easy.layup * 0.9) && (openness > 0.9 || shotClockPressure || needScore)) {
+      const dunk = d < Math.max(2.2, easy.dunk) && r.dunk >= 70 && this.rng.chance(0.6);
       this.startAction(a, dunk ? 'dunk' : 'layup');
       return;
     }
@@ -2342,18 +2410,32 @@ export class Match {
     if (myForce) off = guardingBall ? 0.8 : 0.9; // lock down
     if (theirForce) off = guardingBall ? 1.6 : 3.5; // give space
     if (man.isUser && mods && this.opts.career) off *= clamp(1.4 - mods.feedUser, 0.6, 1.6);
-    // Help defense: if the handler is driving and near, collapse.
-    if (!guardingBall && ballHandler && ballHandler.driving && hdist(a.pos, ballHandler.pos) < 3.5 && !theirForce) {
+    // Going at the rim (anyone, a person's player too): how hard (0..1).
+    const attack = ballHandler && ballHandler.team !== a.team && !theirForce ? this.rimAttack(ballHandler) : 0;
+    const protector = attack > 0.3 && !guardingBall && this.rimProtector(a.team, ballHandler!) === a;
+    let rush = false;
+    if (protector) {
+      // The rim protector: steps into the lane between the driver and the rim.
+      const hb = hdist(ballHandler!.pos, basket);
+      const k = clamp(hb * 0.45, 0.8, 1.7) / Math.max(hb, 0.01);
+      a.target.set(basket.x + (ballHandler!.pos.x - basket.x) * k, 0, basket.z + (ballHandler!.pos.z - basket.z) * k);
+      rush = true;
+    } else if (guardingBall && attack > 0.4 && hdist(a.pos, basket) > hdist(ballHandler!.pos, basket) - 0.2) {
+      // Beaten off the dribble: cut him off on his way to the rim rather than chase him.
+      a.target.set(lerp(ballHandler!.pos.x, basket.x, 0.45), 0, lerp(ballHandler!.pos.z, basket.z, 0.45));
+      rush = true;
+    } else if (!guardingBall && ballHandler && (ballHandler.driving || attack > 0.5) && hdist(a.pos, ballHandler.pos) < 3.5 && !theirForce) {
+      // Help defense: collapse on the drive.
       a.target.set(lerp(ballHandler.pos.x, basket.x, 0.5), 0, lerp(ballHandler.pos.z, basket.z, 0.5));
     } else {
       this.defenseTarget(a, ballRef, a.target, off);
     }
-    a.sprint = hdist(a.pos, a.target) > 4 || (guardingBall && (ballHandler!.sprint || myForce));
+    a.sprint = rush || hdist(a.pos, a.target) > 4 || (guardingBall && (ballHandler!.sprint || myForce));
     // Contest shots and attempt steals.
     if (guardingBall && ballHandler) {
       const d = hdist(a.pos, ballHandler.pos);
       // (Not in the first instant of a jumper: that could still be a pump fake, read separately.)
-      const rising = ballHandler.action.type === 'layup' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW);
+      const rising = ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW);
       if (rising && ballHandler.action.t < 0.32 && d < this.blockRange(a, ballHandler) && a.action.type === 'none' && a.cooldown <= 0) {
         if (this.rng.chance(theirForce ? 0.15 : myForce ? 0.95 : 0.6)) this.startAction(a, 'block');
       } else if (d < (myForce ? 1.6 : 1.3) && a.action.type === 'none' && a.cooldown <= 0 && a.stunned <= 0 && (ballHandler.action.type === 'none' || ballHandler.action.type === 'catch')) {
@@ -2364,8 +2446,42 @@ export class Match {
         if (this.rng.chance(dt * rate)) this.startAction(a, 'steal');
       }
     } else if (ballHandler && (ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW)) && hdist(a.pos, ballHandler.pos) < this.blockRange(a, ballHandler) - 0.1 && a.action.type === 'none' && ballHandler.action.t < 0.3 && a.cooldown <= 0) {
-      if (this.rng.chance(myForce ? 0.9 : 0.4)) this.startAction(a, 'block');
+      // (Going up at the rim draws the help much more than a jumper does.)
+      const atRim = ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk';
+      if (this.rng.chance(myForce ? 0.95 : atRim ? (theirForce ? 0.2 : 0.55) : 0.4)) this.startAction(a, 'block');
     }
+  }
+
+  /** How hard a ball handler is going at the rim (0..1): close to it and coming at it. */
+  private rimAttack(h: Athlete): number {
+    const rim = this.basket(h.team, this.tmpBlkSide);
+    const d = hdist(h.pos, rim);
+    const v = d > 0.01 ? (h.vel.x * (rim.x - h.pos.x) + h.vel.z * (rim.z - h.pos.z)) / d : 0;
+    const going = h.action.type === 'layup' || h.action.type === 'dunk' ? 1 : clamp((v + (d < 3.5 ? 2 : 0)) / 3, 0, 1);
+    return clamp((7 - d) / 3.5, 0, 1) * going;
+  }
+
+  /**
+   * Who protects the rim against a drive: the defender (not the one on the ball) best placed for it,
+   * the shot-blockers first.
+   */
+  private rimProtector(team: number, h: Athlete): Athlete | null {
+    if (this.protectorAt === this.time && this.protectorTeam === team) return this.protectorCache;
+    const rim = this.basket(h.team, this.tmpBlkSide);
+    let best: Athlete | null = null;
+    let bestScore = -Infinity;
+    for (const o of this.athletes) {
+      if (o.team !== team || !o.onCourt || this.matchup(o) === h || o.stunned > 0) continue;
+      const score = o.def.ratings.block / 100 - 0.3 * hdist(o.pos, rim) - 0.12 * hdist(o.pos, h.pos);
+      if (score > bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    this.protectorAt = this.time;
+    this.protectorTeam = team;
+    this.protectorCache = best;
+    return best;
   }
 
   private pickPassTarget(a: Athlete, stickDir: THREE.Vector3 | null, mods: ReturnType<Director['mods']> | null, lob = false): Athlete | null {
@@ -2438,7 +2554,17 @@ export class Match {
         const style = opts.fade ? { fade: opts.fade, offBalance: 0, turn: 0 } : jumperStyle({ sprint: person && a.sprint, toward, across, facingDot, dist: len });
         // Only a person's jumpers come off balance or turn around (the AI squares up or fades).
         const { fade, offBalance, turn } = person || opts.fade ? style : { ...style, offBalance: 0, turn: 0 };
-        if (turn > 0) {
+        // Going at the rim, just short of a layup: a floater (anyone's).
+        const range = finishRange({ toward, height: a.def.height, dunk: a.def.ratings.dunk });
+        const floater = opts.fade || turn || offBalance || facingDot < 0.3 ? 0 : floaterAmount({ toward, dist: len, layupRange: range.layup });
+        a.action.floater = floater;
+        a.char.floater = floater;
+        if (floater > 0) {
+          // Off one foot, carrying on toward the rim a little through the shot.
+          const carry = Math.min(1.7, toward * 0.35);
+          a.vel.set(ux * carry, 0, uz * carry);
+          this.events.push({ type: 'tip', team: a.team, text: 'FLOATER' });
+        } else if (turn > 0) {
           a.action.turn = turn;
           a.action.releaseAt = 0.52;
           // Plant and spin: a little drift away from the rim carries through the shot.
@@ -2510,6 +2636,7 @@ export class Match {
       a.char.fade = 0;
       a.char.offBalance = 0;
       a.char.turn = 0;
+      a.char.floater = 0;
       // Faking the shot picks up the dribble: from here it is pivot, shoot or pass.
       if (this.holder === a) this.pickedUp = a;
     }
@@ -2529,6 +2656,54 @@ export class Match {
       a.char.blockHand = plan.hand;
     }
     a.char.setState(type === 'none' ? 'idle' : type);
+  }
+
+  /** How a player's streak moves his shooting ratings: up on fire, down ice cold. */
+  private streakK(a: Athlete): number {
+    return a.streak.state === 'hot' ? 1 + STREAK_BOOST : a.streak.state === 'cold' ? 1 - STREAK_BOOST : 1;
+  }
+
+  /**
+   * A field goal settled (or blocked): HOT_AFTER makes in a row and he is on fire, COLD_AFTER bad
+   * misses in a row (see `bad` on the shot) and he is ice cold. On fire ends with two misses in a row
+   * or a bad one; ice cold with a make.
+   */
+  private streakShot(a: Athlete, made: boolean, bad: boolean) {
+    const st = a.streak;
+    const was = st.state;
+    if (made) {
+      st.made++;
+      st.missed = 0;
+      st.bad = 0;
+      if (st.state === 'cold') st.state = null;
+      else if (st.state === null && st.made >= HOT_AFTER) st.state = 'hot';
+    } else {
+      st.made = 0;
+      st.missed++;
+      if (bad) st.bad++;
+      if (st.state === 'hot' && (st.missed >= 2 || bad)) st.state = null;
+      else if (st.state === null && st.bad >= COLD_AFTER) st.state = 'cold';
+    }
+    if (st.state === was) return;
+    const name = a.def.last.toUpperCase();
+    const text = st.state === 'hot' ? `${name} IS ON FIRE` : st.state === 'cold' ? `${name} IS ICE COLD` : was === 'hot' ? `${name} COOLS OFF` : `${name} THAWS OUT`;
+    this.events.push({ type: 'streak', team: a.team, text, athlete: a, streak: st.state, was });
+  }
+
+  /** A defender between a player and the rim he is going at, within a couple of metres of the rim (a big man waiting for him), or null. */
+  private rimGuard(a: Athlete): Athlete | null {
+    const rim = this.basket(a.team, this.tmpBlkSide);
+    const dx = rim.x - a.pos.x;
+    const dz = rim.z - a.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    for (const o of this.opponents(a)) {
+      const ox = o.pos.x - a.pos.x;
+      const oz = o.pos.z - a.pos.z;
+      const along = (ox * dx + oz * dz) / d;
+      const across = Math.abs(ox * dz - oz * dx) / d;
+      if (along > 0.4 && along < d + 0.3 && across < 1.1 && hdist(o.pos, rim) < 2.6) return o;
+    }
+    return null;
   }
 
   /**
@@ -2605,8 +2780,9 @@ export class Match {
     const close = Math.pow(1 - gap, 0.8);
     const timing = 1 - 0.5 * clamp(Math.abs(t - BLOCK_PEAK) / (BLOCK_OFF - BLOCK_PEAK), 0, 1);
     const act = a.action;
-    const space = (1 - 0.55 * (act.fade ?? 0)) * (1 - 0.35 * Math.abs(act.offBalance ?? 0)) * (1 - 0.3 * (act.turn ?? 0));
-    return 0.6 * (o.def.ratings.block / 80) * close * timing * space * BLOCK_EDGE[bp.kind] * (type === 'dunk' ? 0.45 : 1);
+    // (A floater goes up over him: that is what it is for.)
+    const space = (1 - 0.55 * (act.fade ?? 0)) * (1 - 0.35 * Math.abs(act.offBalance ?? 0)) * (1 - 0.3 * (act.turn ?? 0)) * (act.floater ? 0.3 : 1);
+    return 0.6 * (o.def.ratings.block / 80) * close * timing * space * BLOCK_EDGE[bp.kind] * (type === 'dunk' ? 0.45 : type === 'layup' ? 0.8 : 1);
   }
 
   private startPass(a: Athlete, target: Athlete, style: PassStyle = 'chest') {
@@ -2799,6 +2975,10 @@ export class Match {
       // Deep range falls off steeply: past a deep three it rarely goes in, from half court almost never.
       base = 0.4 * deepFactor(dist);
       rating = r.three;
+    } else if (type === 'shoot' && a.action.floater) {
+      // A floater: touch around the rim and off the dribble.
+      base = 0.5;
+      rating = (r.inside + r.mid) / 2;
     } else if (dist < 4.5) {
       base = 0.52;
       rating = r.inside;
@@ -2806,24 +2986,36 @@ export class Match {
       base = 0.46;
       rating = r.mid;
     }
+    // On fire or ice cold.
+    rating *= this.streakK(a);
     let p = base * Math.pow(rating / 78, 1.3);
     let contest = this.contestOn(a);
     const fade = type === 'shoot' ? (a.action.fade ?? 0) : 0;
     const ob = type === 'shoot' ? Math.abs(a.action.offBalance ?? 0) : 0;
     const turn = type === 'shoot' ? (a.action.turn ?? 0) : 0;
-    // A fadeaway buys separation from the closest defender (drifting across or spinning off him, a little)...
-    contest *= 1 - 0.5 * fade - 0.2 * ob - 0.15 * turn;
+    const floater = type === 'shoot' ? (a.action.floater ?? 0) : 0;
+    // A fadeaway buys separation from the closest defender (drifting across or spinning off him, a
+    // little), and a floater goes up over the big man before he gets there...
+    contest *= 1 - 0.5 * fade - 0.2 * ob - 0.15 * turn - 0.45 * floater;
+    if (type === 'dunk') {
+      // An open dunk goes down. What stops one is a defender at the rim: his contest here, and his
+      // block (see blockChance). The director barely touches it (it steers through the defence instead).
+      let pd = clamp(0.9 + (r.dunk * this.streakK(a) - 70) / 250, 0.86, 0.99) * (1 - 0.15 * Math.min(1, contest));
+      // (An alley-oop is finished on the way up off someone else's pass: a lob that isn't right on
+      // him is a lot harder to throw down.)
+      if (a.action.oop) pd *= 0.3 + 0.7 * (a.action.oopQ ?? quality);
+      if (mods) pd *= 1 + 0.15 * (clamp(a.team === 0 ? mods.userShot * (a.isUser ? mods.userPlayerShot : 1) : mods.oppShot, 0.3, 1.5) - 1);
+      return { p: clamp(pd, 0.05, 0.99), three: false, dist, contest };
+    }
     p *= 1 - 0.55 * Math.min(1, contest);
     // Timing.
     p *= 0.5 + 0.75 * quality;
-    // An alley-oop is finished on the way up off someone else's pass: a lob that isn't right on him
-    // is a lot harder to throw down.
-    if (type === 'dunk' && a.action.oop) p *= 0.3 + 0.7 * (a.action.oopQ ?? quality);
     // ...but shooting while falling away is harder than squaring up, off balance harder still, and a
     // turnaround hardest; other moving shots are penalised by speed.
     if (turn) p *= 1 - 0.52 * turn;
     else if (ob) p *= 1 - 0.42 * ob;
     else if (fade) p *= 1 - 0.3 * fade;
+    else if (floater) p *= 1 - 0.12 * floater;
     else if (type === 'shoot') p *= 1 - 0.25 * clamp(a.vel.length() / SPRINT_SPEED, 0, 1);
     // Director.
     if (mods) {
@@ -2856,11 +3048,11 @@ export class Match {
     const basket = this.basket(a.team, this.tmp3);
     const dist = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
     const r = a.def.ratings;
-    const rating = this.isThree(a.team, a.pos) ? r.three : dist < 4.5 ? r.inside : r.mid;
+    const rating = (this.isThree(a.team, a.pos) ? r.three : dist < 4.5 ? r.inside : r.mid) * this.streakK(a);
     const act = a.action;
-    const separation = 1 - 0.5 * (act.fade ?? 0) - 0.2 * Math.abs(act.offBalance ?? 0) - 0.15 * (act.turn ?? 0);
+    const separation = 1 - 0.5 * (act.fade ?? 0) - 0.2 * Math.abs(act.offBalance ?? 0) - 0.15 * (act.turn ?? 0) - 0.45 * (act.floater ?? 0);
     const director = mods ? (a.team === 0 ? mods.userShot : mods.oppShot) * (a.isUser ? mods.userPlayerShot : 1) : 1;
-    return greenWindow({ fade: act.fade ?? 0, offBalance: act.offBalance ?? 0, turn: act.turn ?? 0, dist, rating, contest: this.contestOn(a) * separation, director });
+    return greenWindow({ fade: act.fade ?? 0, offBalance: act.offBalance ?? 0, turn: act.turn ?? 0, floater: act.floater ?? 0, dist, rating, contest: this.contestOn(a) * separation, director });
   }
 
   private releaseShot(a: Athlete, type: ActionType, quality: number, mods: ReturnType<Director['mods']> | null) {
@@ -2909,6 +3101,8 @@ export class Match {
     this.backcourtTime = 0;
     if (blocked && blocker) this.defenseTouch(blocker);
     if (blocked) {
+      // (Blocked: a miss, but not one that says he has lost his touch.)
+      this.streakShot(a, false, false);
       if (a.action.dunk) {
         cancelHang(a.action.dunk);
         a.action.dur = a.action.dunk.tEnd;
@@ -2920,8 +3114,10 @@ export class Match {
       return;
     }
     this.ball.mode = 'shot';
-    this.events.push({ type: 'call', kind: 'shot', team: a.team, text: '', athlete: a, shot: { value: three ? 3 : 2, dist, dunk: type === 'dunk', layup: type === 'layup', oop: !!a.action.oop, contest, fade: a.action.fade ?? 0 } });
-    this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false };
+    this.events.push({ type: 'call', kind: 'shot', team: a.team, text: '', athlete: a, shot: { value: three ? 3 : 2, dist, dunk: type === 'dunk', layup: type === 'layup', oop: !!a.action.oop, contest, fade: a.action.fade ?? 0, floater: !!a.action.floater } });
+    // (A bad shot: badly timed, heavily contested, or from far too deep.)
+    const bad = quality < 0.45 || contest > 0.75 || (type === 'shoot' && deepFactor(dist) < 0.6);
+    this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false, bad };
     const target = this.tmp2.set(basket.x, RIM_H + 0.02, 0);
     if (type === 'dunk') {
       const plan = a.action.dunk;
@@ -2980,7 +3176,8 @@ export class Match {
         target.z = this.rng.float(-0.5, 0.5);
       }
     }
-    const flight = type === 'shoot' ? clamp(0.8 + dist * 0.055, 0.85, 1.55) : 0.55;
+    // (A floater goes up high and drops in soft.)
+    const flight = type === 'shoot' ? (a.action.floater ? 1.05 + dist * 0.05 : clamp(0.8 + dist * 0.055, 0.85, 1.55)) : 0.55;
     this.ball.launchTo(target, flight);
     this.ball.spin.set(0, 0, 0);
     if (this.isCtl(a) && type === 'shoot') {
@@ -3708,7 +3905,7 @@ export class Match {
       } else a.facing = Math.atan2(ballRef.x - a.pos.x, ballRef.z - a.pos.z);
     } else if (frozen) {
       // A fadeaway keeps drifting back through the shot; everything else stops dead.
-      if (act === 'shoot' && (a.action.fade || a.action.offBalance || a.action.turn)) a.vel.multiplyScalar(1 - Math.min(1, dt * 1.8));
+      if (act === 'shoot' && (a.action.fade || a.action.offBalance || a.action.turn || a.action.floater)) a.vel.multiplyScalar(1 - Math.min(1, dt * 1.8));
       else a.vel.multiplyScalar(1 - Math.min(1, dt * 12));
     } else if (act === 'layup' || act === 'dunk') {
       if (a.action.t > 0.55) a.vel.multiplyScalar(1 - Math.min(1, dt * 6));
@@ -4589,6 +4786,8 @@ export class Match {
     }
     this.lastShotMissedAt = this.time;
     this.events.push({ type: 'miss', team: s.shooterTeam as 0 | 1, text: '' });
+    const shooter = this.athletes[this.athleteIndex(s.shooterTeam as 0 | 1, s.shooterIndex)];
+    if (shooter) this.streakShot(shooter, false, !!s.bad);
     if (this.clock <= 0) this.endPeriod();
   }
 
@@ -4620,6 +4819,7 @@ export class Match {
       shooter.stats.pts += s.value;
       shooter.stats.fgm++;
       if (s.value === 3) shooter.stats.tpm++;
+      this.streakShot(shooter, true, false);
     }
     // Assist if a pass led directly to the bucket.
     if (this.lastPasser && this.lastPasser.team === team && this.lastPasser !== shooter && s.releasedAt - this.lastPassTime < 2.5) {

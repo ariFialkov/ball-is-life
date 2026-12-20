@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TeamDef } from '../data/teams.ts';
 import { drawLogo } from '../data/logos.ts';
+import { WOOD_TILE, floorStain, floorStyleFor, woodTexture } from './floor.ts';
 import {
   BACKBOARD_BOTTOM,
   BACKBOARD_H,
@@ -40,7 +41,7 @@ export class Arena {
     const g = this.group;
     g.name = 'arena';
     // Every part is named (see the asset catalog, asset-catalog/), so it can be found with getObjectByName.
-    g.add(this.buildFloor(opts.homeTeam));
+    g.add(this.buildFloor(opts.homeTeam, opts.mobile));
     g.add(this.buildHoop(1));
     g.add(this.buildHoop(-1));
     g.add(this.buildStands(opts.homeTeam));
@@ -56,8 +57,14 @@ export class Arena {
     this.crowdUniform.value = t;
   }
 
-  private buildFloor(team: TeamDef): THREE.Group {
+  /**
+   * The court: the arena's hardwood (see engine/floor.ts: a fine tiling texture of the boards) with
+   * the markings on a transparent layer over it: any stain the arena's floor has (a border, the
+   * three-point areas), the keys in the team's colour, the lines, the centre crest and the wordmarks.
+   */
+  private buildFloor(team: TeamDef, mobile: boolean): THREE.Group {
     const grp = new THREE.Group();
+    const style = floorStyleFor(team);
     const texW = 2048;
     const texH = Math.round((texW * COURT_WIDTH) / COURT_LENGTH);
     const c = document.createElement('canvas');
@@ -65,27 +72,30 @@ export class Arena {
     c.height = texH;
     const ctx = c.getContext('2d')!;
     const sx = texW / COURT_LENGTH; // px per metre
-    // Hardwood.
-    ctx.fillStyle = '#c8945a';
-    ctx.fillRect(0, 0, texW, texH);
-    const plankW = 0.12 * sx;
-    for (let x = 0; x < texW; x += plankW) {
-      const shade = 0.9 + Math.random() * 0.2;
-      ctx.fillStyle = `rgb(${Math.round(205 * shade)},${Math.round(150 * shade)},${Math.round(90 * shade)})`;
-      ctx.fillRect(x, 0, plankW + 1, texH);
-      // Plank seams at random offsets.
-      ctx.fillStyle = 'rgba(80,45,20,0.25)';
-      let y = Math.random() * 2 * sx;
-      while (y < texH) {
-        ctx.fillRect(x, y, plankW, 2);
-        y += 1.5 * sx + Math.random() * 1.5 * sx;
-      }
-    }
-    ctx.fillStyle = 'rgba(0,0,0,0.05)';
-    for (let x = 0; x < texW; x += plankW) ctx.fillRect(x, 0, 1.5, texH);
-
     const toX = (m: number) => (m + HALF_L) * sx;
     const toY = (m: number) => (m + HALF_W) * sx;
+    // The arena's stain: a border inside the boundary, or the three-point areas.
+    ctx.fillStyle = floorStain(style);
+    if (style.layout === 'border') {
+      const bw = 0.95 * sx;
+      ctx.fillRect(0, 0, texW, bw);
+      ctx.fillRect(0, texH - bw, texW, bw);
+      ctx.fillRect(0, bw, bw, texH - 2 * bw);
+      ctx.fillRect(texW - bw, bw, bw, texH - 2 * bw);
+    } else if (style.layout === 'twoTone') {
+      for (const side of [-1, 1]) {
+        const baseline = side * HALF_L;
+        const rimX = side * RIM_X;
+        const cornerLen = Math.sqrt(THREE_R * THREE_R - THREE_CORNER_Z * THREE_CORNER_Z);
+        ctx.beginPath();
+        ctx.moveTo(toX(baseline), toY(-THREE_CORNER_Z));
+        ctx.lineTo(toX(rimX - side * cornerLen), toY(-THREE_CORNER_Z));
+        ctx.arc(toX(rimX), toY(0), THREE_R * sx, Math.atan2(-THREE_CORNER_Z, -side * cornerLen), Math.atan2(THREE_CORNER_Z, -side * cornerLen), side > 0);
+        ctx.lineTo(toX(baseline), toY(THREE_CORNER_Z));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
     const paint = hexToRgba(team.colors.primary, 0.55);
     // Keys.
     for (const side of [-1, 1]) {
@@ -154,18 +164,30 @@ export class Arena {
     ctx.fillText(`${team.arena.name.toUpperCase()}`, 0, 0);
     ctx.restore();
     ctx.restore();
-    // Apron (out of bounds) in team colour.
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.05 }),
-    );
+    // The wood, tiled over the court (half the detail on phones).
+    const wood = woodTexture(style, mobile ? 1024 : 2048).clone();
+    wood.repeat.set(COURT_LENGTH / WOOD_TILE, COURT_WIDTH / WOOD_TILE);
+    wood.needsUpdate = true;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.33, metalness: 0.04 }));
     floor.name = 'floor';
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     grp.add(floor);
+    // The markings over it (drawn after it, never fighting it for depth).
+    const marks = new THREE.Mesh(
+      new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH),
+      new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.33, metalness: 0.04 }),
+    );
+    marks.name = 'courtMarkings';
+    marks.rotation.x = -Math.PI / 2;
+    marks.position.y = 0.001;
+    marks.receiveShadow = true;
+    marks.renderOrder = 1;
+    grp.add(marks);
+    // Apron (out of bounds) in team colour.
     const apron = new THREE.Mesh(
       new THREE.PlaneGeometry(COURT_LENGTH + 7, COURT_WIDTH + 7),
       new THREE.MeshStandardMaterial({ color: new THREE.Color(team.colors.secondary).multiplyScalar(0.55), roughness: 0.8 }),

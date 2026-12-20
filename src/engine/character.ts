@@ -437,6 +437,8 @@ export class Character {
   offBalance = 0;
   /** Turnaround jumper (0..1) for the 'shoot' state: the legs tuck through the spin. */
   turn = 0;
+  /** Floater (0..1): a one-handed push off one foot, carrying on toward the rim. */
+  floater = 0;
   /** A free throw for the 'shoot' state: up on the toes, no jump. */
   ft = false;
   /** Freestyle dunk pose (dunk contest). */
@@ -2654,6 +2656,29 @@ export class Character {
           // Free throw: the knees dip and he rises onto his toes; the feet barely leave the floor.
           p.jump *= 0.12;
           b.rHip[0] += 0.3 * rise;
+        }
+        if (this.floater) {
+          // Floater: off one foot on the move (the knee on the ball side drives up, the other leg
+          // trails), not as high; the ball goes up in one hand and is pushed off the fingertips from
+          // up in front of the forehead, the guide hand coming away early; the chest stays over the
+          // hips (he is still going forward).
+          const f = this.floater;
+          const driveHip = hand > 0 ? 'rHip' : 'lHip';
+          const driveKnee = hand > 0 ? 'rKnee' : 'lKnee';
+          const trailHip = hand > 0 ? 'lHip' : 'rHip';
+          const trailKnee = hand > 0 ? 'lKnee' : 'rKnee';
+          b[driveHip][0] -= 0.85 * rise * f;
+          b[driveKnee][0] += 1.1 * rise * f;
+          b[trailHip][0] += 0.25 * rise * f;
+          b[trailKnee][0] += 0.35 * rise * f;
+          b.spine[0] += 0.12 * rise * f;
+          // The arm further out in front and not all the way up; a soft flick.
+          b[R][0] += 0.45 * rise * f;
+          b[RE][0] -= 0.25 * (1 - follow) * f;
+          b[RW][0] += 0.35 * follow * f;
+          b[L][0] += (0.9 * rise - 0.4 * follow) * f;
+          b[L][2] += hand * 0.35 * rise * f;
+          p.jump *= 1 - 0.3 * f;
         }
         if (this.turn) {
           // Turnaround: the knees tuck while he spins round to the rim, then open for the release.

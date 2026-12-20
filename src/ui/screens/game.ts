@@ -223,6 +223,8 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         if (k < 0) k = c.times.length - 1;
         const f = c.frames[k];
         rec.apply(f);
+        // (The flames or frost on a streaking player's ball go with it through the replay, at its pace.)
+        match.ball.updateAura(dt * 0.5);
         const ball = rec.ballIn(f, tmpV);
         replay.focus.lerp(ball, Math.min(1, dt * 2.5));
         const ang = replay.angle + replay.t * 0.45;

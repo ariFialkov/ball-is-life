@@ -123,6 +123,7 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
     window.__seed(o.rand);
     app.camera.mode = 'broadcast';
     const m = new Match({ teams: o.teams.map(teamById), script: null, quarterLength: 600, userControlled: false, homeIndex: 1, scene: R.scene, camera: app.camera, input: app.input, mobile: false, reel: true, seed: o.seed });
+    o.setup?.(m);
     const ring = [];
     let poster = null;
     for (let i = 0; i < FPS * 900 && poster === null; i++) {
@@ -151,6 +152,12 @@ await page.evaluate(async ({ FPS, CL, FADE_FRAMES }) => {
         teams: ['rms', 'atl'],
         seed: 'menu-quick-3',
         rand: 77,
+        // (The film wants a dunk soon: with a shot-blocker stepping into the lane on every drive the
+        // bots dunk only a couple of times a game, so for this one recording nobody protects the rim.)
+        setup: (m) => {
+          m.rimProtector = () => null;
+          m.rimGuard = () => null;
+        },
         cam: (m) => {
           const b = m.ball.pos;
           const was = side;
