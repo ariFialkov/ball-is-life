@@ -537,3 +537,19 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .platform-gate { position: fixed; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center; background: rgba(4, 5, 10, 0.82); backdrop-filter: blur(4px); }
 .platform-gate .panel { max-width: min(92vw, 460px); display: flex; flex-direction: column; gap: 10px; text-align: center; }
 .platform-gate .panel p { margin: 0; }
+
+/* The ball handler's name tag under his ring, and the on-fire / ice-cold badges (see streakIcon.ts). */
+.holder-tag { position: absolute; left: 0; top: 0; display: none; align-items: center; gap: 5px; padding: 2px 9px 2px 8px; border-radius: 4px; background: rgba(5,6,12,0.78); border-bottom: 2px solid var(--tc, #fff); color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 12px; letter-spacing: 0.04em; line-height: 18px; white-space: nowrap; pointer-events: none; will-change: transform; }
+.holder-tag.on { display: inline-flex; }
+.holder-tag .streak-ico { width: 24px; height: 24px; margin: -4px -4px -4px 0; }
+.holder-tag .streak-ico:empty { display: none; }
+.streak-ico { display: block; width: 34px; height: 34px; pointer-events: none; }
+.streak-ico svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.streak-ico.head { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity 0.2s; }
+/* On fire: a hot glow that flickers like heat coming off it. */
+.streak-ico.hot svg { filter: drop-shadow(0 0 3px rgba(255,120,30,0.95)) drop-shadow(0 0 9px rgba(255,60,10,0.7)); animation: skHeat 0.45s ease-in-out infinite alternate; }
+/* Ice cold: a cold glow breathing slowly, like frost coming off it. */
+.streak-ico.cold svg { filter: drop-shadow(0 0 3px rgba(150,220,255,0.95)) drop-shadow(0 0 9px rgba(50,150,255,0.7)); animation: skFrost 1.6s ease-in-out infinite alternate; }
+@keyframes skHeat { from { transform: translateY(0) scale(1); } to { transform: translateY(-1.5px) scale(1.06); } }
+@keyframes skFrost { from { opacity: 0.88; transform: scale(0.97); } to { opacity: 1; transform: scale(1.03); } }
+@media (prefers-reduced-motion: reduce) { .streak-ico svg { animation: none !important; } }

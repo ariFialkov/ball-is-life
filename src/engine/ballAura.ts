@@ -2,20 +2,26 @@ import * as THREE from 'three';
 import { BALL_R } from './constants.ts';
 
 /**
- * The ball of a player on a streak: on fire (flames licking up off it, an orange glow, the leather
- * lit from inside) or ice cold (a frosted white-blue ball shedding sparkling ice crystals and cold
- * mist). It fades in when he gets the ball and out when it leaves him, never snapping on or off, and
- * goes out completely before changing from one to the other.
+ * The ball of a player on a streak: on fire (flames roaring up off it, embers spitting from it, a
+ * hot orange glow, the leather lit from inside) or ice cold (a frosted blue ball radiating ice
+ * crystals and snow, more the faster it moves, a pass or a shot trailing a plume of it, with cold
+ * steam rising off it). It fades in when he gets the ball and out when it leaves him, never
+ * snapping on or off, and goes out completely before changing from one to the other.
  *
- * The flames and the frost are one small particle system (additive points in a shader): each
- * particle is born on the ball's surface, flies off it (flames up and trailing behind the ball's
- * motion, frost drifting and falling) and fades through its colours over its short life.
+ * The effects are one small particle system (points in a shader). Each particle is born on the
+ * ball's surface and its seed says what it is: fire is flame (most) or ember (a few, small, bright,
+ * flying higher); frost is crystal, snowflake or steam. They fly off the ball, trail behind its
+ * motion and fade through their colours over their short lives.
  */
 export type AuraKind = 'fire' | 'frost';
 
-const N = 260;
+const N = 520;
 /** How fast it fades in or out (per second: a little under half a second either way). */
 const FADE = 2.6;
+/** Seeds above these are embers (fire), and steam / snowflakes (frost). */
+const EMBER = 0.86;
+const STEAM = 0.74;
+const FLAKE = 0.46;
 
 const VERT = /* glsl */ `
 attribute float aAge;
@@ -29,8 +35,14 @@ void main() {
   vSeed = aSeed;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  // Flames swell then shrink; ice crystals stay small, the cold mist round them is soft and wide.
-  float size = uKind < 0.5 ? (0.13 + 0.16 * sin(min(aAge, 1.0) * 3.14159)) * (0.7 + 0.6 * aSeed) : aSeed > 0.72 ? 0.16 + 0.12 * aAge : 0.05 + 0.05 * aSeed;
+  float size;
+  if (uKind < 0.5) {
+    // Flames swell then shrink; embers are sparks.
+    size = aSeed > ${EMBER} ? 0.035 + 0.02 * (1.0 - aAge) : (0.16 + 0.22 * sin(min(aAge, 1.0) * 3.14159)) * (0.7 + 0.6 * aSeed);
+  } else {
+    // Steam puffs grow as they rise; snowflakes are soft and small; crystals are tiny.
+    size = aSeed > ${STEAM} ? 0.2 + 0.3 * aAge : aSeed > ${FLAKE} ? 0.085 + 0.05 * aSeed : 0.07 + 0.05 * aSeed;
+  }
   // (Metres to pixels at this distance: the drawing buffer's height and the camera's field of view.)
   gl_PointSize = aAge >= 1.0 ? 0.0 : size * 0.5 * uViewH * projectionMatrix[1][1] / -mv.z;
 }
@@ -49,22 +61,35 @@ void main() {
   float a;
   vec3 col;
   if (uKind < 0.5) {
-    // Fire: a soft blob, white-yellow at birth, orange, then deep red as it dies.
-    float soft = pow(1.0 - r, 1.6);
-    col = mix(vec3(1.0, 0.95, 0.7), vec3(1.0, 0.5, 0.08), smoothstep(0.0, 0.4, vAge));
-    col = mix(col, vec3(0.85, 0.12, 0.02), smoothstep(0.4, 1.0, vAge));
-    a = soft * pow(1.0 - vAge, 1.1);
-  } else if (vSeed > 0.72) {
-    // Cold mist: a faint wide puff.
-    col = vec3(0.82, 0.93, 1.0);
-    a = pow(1.0 - r, 2.0) * 0.32 * sin(min(vAge, 1.0) * 3.14159);
+    if (vSeed > ${EMBER}) {
+      // An ember: a hot point, yellow-white cooling to orange.
+      col = mix(vec3(1.0, 0.97, 0.75), vec3(1.0, 0.45, 0.05), vAge);
+      a = pow(1.0 - r, 2.0) * 1.6 * (1.0 - vAge * 0.7);
+    } else {
+      // Flame: a soft blob, white-yellow at birth, orange, then deep red as it dies.
+      float soft = pow(1.0 - r, 1.4);
+      col = mix(vec3(1.0, 0.96, 0.72), vec3(1.0, 0.48, 0.06), smoothstep(0.0, 0.35, vAge));
+      col = mix(col, vec3(0.9, 0.1, 0.02), smoothstep(0.35, 1.0, vAge));
+      a = soft * pow(1.0 - vAge, 1.0) * 1.15;
+    }
+  } else if (vSeed > ${STEAM}) {
+    // Cold steam: a soft pale-blue puff, thinning as it rises.
+    col = vec3(0.62, 0.84, 1.0);
+    a = pow(1.0 - r, 2.2) * 0.42 * sin(min(vAge, 1.0) * 3.14159);
+  } else if (vSeed > ${FLAKE}) {
+    // A snowflake: a soft six-armed flake, white with a blue edge.
+    float ang = atan(c.y, c.x);
+    float arms = pow(abs(cos(ang * 3.0)), 6.0);
+    float flake = clamp((1.0 - r) * (0.55 + 0.9 * arms), 0.0, 1.0);
+    col = mix(vec3(0.95, 0.98, 1.0), vec3(0.5, 0.78, 1.0), r);
+    a = pow(flake, 1.3) * (1.0 - vAge * vAge);
   } else {
-    // Frost: a hard bright crystal (a four-point star) that twinkles, white to pale blue.
+    // Frost: a hard bright crystal (a four-point star) that twinkles, ice blue.
     float star = max(1.0 - abs(c.x) * 9.0 - abs(c.y) * 1.6, 1.0 - abs(c.y) * 9.0 - abs(c.x) * 1.6);
     float core = pow(max(0.0, 1.0 - r), 3.0);
     float tw = 0.65 + 0.35 * sin(uTime * 14.0 + vSeed * 40.0);
-    col = mix(vec3(1.0), vec3(0.55, 0.85, 1.0), smoothstep(0.0, 0.8, vAge));
-    a = clamp(max(star, 0.0) * 0.9 + core, 0.0, 1.0) * tw * (1.0 - vAge) * 0.9;
+    col = mix(vec3(0.85, 0.95, 1.0), vec3(0.3, 0.62, 1.0), smoothstep(0.0, 0.7, vAge));
+    a = clamp(max(star, 0.0) * 0.9 + core, 0.0, 1.0) * tw * (1.0 - vAge);
   }
   gl_FragColor = vec4(col, a * uLevel);
 }
@@ -90,6 +115,7 @@ function glowTexture(): THREE.CanvasTexture {
 }
 
 const _v = new THREE.Vector3();
+const _m = new THREE.Vector3();
 const _size = new THREE.Vector2();
 
 export class BallAura {
@@ -142,8 +168,24 @@ export class BallAura {
     this.want = kind;
   }
 
-  update(dt: number, ballVel: THREE.Vector3) {
+  /** Where the ball was last frame, and how it has been moving (measured: carried, dribbled or flying). */
+  private readonly last = new THREE.Vector3();
+  private hasLast = false;
+  private readonly moving = new THREE.Vector3();
+
+  update(dt: number, flightVel: THREE.Vector3) {
     this.time += dt;
+    // (Its motion as seen, which a held, dribbled or carried ball has too; a jump of more than a few
+    // metres in a frame is the ball being placed, not moving.)
+    const now = this.ball.position;
+    if (this.hasLast && dt > 0) {
+      _m.subVectors(now, this.last).divideScalar(dt);
+      if (_m.lengthSq() > 30 * 30) _m.copy(flightVel);
+      this.moving.lerp(_m, Math.min(1, dt * 12));
+    }
+    this.last.copy(now);
+    this.hasLast = true;
+    const ballVel = this.moving;
     // Fade toward what is wanted; a change of kind goes out first, then comes back as the other.
     const target = this.want && this.want === this.kind ? 1 : 0;
     if (this.kind === null && this.want) this.kind = this.want;
@@ -152,38 +194,60 @@ export class BallAura {
     const lv = this.level;
     const fire = this.kind !== 'frost';
     const p = this.ball.position;
-    // New particles, from the ball's surface.
+    // New particles, from the ball's surface. (Frost sheds more the faster the ball goes: a pass or
+    // a shot trails a plume of snow.)
+    const speed = ballVel.length();
     if (lv > 0.01 && this.kind) {
-      this.owed += dt * lv * (fire ? 300 : 120);
+      this.owed += dt * lv * (fire ? 420 : 150 + Math.min(speed, 14) * 32);
       while (this.owed >= 1) {
         this.owed -= 1;
         const i = this.next;
         this.next = (this.next + 1) % N;
+        const sd = this.seed[i];
         _v.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
         this.pos[i * 3] = p.x + _v.x * BALL_R * 0.85;
         this.pos[i * 3 + 1] = p.y + _v.y * BALL_R * 0.85;
         this.pos[i * 3 + 2] = p.z + _v.z * BALL_R * 0.85;
-        if (fire) {
-          // Up off it, and streaming back behind it as it moves.
-          this.vel[i * 3] = _v.x * 0.35 - ballVel.x * 0.35;
-          this.vel[i * 3 + 1] = 1.0 + Math.random() * 1.1 - ballVel.y * 0.2;
-          this.vel[i * 3 + 2] = _v.z * 0.35 - ballVel.z * 0.35;
-          this.life[i] = 0.25 + Math.random() * 0.35;
+        if (fire && sd > EMBER) {
+          // Embers spit out of it, higher and further than the flames.
+          this.vel[i * 3] = _v.x * 1.1 - ballVel.x * 0.25;
+          this.vel[i * 3 + 1] = 1.8 + Math.random() * 1.6;
+          this.vel[i * 3 + 2] = _v.z * 1.1 - ballVel.z * 0.25;
+          this.life[i] = 0.5 + Math.random() * 0.5;
+        } else if (fire) {
+          // Flames up off it, and streaming back behind it as it moves.
+          this.vel[i * 3] = _v.x * 0.4 - ballVel.x * 0.4;
+          this.vel[i * 3 + 1] = 1.2 + Math.random() * 1.3 - ballVel.y * 0.2;
+          this.vel[i * 3 + 2] = _v.z * 0.4 - ballVel.z * 0.4;
+          this.life[i] = 0.28 + Math.random() * 0.4;
+        } else if (sd > STEAM) {
+          // Steam rising off the frost.
+          this.vel[i * 3] = _v.x * 0.12 - ballVel.x * 0.1;
+          this.vel[i * 3 + 1] = 0.35 + Math.random() * 0.3;
+          this.vel[i * 3 + 2] = _v.z * 0.12 - ballVel.z * 0.1;
+          this.life[i] = 0.7 + Math.random() * 0.6;
         } else {
-          // Shed off it, drifting, settling slowly.
-          this.vel[i * 3] = _v.x * 0.3 - ballVel.x * 0.12;
-          this.vel[i * 3 + 1] = _v.y * 0.15 - 0.18;
-          this.vel[i * 3 + 2] = _v.z * 0.3 - ballVel.z * 0.12;
-          this.life[i] = 0.45 + Math.random() * 0.5;
+          // Ice and snow radiating off it, left behind as it travels, drifting down.
+          const out = 0.45 + Math.random() * 0.5;
+          this.vel[i * 3] = _v.x * out - ballVel.x * 0.25;
+          this.vel[i * 3 + 1] = _v.y * out * 0.6 - 0.1;
+          this.vel[i * 3 + 2] = _v.z * out - ballVel.z * 0.25;
+          this.life[i] = sd > FLAKE ? 0.8 + Math.random() * 0.7 : 0.45 + Math.random() * 0.5;
         }
         this.age[i] = 0;
       }
     }
-    // Move and age every live particle.
+    // Move and age every live particle (flames and steam rise; snow slows and settles).
     for (let i = 0; i < N; i++) {
       if (this.age[i] >= 1) continue;
       this.age[i] = Math.min(1, this.age[i] + dt / this.life[i]);
-      if (fire) this.vel[i * 3 + 1] += 1.2 * dt;
+      if (fire) this.vel[i * 3 + 1] += (this.seed[i] > EMBER ? -1.5 : 1.4) * dt;
+      else if (this.seed[i] <= STEAM) {
+        const drag = Math.exp(-2.2 * dt);
+        this.vel[i * 3] *= drag;
+        this.vel[i * 3 + 2] *= drag;
+        this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 0.25 * dt;
+      }
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
@@ -193,14 +257,15 @@ export class BallAura {
     this.mat.uniforms.uKind.value = fire ? 0 : 1;
     this.mat.uniforms.uLevel.value = lv;
     this.mat.uniforms.uTime.value = this.time;
+    // (Fire adds light; frost is laid over the floor, so its blue still reads on pale wood.)
     this.mat.blending = fire ? THREE.AdditiveBlending : THREE.NormalBlending;
     // The glow round it.
     const flick = fire ? 0.85 + 0.15 * Math.sin(this.time * 23) * Math.sin(this.time * 9.7) : 1;
     this.glow.position.copy(p);
-    this.glow.scale.setScalar((fire ? 1.3 : 1.1) * (0.85 + 0.15 * flick));
+    this.glow.scale.setScalar((fire ? 1.7 : 1.35) * (0.85 + 0.15 * flick));
     const gm = this.glow.material as THREE.SpriteMaterial;
-    gm.color.set(fire ? 0xff6a1a : 0x8fd8ff);
-    gm.opacity = lv * (fire ? 0.85 : 0.7) * flick;
+    gm.color.set(fire ? 0xff5a10 : 0x3f9dff);
+    gm.opacity = lv * (fire ? 1 : 0.85) * flick;
     this.glow.visible = lv > 0.001;
     // The ball itself: lit orange from inside, or frosted over.
     const m = this.ball.material as THREE.MeshStandardMaterial;
@@ -209,11 +274,11 @@ export class BallAura {
     if (fire) {
       m.color.copy(b.color);
       m.emissive.copy(b.emissive).lerp(_fireGlow, lv);
-      m.emissiveIntensity = b.emissiveIntensity + lv * 0.55 * flick;
+      m.emissiveIntensity = b.emissiveIntensity + lv * 0.85 * flick;
     } else {
-      m.color.copy(b.color).lerp(_frost, lv * 0.62);
+      m.color.copy(b.color).lerp(_frost, lv * 0.9);
       m.emissive.copy(b.emissive).lerp(_frostGlow, lv);
-      m.emissiveIntensity = b.emissiveIntensity + lv * 0.18;
+      m.emissiveIntensity = b.emissiveIntensity + lv * 0.45;
     }
   }
 
@@ -225,5 +290,5 @@ export class BallAura {
 }
 
 const _fireGlow = new THREE.Color(0xff5a14);
-const _frost = new THREE.Color(0xd6f1ff);
-const _frostGlow = new THREE.Color(0x5fb8ff);
+const _frost = new THREE.Color(0x6fb6ff);
+const _frostGlow = new THREE.Color(0x2f8cff);

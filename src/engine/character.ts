@@ -363,6 +363,8 @@ export class Character {
   private girdleRest = { l: { sh: new THREE.Vector3(), cl: new THREE.Vector3() }, r: { sh: new THREE.Vector3(), cl: new THREE.Vector3() } };
   readonly meshes: THREE.Mesh[] = [];
   highlight: THREE.Mesh;
+  private ringOutline: THREE.Mesh;
+  private ringGlow: THREE.Mesh;
   shadowBlob: THREE.Mesh;
   handedness: 1 | -1 = 1;
   /**
@@ -637,10 +639,22 @@ export class Character {
       this.modelBody?.repaint();
     });
     // Selection ring under the controlled player.
-    this.highlight = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }));
+    // The selection ring: a bold band of colour in a dark outline (it reads on any floor, the red and
+    // green ones included), with a soft glow of the same colour round it. Three flat meshes, drawn
+    // only while he is the one being controlled.
+    this.highlight = new THREE.Mesh(sharedRing('band'), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }));
     this.highlight.name = 'selectionRing';
     this.highlight.rotation.x = -Math.PI / 2;
-    this.highlight.position.y = 0.012;
+    this.highlight.position.y = 0.014;
+    this.highlight.renderOrder = 3;
+    this.highlight.visible = false;
+    this.ringOutline = new THREE.Mesh(sharedRing('outline'), new THREE.MeshBasicMaterial({ color: 0x05060c, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }));
+    this.ringOutline.position.z = -0.0015;
+    this.ringOutline.renderOrder = 2;
+    this.ringGlow = new THREE.Mesh(sharedRing('glow'), new THREE.MeshBasicMaterial({ color: 0xffffff, map: ringGlowTexture(), transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.ringGlow.position.z = -0.003;
+    this.ringGlow.renderOrder = 1;
+    this.highlight.add(this.ringOutline, this.ringGlow);
     this.root.add(this.highlight);
     this.shadowBlob = new THREE.Mesh(new THREE.CircleGeometry(0.4, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
     this.shadowBlob.name = 'shadowBlob';
@@ -659,8 +673,11 @@ export class Character {
 
   setHighlight(on: boolean, color = 0xffffff) {
     const m = this.highlight.material as THREE.MeshBasicMaterial;
-    m.opacity = on ? 0.85 : 0;
+    m.opacity = on ? 1 : 0;
     m.color.set(color);
+    (this.ringGlow.material as THREE.MeshBasicMaterial).color.set(color);
+    (this.ringGlow.material as THREE.MeshBasicMaterial).opacity = on ? 0.9 : 0;
+    this.highlight.visible = on;
   }
 
   /** Advance animation. moveSpeed01 is 0..1 (0 = stationary, 1 = full sprint). */
@@ -3153,8 +3170,9 @@ export class Character {
     this.built.skeleton.dispose();
     this.modelBody?.dispose();
     this.modelHead?.dispose();
-    this.highlight.geometry.dispose();
     (this.highlight.material as THREE.Material).dispose();
+    (this.ringOutline.material as THREE.Material).dispose();
+    (this.ringGlow.material as THREE.Material).dispose();
     this.shadowBlob.geometry.dispose();
     (this.shadowBlob.material as THREE.Material).dispose();
   }
@@ -3201,3 +3219,32 @@ const ease = (a: number, b: number, t: number) => a + (b - a) * (0.5 - 0.5 * Mat
 /** Smooth 0→1→0 over [a, b], peaking at p (cosine flanks: no kink anywhere, including the ends). */
 const bump = (u: number, a: number, p: number, b: number) =>
   u <= a || u >= b ? 0 : u < p ? 0.5 - 0.5 * Math.cos((Math.PI * (u - a)) / (p - a)) : 0.5 + 0.5 * Math.cos((Math.PI * (u - p)) / (b - p));
+
+/** The selection ring's shapes, shared by every player: the colour band, its dark outline, the glow. */
+const ringGeos: Partial<Record<'band' | 'outline' | 'glow', THREE.RingGeometry>> = {};
+function sharedRing(kind: 'band' | 'outline' | 'glow'): THREE.RingGeometry {
+  return (ringGeos[kind] ??= kind === 'band' ? new THREE.RingGeometry(0.4, 0.57, 48) : kind === 'outline' ? new THREE.RingGeometry(0.365, 0.61, 48) : new THREE.RingGeometry(0.3, 0.95, 48, 1));
+}
+
+/** The glow round the ring: bright at the band, fading out both ways (a ring-mapped radial gradient). */
+let ringGlowTex: THREE.Texture | null = null;
+function ringGlowTexture(): THREE.Texture {
+  if (ringGlowTex) return ringGlowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  // RingGeometry's UVs are planar over the ring's outer square: draw the glow as concentric circles.
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  const r = (m: number) => m / 0.95;
+  grad.addColorStop(0, 'rgba(255,255,255,0)');
+  grad.addColorStop(r(0.3), 'rgba(255,255,255,0)');
+  grad.addColorStop(r(0.48), 'rgba(255,255,255,0.55)');
+  grad.addColorStop(r(0.62), 'rgba(255,255,255,0.4)');
+  grad.addColorStop(r(0.78), 'rgba(255,255,255,0.12)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  ringGlowTex = new THREE.CanvasTexture(c);
+  ringGlowTex.colorSpace = THREE.SRGBColorSpace;
+  return ringGlowTex;
+}

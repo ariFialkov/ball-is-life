@@ -118,14 +118,14 @@ interface DuoSlot {
   mirror: boolean;
 }
 
-const isDribble = (name: string | undefined) => !!name && (DRIBBLE_CLIPS as readonly string[]).includes(name);
 /**
  * The order each side goes through its animations, one step every time the player on that side
- * changes. The two sides are out of step, so they are seldom alike (and never two dribbles at once).
+ * changes. The two sides are out of step, so they are seldom alike. (Standing idles only: the
+ * dribbles are for the MyCareer tile's film, not the selection screens.)
  */
 const TURN_ORDER: readonly (readonly string[])[] = [
-  ['idle', 'dribble2', 'ready', 'dribble', 'proud'],
-  ['proud', 'idle', 'dribble', 'ready', 'dribble2'],
+  ['idle', 'ready', 'proud'],
+  ['proud', 'idle', 'ready'],
 ];
 
 /** The idle 3D subject of the selection screens: a team's starting five in its arena, or one player. */
@@ -185,8 +185,8 @@ class Showcase {
         // He looks the same but plays as something else (a rookie's archetype): he goes over to his next animation as he stands.
         if (had.who !== who) {
           had.who = who;
-          had.clip = this.nextClip(i, c.player);
-          had.mirror = i > 0 && isDribble(had.clip);
+          had.clip = this.nextClip(i);
+          had.mirror = false;
         }
         continue;
       }
@@ -205,8 +205,8 @@ class Showcase {
       const char = new Character(c.player, c.kit, { lowDetail: this.mobile, head: face ?? undefined });
       char.setState('idle');
       char.stateTime = i * 1.3;
-      const clip = carry?.clip ?? this.nextClip(i, c.player);
-      const mirror = carry?.mirror ?? (i > 0 && isDribble(clip));
+      const clip = carry?.clip ?? this.nextClip(i);
+      const mirror = carry?.mirror ?? false;
       char.playClip(clip, carry?.at ?? i * 1.7, mirror);
       this.duo[i] = { key, who, char, accent: teamAccent(c.team), clip, mirror };
       this.group.add(char.root);
@@ -245,20 +245,17 @@ class Showcase {
 
   /**
    * The animation a player coming on to one side of a face-off gets: the next in that side's
-   * order, passing over any that will not do. A dribble needs a ball handler (handle 80 or better)
-   * who stands alone on his side, with nobody dribbling opposite, on a screen wide enough to show it
-   * (an upright phone's picture ends at the waist); and nobody stands as the man opposite does.
+   * order, passing over the one the man opposite has (nobody stands as he does).
    */
-  private nextClip(i: number, player: PlayerDef): string {
+  private nextClip(i: number): string {
     const side = i === 0 ? 0 : 1;
     const order = TURN_ORDER[side];
     const others = this.duo.filter((d, k) => d && k !== i).map((d) => d!.clip);
-    const ball = player.ratings.handle >= 80 && (i === 0 || this.rightCount === 1) && window.innerWidth >= window.innerHeight && !others.some(isDribble);
     for (let pass = 0; pass < 2; pass++) {
       for (let k = 0; k < order.length; k++) {
         const name = order[this.turns[side]++ % order.length];
         if (!getClip(name) && getClip('idle')) continue;
-        if (isDribble(name) ? !ball : pass === 0 && others.includes(name)) continue;
+        if (pass === 0 && others.includes(name)) continue;
         return name;
       }
     }
@@ -272,8 +269,6 @@ class Showcase {
   private idle(c: Character, i: number): boolean {
     const d = this.isDuo ? this.duo[i] : null;
     if (!d) return c.playClip(this.standing[i] ?? IDLE_CLIPS[i % IDLE_CLIPS.length], i * 1.7);
-    // (Turned upright while he dribbles, a phone shows him only to the waist: he stands instead.)
-    if (isDribble(d.clip) && window.innerWidth < window.innerHeight) return c.playClip('idle', 0);
     return c.playClip(d.clip, i * 1.7, d.mirror);
   }
 
@@ -377,10 +372,10 @@ class Showcase {
         continue;
       }
       if (Math.floor(t / 4 + i) !== Math.floor((t - dt) / 4 + i)) {
-        const states = this.solo ? (['idle', 'defense', 'idle', 'celebrate', 'idle'] as const) : (['idle', 'idleBall', 'defense', 'celebrate', 'dribble'] as const);
+        const states = this.solo ? (['idle', 'defense', 'idle', 'celebrate', 'idle'] as const) : (['idle', 'defense', 'idle', 'celebrate', 'idle'] as const);
         c.setState(states[(Math.floor(t / 4) + i) % states.length]);
       }
-      c.update(dt, c.state === 'dribble' ? 0.15 : 0);
+      c.update(dt, 0);
     }
     if (this.arena && this.arena.group.parent) this.arena.update(t);
     return null;

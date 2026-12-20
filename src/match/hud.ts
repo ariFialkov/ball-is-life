@@ -3,7 +3,8 @@ import type { Athlete, IconButton, Match, MatchEvent } from './match.ts';
 import { formatClock, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
-import type { TeamDef } from '../data/teams.ts';
+import { streakIconSvg } from './streakIcon.ts';
+import { teamAccent, type TeamDef } from '../data/teams.ts';
 
 export interface HudContext {
   /** Text shown in the top strip (odds, round, contract...). */
@@ -27,6 +28,10 @@ export class Hud {
   /** Icon passing: a badge over each teammate's head while the pass button is held (per user). */
   private icons: { el: HTMLElement; key: HTMLElement; name: HTMLElement; athlete: Athlete | null; sig: string }[][] = [];
   private iconsEl!: HTMLElement;
+  /** Streak badges over the heads of players on fire or ice cold (not the ball handler: his is on his tag). */
+  private streakEls = new Map<Athlete, HTMLElement>();
+  /** The ball handler's name tag, under his ring (with his streak badge when he has one). */
+  private holderTag: { el: HTMLElement; name: HTMLElement; badge: HTMLElement; sig: string } | null = null;
   private hintEl: HTMLElement;
   private stripEl: HTMLElement;
   private bannerEl: HTMLElement;
@@ -336,6 +341,7 @@ export class Hud {
   destroy() {
     this.el.remove();
     this.iconsEl.remove();
+    this.streakEls.clear();
   }
 
   /** Screen position of a world point (null when it is behind the camera). */
@@ -405,6 +411,83 @@ export class Hud {
       if (at) tag.style.transform = `translate3d(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px, 0) translate(-50%, -100%)`;
     });
     this.updatePassIcons(match, replaying);
+    this.updateStreakTags(match, replaying);
+  }
+
+  /**
+   * The ball handler's name tag sits under his ring (number and name, and his on-fire or ice-cold
+   * badge beside it); anyone else on a streak has the badge floating over his head.
+   */
+  private updateStreakTags(match: Match, replaying: boolean) {
+    const cam = this.camera.position;
+    const holder = !replaying && (match.phase === 'live' || match.phase === 'inbound') ? match.holder : null;
+    // The tag: just under the ring on screen (the ring's edge nearest the camera).
+    if (!this.holderTag) {
+      const el = document.createElement('div');
+      el.className = 'holder-tag';
+      const name = document.createElement('span');
+      name.className = 'ht-name';
+      const badge = document.createElement('span');
+      badge.className = 'streak-ico';
+      el.append(name, badge);
+      this.iconsEl.append(el);
+      this.holderTag = { el, name, badge, sig: '' };
+    }
+    const tag = this.holderTag;
+    const at = holder && holder.onCourt ? this.underRing(holder, cam) : null;
+    tag.el.classList.toggle('on', !!at);
+    if (holder && at) {
+      const st = holder.streak.state;
+      const sig = `${holder.def.number}|${holder.def.last}|${st}|${holder.team}`;
+      if (sig !== tag.sig) {
+        tag.sig = sig;
+        tag.name.textContent = `${holder.def.number} ${holder.def.last.toUpperCase()}`;
+        tag.badge.className = st ? `streak-ico ${st}` : 'streak-ico';
+        tag.badge.innerHTML = st ? streakIconSvg(st) : '';
+        tag.el.style.setProperty('--tc', teamAccent(match.opts.teams[holder.team]));
+      }
+      tag.el.style.transform = `translate3d(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px, 0) translate(-50%, 0)`;
+    }
+    // Badges over heads.
+    const want = new Set<Athlete>();
+    if (!replaying) {
+      for (const a of match.athletes) {
+        if (!a.onCourt || !a.streak.state || a === holder) continue;
+        // (A pass badge over him has the spot: it is only up for a moment.)
+        if (match.users.some((u) => u.passIcons?.some((i) => i.athlete === a))) continue;
+        want.add(a);
+      }
+    }
+    for (const [a, el] of this.streakEls) {
+      if (!want.has(a)) {
+        el.remove();
+        this.streakEls.delete(a);
+      }
+    }
+    for (const a of want) {
+      const st = a.streak.state!;
+      let el = this.streakEls.get(a);
+      if (!el || !el.classList.contains(st)) {
+        el?.remove();
+        el = document.createElement('div');
+        el.className = `streak-ico head ${st}`;
+        el.innerHTML = streakIconSvg(st);
+        this.iconsEl.append(el);
+        this.streakEls.set(a, el);
+      }
+      const p = this.screen(a.pos.x, a.def.height + 0.32 + a.char.airHeight, a.pos.z);
+      el.style.opacity = p ? '1' : '0';
+      if (p) el.style.transform = `translate3d(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px, 0) translate(-50%, -100%)`;
+    }
+  }
+
+  /** The screen point just below a player's ring: its edge nearest the camera. */
+  private underRing(a: Athlete, cam: THREE.Vector3): [number, number] | null {
+    const dx = cam.x - a.pos.x;
+    const dz = cam.z - a.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const p = this.screen(a.pos.x + (dx / l) * 0.62, 0, a.pos.z + (dz / l) * 0.62);
+    return p ? [p[0], p[1] + 4] : null;
   }
 
   /** Icon passing: the receiver buttons over each teammate's head, in the device's own button names. */

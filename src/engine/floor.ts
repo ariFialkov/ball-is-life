@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import type { TeamDef } from '../data/teams.ts';
 
 /**
- * The hardwood. A court is laid in strips of maple a little under 6 cm wide running the length of the
- * floor, each row made of boards of random lengths whose end joints never line up with the next
- * row's; every board is its own shade with its own grain, and now and then a dark mineral streak.
+ * The hardwood. A court is laid in strips of maple running the length of the floor (drawn wider than
+ * the real 2 1/4 inch, so the boards still read from the game camera), each row made of boards of
+ * random lengths whose end joints never line up with the next row's; every board is its own shade
+ * with its own grain, and now and then a dark mineral streak.
  *
  * The wood is a texture of its own, a square WOOD_TILE metres on a side that tiles seamlessly (the
  * rows wrap top to bottom, the boards end to end), repeated over the court far finer than the court
@@ -12,12 +13,16 @@ import type { TeamDef } from '../data/teams.ts';
  * laid on top of it (see Arena.buildFloor).
  *
  * Every arena has its own floor (FLOORS): the wood (natural maple, honey, blond, walnut, cherry,
- * smoked, driftwood) and how it is laid out: plain, a darker stained border inside the boundary, a
- * two-tone court with the three-point areas stained differently, or parquet blocks.
+ * smoked, driftwood) and how it is laid out: plain, a stained border, a two-tone court with the
+ * three-point areas stained differently, or parquet blocks. The wood runs on past the lines, and
+ * that strip out of bounds is always stained (the border stain, or the team's colour), so where the
+ * court ends is plain to see.
  */
 export const WOOD_TILE = 8;
-/** Width of one strip of the wood (m): 8 m / 140 rows, close to the 2 1/4 inch standard. */
-export const BOARD_W = WOOD_TILE / 140;
+/** Width of one strip of the wood (m): 8 m / 64 rows, 12.5 cm (wider than real, to be seen). */
+export const BOARD_W = WOOD_TILE / 64;
+/** How far the wood runs on past the boundary lines (m): the stained out-of-bounds strip. */
+export const FLOOR_OUT = 1.8;
 
 export type WoodKind = 'maple' | 'honey' | 'blond' | 'walnut' | 'cherry' | 'smoked' | 'driftwood';
 export type FloorLayout = 'plain' | 'border' | 'twoTone' | 'parquet';
@@ -109,7 +114,7 @@ export function woodTexture(style: FloorStyle, px: number): THREE.CanvasTexture 
 
   /** One board, from (x, y) `len` long and `wid` wide, along x (or along y when `upright`). Wraps round the tile. */
   const board = (x: number, y: number, len: number, wid: number, upright: boolean) => {
-    const l = w.l + (rand() * 2 - 1) * w.spread;
+    const l = w.l + (rand() * 2 - 1) * w.spread * 1.35;
     const h = w.h + (rand() * 2 - 1) * 3;
     const s = w.s * (0.9 + rand() * 0.2);
     const marks: (() => void)[] = [];
@@ -159,14 +164,16 @@ export function woodTexture(style: FloorStyle, px: number): THREE.CanvasTexture 
         g.fill();
       });
     }
-    // The joint at its end and the seam along its side.
+    // The joint at its end and the seam along its side (a couple of pixels, so they survive the
+    // texture being shrunk at a distance).
+    const sw = Math.max(1, Math.round(px / 1024));
     marks.push(() => {
-      g.fillStyle = 'rgba(40,22,10,0.5)';
-      if (upright) g.fillRect(0, len - 1, wid, 1);
-      else g.fillRect(len - 1, 0, 1, wid);
-      g.fillStyle = 'rgba(40,22,10,0.28)';
-      if (upright) g.fillRect(wid - 1, 0, 1, len);
-      else g.fillRect(0, wid - 1, len, 1);
+      g.fillStyle = 'rgba(30,16,6,0.62)';
+      if (upright) g.fillRect(0, len - sw, wid, sw);
+      else g.fillRect(len - sw, 0, sw, wid);
+      g.fillStyle = 'rgba(30,16,6,0.42)';
+      if (upright) g.fillRect(wid - sw, 0, sw, len);
+      else g.fillRect(0, wid - sw, len, sw);
     });
     // Drawn where it is, and again one tile over wherever it runs off an edge (so the tile wraps).
     const spanX = upright ? wid : len;
@@ -189,10 +196,11 @@ export function woodTexture(style: FloorStyle, px: number): THREE.CanvasTexture 
 
   if (style.layout === 'parquet') {
     // Parquet: square blocks of short boards, each block turned against its neighbours.
-    const block = WOOD_TILE / 10;
+    const blocks = 6;
+    const block = WOOD_TILE / blocks;
     const per = 6;
-    for (let by = 0; by < 10; by++) {
-      for (let bx = 0; bx < 10; bx++) {
+    for (let by = 0; by < blocks; by++) {
+      for (let bx = 0; bx < blocks; bx++) {
         const upright = (bx + by) % 2 === 1;
         const bw = (block / per) * pm;
         for (let i = 0; i < per; i++) {
@@ -209,7 +217,7 @@ export function woodTexture(style: FloorStyle, px: number): THREE.CanvasTexture 
       let x = rand() * px;
       const end = x + px;
       while (x < end - 1) {
-        const len = Math.min(end - x, (0.55 + rand() * 1.9) * pm);
+        const len = Math.min(end - x, (1.2 + rand() * 2.6) * pm);
         board(x % px, r * bw, len, bw, false);
         x += len;
       }

@@ -1,3 +1,5 @@
+import { newStreak, streakPlay, streakShot, streakTick, type Streak, type StreakPlay, type StreakState } from './streak.ts';
+export type { Streak, StreakState } from './streak.ts';
 import * as THREE from 'three';
 import type { MatchScript } from '../core/script.ts';
 import { Rng, clamp, lerp } from '../core/rng.ts';
@@ -29,17 +31,7 @@ export interface Stats {
   pf: number;
 }
 
-/** On fire or ice cold (see Match.streakShot). */
-export type StreakState = 'hot' | 'cold' | null;
-export interface Streak {
-  made: number;
-  missed: number;
-  bad: number;
-  state: StreakState;
-}
-/** Makes in a row to go on fire; bad misses in a row to go ice cold; how much it moves his shooting ratings. */
-export const HOT_AFTER = 3;
-export const COLD_AFTER = 3;
+/** On fire or ice cold: see streak.ts. How much a streak moves his shooting ratings: */
 export const STREAK_BOOST = 0.08;
 
 const emptyStats = (): Stats => ({ pts: 0, ast: 0, reb: 0, stl: 0, blk: 0, fga: 0, fgm: 0, tpa: 0, tpm: 0, to: 0, fta: 0, ftm: 0, pf: 0 });
@@ -112,6 +104,8 @@ interface Action {
   oopMissed?: boolean;
   /** How well the alley-oop lob was timed and placed (0..1): sets how likely the slam goes down. */
   oopQ?: number;
+  /** A dunk that met a defender at the rim and turned into a layup in the air (a harder finish). */
+  adjusted?: boolean;
 }
 
 /** A lob thrown for an alley-oop: where and when the receiver leaves the floor, and where he catches it. */
@@ -289,6 +283,8 @@ interface ScreenState {
   read: ScreenRead | null;
   /** Set by the user (they control when it ends). */
   manual: boolean;
+  /** Which of the screener's shoulders the ball handler goes around (fixed when he starts). */
+  side?: 1 | -1;
 }
 
 export interface MatchEvent {
@@ -468,6 +464,45 @@ export function floaterAmount(m: { toward: number; dist: number; layupRange: num
   if (m.toward < 2.0 || m.dist < m.layupRange - 0.2 || m.dist > FLOATER_MAX) return 0;
   return clamp((m.toward - 1.6) / 2.5, 0.5, 1);
 }
+
+/**
+ * A defender in a dunker's way as he takes off (2K's contested dunk). Positions are along the
+ * dunker's line to the rim (`along`, m ahead of him) and off it (`across`); `dist` is the dunker's
+ * distance to the rim. Returns null when nobody is really in the way (an open dunk). Otherwise
+ * `wall` (0..~1.2) is how much of an obstacle he is: squared up and set (or in the air on time),
+ * right on the line, and bigger and a better shot blocker than the dunker is a dunker; and `poster`
+ * is the chance the dunker still goes up and over him. That takes a well-timed take-off
+ * (`timing`, 0..1) and a smaller wall; when it fails, the dunker cannot get to the rim through him
+ * and adjusts in the air into a layup.
+ */
+export function dunkMeeting(m: {
+  along: number;
+  across: number;
+  dist: number;
+  /** How squarely he faces the dunker (cos: 1 squared up, -1 his back to him). */
+  facing: number;
+  /** His speed off the dunker's line, m/s (positive: clearing out of the way). */
+  clearing: number;
+  /** 0..1: in the air on a block, timed to meet the dunker at the top. */
+  airborne: number;
+  defH: number;
+  defBlock: number;
+  h: number;
+  dunk: number;
+  timing: number;
+}): { wall: number; poster: number } | null {
+  if (m.along < 0.25 || m.along > m.dist + 0.3 || m.across > 0.75) return null;
+  let ready = clamp(0.5 + 0.5 * m.facing, 0, 1) * clamp(1 - m.clearing / 2.5, 0, 1);
+  ready = Math.max(ready, m.airborne);
+  if (ready < 0.25) return null;
+  const close = 1 - m.across / 0.75;
+  const size = clamp(1.2 * (m.defH - m.h) + (0.6 * (m.defBlock - m.dunk)) / 50, -0.4, 0.65);
+  const wall = ready * (0.4 + 0.6 * close) * clamp(0.45 + 1.1 * size, 0.1, 1.2);
+  const poster = clamp(m.timing * 1.2 - 0.25 - 0.7 * wall, 0, 0.75);
+  return { wall, poster };
+}
+/** Below this a defender in the way is no wall: the dunk goes on (over him, or round him). */
+export const WALL_MIN = 0.45;
 
 /**
  * How a jumper taken on the move is classified (velocity and facing relative to the basket, m/s).
@@ -725,6 +760,8 @@ export class Match {
   /** Test hook: pin the next dunks' variation. */
   dunkForce: DunkContext['force'] = null;
   directorMisses = 0;
+  /** The last contested take-off's wall and poster chance (tests and tuning). */
+  lastMeeting: { wall: number; poster: number } | null = null;
   /**
    * The ball handler picked up his dribble (pump fake): he holds the ball on a pivot foot until he
    * shoots or passes it. Only meaningful while he is still the holder.
@@ -798,7 +835,7 @@ export class Match {
       facing: 0,
       target: new THREE.Vector3(),
       action: { type: 'none', t: 0, dur: 0, releaseAt: 0, released: false, quality: 0 },
-      streak: { made: 0, missed: 0, bad: 0, state: null },
+      streak: newStreak(),
       cooldown: 0,
       stunned: 0,
       decisionTimer: 0,
@@ -1128,7 +1165,7 @@ export class Match {
       }
       return;
     }
-    for (const a of this.athletes) a.char.setHighlight(a === this.controlled, this.possession === 0 ? 0x7dff9a : 0xff6b6b);
+    for (const a of this.athletes) a.char.setHighlight(a === this.controlled, this.possession === 0 ? 0x1fff5a : 0xff2238);
   }
 
   switchControlled(u: UserSlot = this.users[0]) {
@@ -1492,8 +1529,11 @@ export class Match {
 
   /** Score `seconds` of simulated play so the margin lands on `targetMargin`, spread over the bench-side stat lines. */
   private simPoints(seconds: number, targetMargin: number) {
-    // Pace: roughly 2 points per 10 seconds per team.
-    const totalPts = Math.max(Math.abs(targetMargin - this.margin), Math.round((seconds / 10) * 2 * 2));
+    // Pace: the game's own so far (once there is enough of it), else about 2.4 points a minute a
+    // team, an NBA rate; so a simulated stretch scores like the played ones around it.
+    const played = this.gameTime;
+    const pace = played > 90 ? clamp((this.scores[0] + this.scores[1]) / played / 2, 0.025, 0.08) : 0.04;
+    const totalPts = Math.max(Math.abs(targetMargin - this.margin), Math.round(seconds * pace * 2));
     const deltaMargin = targetMargin - this.margin;
     let userPts = Math.round((totalPts + deltaMargin) / 2);
     let oppPts = totalPts - userPts;
@@ -1638,6 +1678,8 @@ export class Match {
       this.clock -= dt;
       this.elapsed = this.gameTime;
       this.shotClock -= dt;
+      // Streaks wear off with play unless fed (see streak.ts).
+      for (const a of this.athletes) if (a.streak.state) this.streakNews(a, streakTick(a.streak, dt, a.onCourt));
       if (this.shotClock <= 0 && this.holder && !this.ball.shot) {
         this.shotClockViolation();
       }
@@ -1715,9 +1757,12 @@ export class Match {
     if (this.pickedUp && this.pickedUp !== this.holder) this.pickedUp = null;
     this.updateBall(dt, mods, this.phase === 'live');
     this.processBallEvents(mods);
-    // On fire or ice cold: his ball (in his hands, or his shot on its way) burns or frosts over.
+    // On fire or ice cold: his ball (in his hands, his pass or his shot on its way) burns or frosts over.
     const bs = this.ball.shot;
-    const owner = this.holder ?? (this.ball.mode === 'shot' && bs ? this.athletes[this.athleteIndex(bs.shooterTeam as 0 | 1, bs.shooterIndex)] : null);
+    const bp = this.ball.pass;
+    const owner =
+      this.holder ??
+      (this.ball.mode === 'shot' && bs ? this.athletes[this.athleteIndex(bs.shooterTeam as 0 | 1, bs.shooterIndex)] : this.ball.mode === 'pass' && bp ? this.athletes[this.athleteIndex(bp.fromTeam as 0 | 1, bp.fromIndex)] : null);
     const st = owner?.streak.state;
     this.ball.setAura(st === 'hot' ? 'fire' : st === 'cold' ? 'frost' : null);
     // (Whatever happened to it this frame, it ends the frame outside every body.)
@@ -2233,7 +2278,9 @@ export class Match {
       return;
     }
     // Come off a teammate's ball screen (theirs or the user's).
-    const scr = this.teammates(a).find((m) => m.screen?.phase === 'set' && hdist(m.pos, a.pos) < 4.2);
+    // (Not once he is driving, and not a screen he is already past: he goes on at the rim.)
+    const dirS = this.attackDir(a.team);
+    const scr = a.driving ? null : this.teammates(a).find((m) => m.screen?.phase === 'set' && !m.screen.used && hdist(m.pos, a.pos) < 4.2 && dirS * (m.pos.x - a.pos.x) > -0.4);
     if (scr) {
       this.useScreen(a, scr);
       return;
@@ -2277,14 +2324,19 @@ export class Match {
       } else if (guard && d < FLOATER_MAX - 0.6 && toRim > 2.2 && a.cooldown <= 0 && this.rng.chance(dt * 4.5 * ((a.def.ratings.inside + a.def.ratings.mid) / 160))) {
         this.startAction(a, 'shoot');
         a.driving = false;
-      } else if (defender && openness < 1.5 && openness > 0.9 && a.cooldown <= 0 && this.rng.chance(dt * 1.1)) {
-        this.startDribbleMove(a, this.rng.pick(['cross', 'spin', 'hesi', 'behind'] as MoveKind[]), mods);
-      } else if (defender && openness < 0.9 && this.rng.chance(dt * 1.5)) {
-        // Blocked off: kick it out.
-        const t = this.pickPassTarget(a, null, mods);
-        if (t) {
-          this.startPass(a, t);
-          a.driving = false;
+      } else {
+        // Only a defender still in front of him counts: one he has blown by (beside or behind him)
+        // is no reason to stop and dance or to kick it out; he keeps going at the rim.
+        const front = this.defenderAhead(a, basket);
+        if (front && front.dist < 1.5 && front.dist > 0.9 && a.cooldown <= 0 && this.rng.chance(dt * 1.1)) {
+          this.startDribbleMove(a, this.rng.pick(['cross', 'spin', 'behind'] as MoveKind[]), mods);
+        } else if (front && front.dist < 0.9 && this.rng.chance(dt * 1.5)) {
+          // Blocked off: kick it out.
+          const t = this.pickPassTarget(a, null, mods);
+          if (t) {
+            this.startPass(a, t);
+            a.driving = false;
+          }
         }
       }
       return;
@@ -2365,6 +2417,24 @@ export class Match {
       a.target.copy(a.pos).addScaledVector(away, 2.5);
       if (a.cooldown <= 0 && this.rng.chance(0.45)) this.startDribbleMove(a, this.aiMoveKind(), mods);
     }
+  }
+
+  /** The nearest defender between a player and the rim he is going at (ahead of him, near his line), or null. */
+  private defenderAhead(a: Athlete, basket: THREE.Vector3): { who: Athlete; dist: number } | null {
+    const dx = basket.x - a.pos.x;
+    const dz = basket.z - a.pos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    let best: { who: Athlete; dist: number } | null = null;
+    for (const o of this.opponents(a)) {
+      const ox = o.pos.x - a.pos.x;
+      const oz = o.pos.z - a.pos.z;
+      const along = (ox * dx + oz * dz) / len;
+      const across = Math.abs(ox * dz - oz * dx) / len;
+      if (along < 0.2 || across > 1.0 + 0.3 * along) continue;
+      const d = Math.hypot(ox, oz);
+      if (!best || d < best.dist) best = { who: o, dist: d };
+    }
+    return best;
   }
 
   /** A teammate a lob would be an alley-oop for, with no defender at the catch or the takeoff. */
@@ -2530,6 +2600,17 @@ export class Match {
   // Actions
 
   startAction(a: Athlete, type: ActionType, target?: Athlete, opts: { fade?: number } = {}) {
+    // A dunk is decided as he takes off: with a defender in the way he goes over him (a posterizer)
+    // or has to adjust into a layup; and whatever gets off goes down (only a block stops it).
+    let meeting: { who: Athlete; poster: boolean } | null = null;
+    let adjusted = false;
+    if (type === 'dunk') {
+      const t = this.dunkTakeoff(a);
+      if (t.layup) {
+        type = 'layup';
+        adjusted = !!t.who;
+      } else if (t.who) meeting = { who: t.who, poster: true };
+    }
     const durations: Record<ActionType, number> = { none: 0, shoot: 0.95, fake: 0.5, layup: 1.0, dunk: 1.1, pass: 0.32, block: 0.9, steal: 0.5, catch: 0.3 };
     if (a.move) this.endMove(a);
     a.action = { type, t: 0, dur: durations[type], releaseAt: type === 'shoot' ? 0.46 : type === 'layup' ? 0.45 : type === 'dunk' ? 0.5 : 0.08, released: !(type === 'shoot' && this.isCtl(a) && !this.autopilot), quality: 0.7, target };
@@ -2589,8 +2670,9 @@ export class Match {
         a.char.turn = turn;
         a.char.ft = false;
       } else if (type === 'dunk') {
-        // Plan the whole dunk from the approach: side and angle, speed, ball hand, a defender in the way.
-        const { who } = this.nearestOpponent(a);
+        // Plan the whole dunk from the approach: side and angle, speed, ball hand, and the defender
+        // he goes over (decided above).
+        const who = meeting?.who ?? null;
         const plan = planDunk({
           pos: a.pos,
           vel: a.vel,
@@ -2600,10 +2682,10 @@ export class Match {
           rating: a.def.ratings.dunk,
           rim: new THREE.Vector3(b.x, RIM_H, b.z),
           attack: this.attackDir(a.team),
-          defender: who && hdist(who.pos, a.pos) < 2.6 ? who.pos : null,
+          defender: who ? who.pos : null,
           ball: this.ball.pos,
           seed: (Math.sin(this.time * 91.73 + a.slot * 12.31 + a.team * 5.17) * 43758.5453) % 1,
-          force: this.dunkForce,
+          force: who ? { ...this.dunkForce, style: 'poster' } : this.dunkForce,
         });
         a.action.dunk = plan;
         a.action.dur = plan.tEnd;
@@ -2611,11 +2693,21 @@ export class Match {
         a.dunkFrame = a.dunkFrame ?? newDunkFrame();
         a.facing = a.yaw;
       } else {
-        // Leap toward the rim.
+        // Leap toward the rim. (Adjusting around a defender in the way, he goes up short of him
+        // instead of through him.)
         const dx = b.x - a.pos.x;
         const dz = b.z - a.pos.z;
         const len = Math.hypot(dx, dz) || 1;
-        const reach = Math.max(0.2, len - 0.9);
+        let reach = Math.max(0.2, len - 0.9);
+        a.action.adjusted = adjusted;
+        if (adjusted) {
+          for (const o of this.opponents(a)) {
+            const ox = o.pos.x - a.pos.x;
+            const oz = o.pos.z - a.pos.z;
+            const along = (ox * dx + oz * dz) / len;
+            if (along > 0 && Math.abs((ox * dz - oz * dx) / len) < 0.8) reach = Math.min(reach, Math.max(0.1, along - 0.75));
+          }
+        }
         a.vel.set((dx / len) * reach / 0.55, 0, (dz / len) * reach / 0.55);
       }
       if (!this.isCtl(a) || this.autopilot) {
@@ -2658,32 +2750,93 @@ export class Match {
     a.char.setState(type === 'none' ? 'idle' : type);
   }
 
+  /**
+   * A dunker leaving the floor: is someone in his way (see dunkMeeting), and does the director let
+   * this one go down? Returns the defender he meets (if any) and whether it has to be a layup:
+   * walled off, or (rarely, when the game must swing the other way) not finishing the dunk.
+   */
+  private dunkTakeoff(a: Athlete): { who: Athlete | null; layup: boolean } {
+    const rim = this.basket(a.team, this.tmpBlkSide);
+    const dx = rim.x - a.pos.x;
+    const dz = rim.z - a.pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const ux = dx / dist;
+    const uz = dz / dist;
+    const toward = a.vel.x * ux + a.vel.z * uz;
+    // His take-off: a person's is timed by where he leaves the floor (a stride inside his range is
+    // best, at full speed); the AI's by his dunk rating and a roll.
+    let timing: number;
+    if (this.isCtl(a) && !this.autopilot) {
+      const range = finishRange({ toward, height: a.def.height, dunk: a.def.ratings.dunk });
+      const ideal = range.dunk * 0.78;
+      timing = clamp(1 - Math.abs(dist - ideal) / (0.5 * range.dunk), 0, 1) * clamp(0.4 + toward / 6, 0.4, 1);
+    } else timing = this.rng.float(0.25, 1) * (0.75 + 0.25 * clamp((a.def.ratings.dunk - 70) / 25, 0, 1));
+    // The defender most in the way.
+    let best: { who: Athlete; wall: number; poster: number } | null = null;
+    for (const o of this.opponents(a)) {
+      if (o.stunned > 0) continue;
+      const ox = o.pos.x - a.pos.x;
+      const oz = o.pos.z - a.pos.z;
+      const along = ox * ux + oz * uz;
+      const across = Math.abs(ox * uz - oz * ux);
+      const facing = -(Math.sin(o.facing) * ux + Math.cos(o.facing) * uz);
+      const side = Math.sign(ox * uz - oz * ux) || 1;
+      const clearing = (o.vel.x * uz - o.vel.z * ux) * side;
+      let airborne = 0;
+      if (o.action.type === 'block') {
+        const u = o.action.t;
+        airborne = u < BLOCK_OFF ? (u < BLOCK_ON ? 0.8 : 1) : 0.3;
+      }
+      const m = dunkMeeting({ along, across, dist, facing, clearing, airborne, defH: o.def.height, defBlock: o.def.ratings.block, h: a.def.height, dunk: a.def.ratings.dunk, timing });
+      if (m && (!best || m.wall > best.wall)) best = { who: o, ...m };
+    }
+    // The director: an open dunk always goes down, so a game that has to swing the other way gets
+    // its miss from a layup instead (very rarely, outside the endgame).
+    const mods = this.director?.lastMods ?? null;
+    let allow = 1;
+    if (mods) {
+      const mult = a.team === 0 ? mods.userShot * (a.isUser ? mods.userPlayerShot : 1) : mods.oppShot;
+      allow = clamp(0.3 + 0.75 * mult, 0, 1);
+      if (this.forcedAgainst(a.team, mods)) allow = 0;
+    }
+    this.lastMeeting = best ? { wall: best.wall, poster: best.poster } : null;
+    if (!this.rng.chance(allow)) return { who: best?.who ?? null, layup: true };
+    if (!best) return { who: null, layup: false };
+    // Only a real wall stops a dunk: a defender barely in the way is gone around, or gone over by a
+    // dunker who timed it. A real one makes him adjust, unless he times it to go over the top.
+    if (best.wall < WALL_MIN) return { who: this.rng.chance(best.poster) ? best.who : null, layup: false };
+    if (this.rng.chance(best.poster)) return { who: best.who, layup: false };
+    this.events.push({ type: 'tip', team: best.who.team, text: `${best.who.def.last.toUpperCase()} WALLS UP · ADJUSTS` });
+    return { who: best.who, layup: true };
+  }
+
+  /**
+   * The director's endgame force is on (the platform's result is in danger late in the game) and it
+   * is against this team: then nothing of theirs goes in until the right side is safely in front.
+   * This is what makes the on-court final always land on the platform's result.
+   */
+  private forcedAgainst(team: 0 | 1, mods: Mods | null): boolean {
+    return !!mods && mods.force > 0 && (mods.forceDir > 0 ? team === 1 : team === 0);
+  }
+
   /** How a player's streak moves his shooting ratings: up on fire, down ice cold. */
   private streakK(a: Athlete): number {
     return a.streak.state === 'hot' ? 1 + STREAK_BOOST : a.streak.state === 'cold' ? 1 - STREAK_BOOST : 1;
   }
 
-  /**
-   * A field goal settled (or blocked): HOT_AFTER makes in a row and he is on fire, COLD_AFTER bad
-   * misses in a row (see `bad` on the shot) and he is ice cold. On fire ends with two misses in a row
-   * or a bad one; ice cold with a make.
-   */
+  /** A field goal settled (or blocked: a miss, not a bad one). See streak.ts. */
   private streakShot(a: Athlete, made: boolean, bad: boolean) {
+    this.streakNews(a, streakShot(a.streak, made, bad));
+  }
+
+  /** An assist, steal, block, rebound or turnover: it moves his streak too. */
+  private streakPlay(a: Athlete | null | undefined, play: StreakPlay) {
+    if (a) this.streakNews(a, streakPlay(a.streak, play));
+  }
+
+  /** Tell the HUD and the booth when a player's streak changed from `was`. */
+  private streakNews(a: Athlete, was: StreakState) {
     const st = a.streak;
-    const was = st.state;
-    if (made) {
-      st.made++;
-      st.missed = 0;
-      st.bad = 0;
-      if (st.state === 'cold') st.state = null;
-      else if (st.state === null && st.made >= HOT_AFTER) st.state = 'hot';
-    } else {
-      st.made = 0;
-      st.missed++;
-      if (bad) st.bad++;
-      if (st.state === 'hot' && (st.missed >= 2 || bad)) st.state = null;
-      else if (st.state === null && st.bad >= COLD_AFTER) st.state = 'cold';
-    }
     if (st.state === was) return;
     const name = a.def.last.toUpperCase();
     const text = st.state === 'hot' ? `${name} IS ON FIRE` : st.state === 'cold' ? `${name} IS ICE COLD` : was === 'hot' ? `${name} COOLS OFF` : `${name} THAWS OUT`;
@@ -2997,15 +3150,22 @@ export class Match {
     // A fadeaway buys separation from the closest defender (drifting across or spinning off him, a
     // little), and a floater goes up over the big man before he gets there...
     contest *= 1 - 0.5 * fade - 0.2 * ob - 0.15 * turn - 0.45 * floater;
+    // The director's endgame force against this team: nothing of theirs goes in.
+    const against = this.forcedAgainst(a.team, mods);
     if (type === 'dunk') {
-      // An open dunk goes down. What stops one is a defender at the rim: his contest here, and his
-      // block (see blockChance). The director barely touches it (it steers through the defence instead).
-      let pd = clamp(0.9 + (r.dunk * this.streakK(a) - 70) / 250, 0.86, 0.99) * (1 - 0.15 * Math.min(1, contest));
-      // (An alley-oop is finished on the way up off someone else's pass: a lob that isn't right on
-      // him is a lot harder to throw down.)
-      if (a.action.oop) pd *= 0.3 + 0.7 * (a.action.oopQ ?? quality);
+      // A dunk that gets off goes down: it was decided as he took off (see dunkTakeoff), and only a
+      // block stops it now. An alley-oop is finished on the way up off someone else's pass: a lob
+      // that isn't right on him can't be handled.
+      if (!a.action.oop) return { p: 1, three: false, dist, contest };
+      let pd = clamp(0.9 + (r.dunk * this.streakK(a) - 70) / 250, 0.86, 0.99) * (0.3 + 0.7 * (a.action.oopQ ?? quality));
       if (mods) pd *= 1 + 0.15 * (clamp(a.team === 0 ? mods.userShot * (a.isUser ? mods.userPlayerShot : 1) : mods.oppShot, 0.3, 1.5) - 1);
-      return { p: clamp(pd, 0.05, 0.99), three: false, dist, contest };
+      if (against) pd = 0;
+      return { p: clamp(pd, against ? 0 : 0.05, 0.99), three: false, dist, contest };
+    }
+    // A dunk turned into a layup in the air, around a defender: a lot harder than a layup.
+    if (type === 'layup' && a.action.adjusted) {
+      p *= 0.55;
+      contest = Math.max(contest, 0.5);
     }
     p *= 1 - 0.55 * Math.min(1, contest);
     // Timing.
@@ -3025,6 +3185,7 @@ export class Match {
     // Deep shots stay rare whatever the director wants (it has other ways to steer the game).
     const deep = type === 'shoot' ? deepFactor(dist) : 1;
     if (deep < 1) p = Math.min(p, 0.6 * deep);
+    if (against) return { p: 0, three, dist, contest };
     return { p: clamp(p, deep < 1 ? 0.002 : 0.02, 0.97), three, dist, contest };
   }
 
@@ -3062,7 +3223,9 @@ export class Match {
     }
     const { p, three, dist, contest } = this.shotProbability(a, type, quality, mods);
     // A green release always goes in (only a block stops it).
-    const green = type === 'shoot' && !!a.action.greened;
+    // (Except when the director's endgame force is on the other side: then nothing of theirs drops.)
+    const against = this.forcedAgainst(a.team, mods);
+    const green = type === 'shoot' && !!a.action.greened && !against;
     let willMake = green || this.rng.chance(p);
     // Blocks: a defender in the air with his hand up can swat it (see blockChance).
     let blocked = false;
@@ -3078,6 +3241,7 @@ export class Match {
           blocker = o;
           willMake = false;
           o.stats.blk++;
+          this.streakPlay(o, 'block');
           this.events.push({ type: 'block', team: o.team, text: `${o.def.last.toUpperCase()} WITH THE BLOCK!`, athlete: o });
           this.crowdLevel = 0.8;
           audio.cheer(0.6);
@@ -3124,16 +3288,11 @@ export class Match {
       this.ball.shot.dunk = true;
       this.ball.shot.oop = !!a.action.oop;
       if (plan) {
-        // Slam: thrown straight down from the hand, through the middle of the rim. A miss is
-        // hammered onto the front of the rim and kicks out.
+        // Slam: thrown straight down from the hand, through the middle of the rim. (Only a lob he
+        // could not handle misses: it pops off his hand.)
         const bp = this.ball.pos;
         if (willMake) this.ball.vel.set(clamp((basket.x - bp.x) / 0.09, -3, 3), -5.5, clamp((basket.z - bp.z) / 0.09, -3, 3));
-        else {
-          const fx = basket.x - plan.dir.x * (RIM_R + 0.02);
-          const fz = basket.z - plan.dir.z * (RIM_R + 0.02);
-          this.ball.vel.set((fx - bp.x) / 0.08, -0.6, (fz - bp.z) / 0.08);
-          this.ball.shot.reject = true;
-        }
+        else this.ball.vel.set(-side * this.rng.float(1.5, 2.5), 1.2, this.rng.float(-1.5, 1.5));
         // Dunked on: the defender under it is knocked back and stays down a beat.
         if (plan.contact) {
           const { who } = this.nearestOpponent(a);
@@ -3147,7 +3306,8 @@ export class Match {
         this.ball.vel.set(0, willMake ? -4 : -1.5, 0);
         if (!willMake) this.ball.vel.set(-side * 2.5, 1.5, this.rng.float(-2, 2));
       }
-      this.events.push({ type: 'dunk', team: a.team, text: willMake ? 'THROWS IT DOWN!' : 'RIM REJECTS IT', athlete: a });
+      if (willMake) this.events.push({ type: 'dunk', team: a.team, text: plan?.contact ? 'POSTERIZED!' : 'THROWS IT DOWN!', athlete: a });
+      else this.events.push({ type: 'tip', team: a.team, text: "CAN'T HANDLE THE LOB" });
       if (willMake) {
         this.opts.camera.shake = 0.25;
         this.crowdLevel = 1;
@@ -3498,6 +3658,8 @@ export class Match {
     if (result === 'steal') {
       a.stats.stl++;
       h.stats.to++;
+      this.streakPlay(a, 'steal');
+      this.streakPlay(h, 'turnover');
       this.events.push({ type: 'steal', team: a.team, text: `${a.def.last.toUpperCase()} PICKS THE POCKET!`, athlete: a });
       h.char.setState('idle');
       this.giveBall(a);
@@ -3719,8 +3881,10 @@ export class Match {
 
   private releaseFreeThrow(a: Athlete, quality: number, mods: Mods | null) {
     const ft = this.ft;
-    const green = !!a.action.greened;
-    const willMake = green || this.rng.chance(this.ftProbability(a, quality, mods));
+    // (Under the director's endgame force against his team nothing goes in, a green release included.)
+    const against = this.forcedAgainst(a.team, mods);
+    const green = !!a.action.greened && !against;
+    const willMake = !against && (green || this.rng.chance(this.ftProbability(a, quality, mods)));
     const side = this.attackDir(a.team);
     const basket = this.basket(a.team, this.tmp3);
     a.stats.fta++;
@@ -3820,6 +3984,7 @@ export class Match {
   private shotClockViolation() {
     const h = this.holder!;
     h.stats.to++;
+    this.streakPlay(h, 'turnover');
     audio.whistle();
     this.events.push({ type: 'shotclock', team: h.team, text: 'SHOT CLOCK VIOLATION' });
     const other: 0 | 1 = h.team === 0 ? 1 : 0;
@@ -3994,6 +4159,7 @@ export class Match {
   private violation(h: Athlete, text: string) {
     audio.whistle();
     h.stats.to++;
+    this.streakPlay(h, 'turnover');
     this.events.push({ type: 'turnover', team: h.team, text });
     const other: 0 | 1 = h.team === 0 ? 1 : 0;
     this.prepareInbound(other, h.pos.x, h.pos.z, 'violation', 1.3);
@@ -4057,11 +4223,13 @@ export class Match {
   private useScreen(h: Athlete, screener: Athlete) {
     const sc = screener.screen!;
     const dir = this.attackDir(h.team);
-    const side = Math.sign(screener.pos.z - h.pos.z) || 1;
-    // Around the far shoulder, then downhill.
+    // Around the far shoulder (chosen once: it must not flip as he goes by), then downhill.
+    const side = (sc.side ??= (Math.sign(screener.pos.z - h.pos.z) || 1) as 1 | -1);
     h.target.set(screener.pos.x + dir * 1.4, 0, screener.pos.z + side * 1.1);
     h.sprint = true;
     h.decisionTimer = 0.3;
+    // Past it (level with the screener and beyond): it has done its job.
+    if (dir * (h.pos.x - screener.pos.x) > 0.3) sc.used = true;
     if (hdist(h.pos, screener.pos) < 1.7 && h.vel.length() > 1.5) {
       sc.used = true;
       // Off the screen: sometimes keep driving.
@@ -4152,6 +4320,7 @@ export class Match {
   private holderOutOfBounds(h: Athlete) {
     audio.whistle();
     h.stats.to++;
+    this.streakPlay(h, 'turnover');
     this.events.push({ type: 'oob', team: h.team, text: `${h.def.last.toUpperCase()} STEPS OUT` });
     const other: 0 | 1 = h.team === 0 ? 1 : 0;
     this.prepareInbound(other, h.pos.x, h.pos.z, 'oob', 1.3);
@@ -4647,6 +4816,8 @@ export class Match {
         if (this.rng.chance(1 - Math.exp(-rate * dt))) {
           o.stats.stl++;
           if (this.lastPasser) this.lastPasser.stats.to++;
+          this.streakPlay(o, 'steal');
+          this.streakPlay(this.lastPasser, 'turnover');
           this.events.push({ type: 'steal', team: o.team, text: `${o.def.last.toUpperCase()} JUMPS THE LANE!`, athlete: o });
           this.catchBall(o);
           this.shotClock = 24;
@@ -4725,6 +4896,7 @@ export class Match {
           const wasShot = this.lastShotMissedAt > this.time - 4;
           if (wasShot) {
             x.stats.reb++;
+            this.streakPlay(x, 'rebound');
             this.events.push({ type: 'rebound', team: x.team, text: `${x.def.last.toUpperCase()} REBOUND`, athlete: x });
           }
           const offensive = x.team === this.possession;
@@ -4824,6 +4996,7 @@ export class Match {
     // Assist if a pass led directly to the bucket.
     if (this.lastPasser && this.lastPasser.team === team && this.lastPasser !== shooter && s.releasedAt - this.lastPassTime < 2.5) {
       this.lastPasser.stats.ast++;
+      this.streakPlay(this.lastPasser, 'assist');
       this.events.push({ type: 'assist', team, text: `${this.lastPasser.def.last.toUpperCase()} WITH THE DIME`, athlete: this.lastPasser });
     }
     const tag = s.oop ? 'ALLEY-OOP SLAM!' : s.dunk ? 'SLAMS IT HOME' : s.value === 3 ? 'FROM DOWNTOWN!' : s.touchedRim ? 'GETS THE ROLL' : 'SWISH';

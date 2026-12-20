@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { TeamDef } from '../data/teams.ts';
 import { drawLogo } from '../data/logos.ts';
-import { WOOD_TILE, floorStain, floorStyleFor, woodTexture } from './floor.ts';
+import { FLOOR_OUT, WOOD_TILE, floorStain, floorStyleFor, woodTexture } from './floor.ts';
 import {
   BACKBOARD_BOTTOM,
   BACKBOARD_H,
@@ -59,30 +59,40 @@ export class Arena {
 
   /**
    * The court: the arena's hardwood (see engine/floor.ts: a fine tiling texture of the boards) with
-   * the markings on a transparent layer over it: any stain the arena's floor has (a border, the
-   * three-point areas), the keys in the team's colour, the lines, the centre crest and the wordmarks.
+   * the markings on a transparent layer over it: the stained strip out of bounds, any stain the
+   * arena's floor has inside (the three-point areas), the keys in the team's colour, the lines, the centre crest and the wordmarks.
    */
   private buildFloor(team: TeamDef, mobile: boolean): THREE.Group {
     const grp = new THREE.Group();
     const style = floorStyleFor(team);
+    // The floor runs FLOOR_OUT past the lines all round: the wood and the markings layer both cover it.
+    const FL = COURT_LENGTH + 2 * FLOOR_OUT;
+    const FW = COURT_WIDTH + 2 * FLOOR_OUT;
     const texW = 2048;
-    const texH = Math.round((texW * COURT_WIDTH) / COURT_LENGTH);
+    const texH = Math.round((texW * FW) / FL);
     const c = document.createElement('canvas');
     c.width = texW;
     c.height = texH;
     const ctx = c.getContext('2d')!;
-    const sx = texW / COURT_LENGTH; // px per metre
-    const toX = (m: number) => (m + HALF_L) * sx;
-    const toY = (m: number) => (m + HALF_W) * sx;
-    // The arena's stain: a border inside the boundary, or the three-point areas.
-    ctx.fillStyle = floorStain(style);
+    const sx = texW / FL; // px per metre
+    const toX = (m: number) => (m + HALF_L + FLOOR_OUT) * sx;
+    const toY = (m: number) => (m + HALF_W + FLOOR_OUT) * sx;
+    // Out of bounds: the strip of floor outside the lines is stained (the arena's border stain, or
+    // the team's colour), so the boundary is plain to see; the court itself stays clean wood.
+    ctx.fillStyle = style.layout === 'border' ? floorStain(style) : hexToRgba(team.colors.primary, 0.5);
+    ctx.fillRect(0, 0, texW, texH);
+    ctx.clearRect(toX(-HALF_L), toY(-HALF_W), COURT_LENGTH * sx, COURT_WIDTH * sx);
     if (style.layout === 'border') {
-      const bw = 0.95 * sx;
-      ctx.fillRect(0, 0, texW, bw);
-      ctx.fillRect(0, texH - bw, texW, bw);
-      ctx.fillRect(0, bw, bw, texH - 2 * bw);
-      ctx.fillRect(texW - bw, bw, bw, texH - 2 * bw);
-    } else if (style.layout === 'twoTone') {
+      // (A border floor's strip is stained deeper, with the team's colour through it as well.)
+      ctx.fillStyle = hexToRgba(team.colors.primary, 0.28);
+      ctx.fillRect(0, 0, texW, toY(-HALF_W));
+      ctx.fillRect(0, toY(HALF_W), texW, texH - toY(HALF_W));
+      ctx.fillRect(0, toY(-HALF_W), toX(-HALF_L), COURT_WIDTH * sx);
+      ctx.fillRect(toX(HALF_L), toY(-HALF_W), texW - toX(HALF_L), COURT_WIDTH * sx);
+    }
+    // The arena's stain inside the court: the three-point areas of a two-tone floor.
+    ctx.fillStyle = floorStain(style);
+    if (style.layout === 'twoTone') {
       for (const side of [-1, 1]) {
         const baseline = side * HALF_L;
         const rimX = side * RIM_X;
@@ -155,11 +165,13 @@ export class Arena {
     // Wordmarks along the sidelines.
     ctx.save();
     ctx.font = `900 ${0.9 * sx}px "Segoe UI", Roboto, Arial, sans-serif`;
-    ctx.fillStyle = hexToRgba(team.colors.secondary, 0.8);
+    // (Out on the stained strip, off the playing surface.)
+    ctx.fillStyle = 'rgba(248,244,236,0.82)';
     ctx.textAlign = 'center';
-    ctx.fillText(`${team.city.toUpperCase()} ${team.name.toUpperCase()}`, toX(0), toY(HALF_W) - 0.25 * sx);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${team.city.toUpperCase()} ${team.name.toUpperCase()}`, toX(0), toY(HALF_W) + (FLOOR_OUT / 2) * sx);
     ctx.save();
-    ctx.translate(toX(0), toY(-HALF_W) + 0.25 * sx);
+    ctx.translate(toX(0), toY(-HALF_W) - (FLOOR_OUT / 2) * sx);
     ctx.rotate(Math.PI);
     ctx.fillText(`${team.arena.name.toUpperCase()}`, 0, 0);
     ctx.restore();
@@ -167,18 +179,18 @@ export class Arena {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
-    // The wood, tiled over the court (half the detail on phones).
+    // The wood, tiled over the floor (half the detail on phones).
     const wood = woodTexture(style, mobile ? 1024 : 2048).clone();
-    wood.repeat.set(COURT_LENGTH / WOOD_TILE, COURT_WIDTH / WOOD_TILE);
+    wood.repeat.set(FL / WOOD_TILE, FW / WOOD_TILE);
     wood.needsUpdate = true;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.33, metalness: 0.04 }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(FL, FW), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.33, metalness: 0.04 }));
     floor.name = 'floor';
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     grp.add(floor);
     // The markings over it (drawn after it, never fighting it for depth).
     const marks = new THREE.Mesh(
-      new THREE.PlaneGeometry(COURT_LENGTH, COURT_WIDTH),
+      new THREE.PlaneGeometry(FL, FW),
       new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.33, metalness: 0.04 }),
     );
     marks.name = 'courtMarkings';

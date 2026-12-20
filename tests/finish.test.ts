@@ -36,3 +36,29 @@ describe('floater', () => {
     expect(floaterAmount({ toward: 5, dist: FLOATER_MAX + 0.5, layupRange: 3.5 })).toBe(0);
   });
 });
+
+import { dunkMeeting, WALL_MIN } from '../src/match/match.ts';
+
+describe('contested dunks', () => {
+  const base = { along: 1.2, across: 0.15, dist: 2.6, facing: 1, clearing: 0, airborne: 0 };
+  it('nobody in the path is an open dunk', () => {
+    expect(dunkMeeting({ ...base, along: -0.5, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 0.7 })).toBe(null);
+    expect(dunkMeeting({ ...base, across: 1.2, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 0.7 })).toBe(null);
+    // Clearing out of the way, or turned away from him: no wall either.
+    expect(dunkMeeting({ ...base, clearing: 3, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 0.7 })).toBe(null);
+  });
+  it('a guard into a set centre is walled off; a big into a wing goes up', () => {
+    const guard = dunkMeeting({ ...base, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 0.6 })!;
+    expect(guard.wall).toBeGreaterThan(WALL_MIN);
+    const big = dunkMeeting({ ...base, defH: 1.98, defBlock: 62, h: 2.06, dunk: 88, timing: 0.6 })!;
+    expect(big.wall).toBeLessThan(WALL_MIN);
+  });
+  it('posterizing takes timing, and is rarer over a bigger wall', () => {
+    const late = dunkMeeting({ ...base, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 0.3 })!;
+    const great = dunkMeeting({ ...base, defH: 2.13, defBlock: 85, h: 1.88, dunk: 75, timing: 1 })!;
+    expect(late.poster).toBe(0);
+    expect(great.poster).toBeGreaterThan(0.2);
+    const overWing = dunkMeeting({ ...base, defH: 1.98, defBlock: 62, h: 1.88, dunk: 75, timing: 1 })!;
+    expect(overWing.poster).toBeGreaterThan(great.poster);
+  });
+});

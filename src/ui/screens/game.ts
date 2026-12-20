@@ -101,6 +101,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
 
   const startSim = (text: string) => {
     booth.silence();
+    simOverlay?.remove();
     simOverlay = h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, text), h('div', { class: 'scoreline' }, `${match.scores[0]} – ${match.scores[1]}`), h('div', { class: 'muted' }, 'SIMULATING...'));
     app.overlay.appendChild(simOverlay);
     simTimer = 1.6;
@@ -177,11 +178,16 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     app.camera.prime(match.ball.pos);
     if (after === 'finish') finishGame();
   };
+  let handedOff = false;
   const finishGame = () => {
+    if (handedOff) return;
+    handedOff = true;
     opts.onTick?.(match);
     const result: GameResult = { scores: [match.scores[0], match.scores[1]], userWon: match.scores[0] > match.scores[1], match };
     audio.cheer(0.5);
     destroy();
+    // While the round settles with the platform, the final stays up (not an empty court).
+    el.appendChild(h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, 'FINAL'), h('div', { class: 'scoreline' }, `${result.scores[0]} – ${result.scores[1]}`), h('div', { class: 'muted' }, 'SETTLING THE ROUND...')));
     opts.onFinish(result);
   };
 
@@ -198,6 +204,8 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   return {
     el,
     update(dt, t) {
+      // Handed off to the results (the round is settling): nothing more happens on this court.
+      if (handedOff) return;
       if (app.input.state.pressed.pause && stage === 'play') {
         if (paused) closeDialog();
         else openPause();
@@ -281,7 +289,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
           const who = e.athlete ? `${e.athlete.def.name.toUpperCase()}` : '';
           let value = 0;
           let caption = '';
-          if (e.type === 'dunk' && e.text === 'THROWS IT DOWN!') [value, caption] = [3, `${who} THROWS IT DOWN`];
+          if (e.type === 'dunk') [value, caption] = e.text === 'POSTERIZED!' ? [3.5, `${who} POSTERIZES HIM`] : [3, `${who} THROWS IT DOWN`];
           else if (e.type === 'score' && e.points === 3) [value, caption] = [2, `${who} FROM DOWNTOWN`];
           else if (e.type === 'block') [value, caption] = [2.5, `${who} SENDS IT BACK`];
           if (!value) continue;
