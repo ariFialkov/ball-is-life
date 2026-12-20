@@ -276,13 +276,14 @@ export class Hud {
     if (match.coop) hint = this.coopHints(match);
     else if (names && match.opts.userControlled && match.controlled) {
       const choosing = !!match.users[0].passIcons;
-      const picking = choosing && match.users[0].iconKind === 'pick';
+      const kind = match.users[0].iconKind;
+      const held = names[match.users[0].iconHeld];
       if (atLine && ft) hint = `Free throw ${ft.index + 1} of ${ft.total} · hold <b>${names.a}</b> (or pull <b>${names.skill}</b> ${names.skill === 'ARROWS' ? '↓' : 'down'}) and let go at the top`;
       else if (ft) hint = `Free throws · ${ft.shooter.def.last.toUpperCase()} ${ft.index + 1} of ${ft.total}`;
-      else if (picking) hint = `Press a teammate's button to call him for the screen · let go of <b>${names.pick}</b> to cancel`;
-      else if (choosing) hint = `Press a teammate's button to pass to him · let go of <b>${names.b}</b> to cancel`;
-      else if (inbounding) hint = `<b>${names.b}</b> Inbound pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · aim with the stick`;
-      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass (hold: choose who) · <b>${names.x}</b> Bounce · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (pull ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper, tap: fake) · <b>${names.pick}</b> Call screen (hold: choose who) · <b>${names.sprint}</b> Sprint`;
+      else if (choosing && kind === 'pick') hint = `Press a teammate's button to call him for the screen · let go of <b>${held}</b> to cancel`;
+      else if (choosing) hint = `Press a teammate's button to ${kind === 'bounce' ? 'bounce it' : 'pass'} to him · let go of <b>${held}</b> to cancel`;
+      else if (inbounding) hint = `<b>${names.b}</b> Inbound pass · <b>${names.x}</b> Bounce (hold either: choose who) · <b>${names.y}</b> Lob · aim with the stick`;
+      else if (withBall) hint = `<b>${names.a}</b> Shoot (tap: pump fake) · <b>${names.b}</b> Pass · <b>${names.x}</b> Bounce (hold either: choose who) · <b>${names.y}</b> Lob · <b>${names.skill}</b> Moves (pull ${names.skill === 'ARROWS' ? '↓' : 'down'}: jumper, tap: fake) · <b>${names.pick}</b> Call screen (hold: choose who) · <b>${names.sprint}</b> Sprint`;
       else if (offense) hint = `<b>${names.b}</b> Call for the ball · <b>${names.pick}</b> Set screen (stand still) · <b>${names.y}</b> Rebound · <b>${names.sprint}</b> Sprint`;
       else hint = `<b>${names.a}</b> Steal · <b>${names.y}</b> Block · <b>${names.b}</b> Switch · <b>${names.sprint}</b> Sprint`;
     }
@@ -420,12 +421,12 @@ export class Hud {
         }
         slot.athlete = a;
         const key = names ? names[ic.button as IconButton] : `#${a.def.number}`;
-        const sig = `${key}|${dev}|${ic.button}|${a.def.last}`;
+        const sig = `${key}|${dev}|${ic.button}|${a.def.last}|${u.iconKind}`;
         if (sig !== slot.sig) {
           slot.sig = sig;
           slot.key.textContent = key;
           slot.name.textContent = a.def.last.toUpperCase();
-          slot.el.className = `pass-icon p${u.id + 1} b-${ic.button} d-${dev}`;
+          slot.el.className = `pass-icon p${u.id + 1} b-${ic.button} d-${dev} k-${u.iconKind}`;
         }
         slot.el.classList.add('on');
         slot.el.classList.toggle('edge', !!raw && (raw[0] !== at[0] || raw[1] !== at[1]));
@@ -445,7 +446,7 @@ export class Hud {
         let line: string;
         if (match.ft && match.ft.shooter === a) line = `Free throw ${match.ft.index + 1} of ${match.ft.total} · hold <b>${n.a}</b>, let go at the top`;
         else if (ib && match.phase !== 'live' && ib.manual && a === ib.inbounder) line = `<b>${n.b}</b> Inbound · <b>${n.y}</b> Lob`;
-        else if (u.passIcons) line = `Press a teammate's button · let go of <b>${u.iconKind === 'pick' ? n.pick : n.b}</b> to cancel`;
+        else if (u.passIcons) line = `Press a teammate's button · let go of <b>${n[u.iconHeld]}</b> to cancel`;
         else if (match.holder === a) line = `<b>${n.a}</b> Shoot (tap: fake) · <b>${n.b}</b> Pass (hold: choose) · <b>${n.y}</b> Lob · <b>${n.skill}</b> Moves`;
         else if (match.possession === 0) line = `<b>${n.b}</b> Call for it · <b>${n.pick}</b> Screen · <b>${n.sprint}</b> Sprint`;
         else line = `<b>${n.a}</b> Steal · <b>${n.y}</b> Block · <b>${n.b}</b> Switch`;

@@ -522,6 +522,11 @@ export class Character {
    * the body is turning, which can only follow.
    */
   headingGoal: number | null = null;
+  /** How a block goes (see BlockKind in match.ts), and the arm that goes for the ball (+1 the r-bone side). */
+  blockKind: 'up' | 'lunge' | 'turn' | 'side' = 'up';
+  blockHand: 1 | -1 = 1;
+  /** In a block, where the shooter is from the way the body faces (radians, + toward the r-bone side). */
+  blockAim = 0;
 
   // --- Dribble: the hand pushes and receives the ball (see dribble.ts); the arm reaches it with IK.
   /** Set by the caller each frame: a live dribble with no hand switch in progress. */
@@ -2928,21 +2933,86 @@ export class Character {
         break;
       }
       case 'block': {
+        // Four ways up (see BlockKind in match.ts). The contesting arm is the one on the shooter's
+        // side; the eyes are on him all the way (blockAim). In this rig an arm swings out from the
+        // side with +z on the r side and -z on the l (so `s * z` out for side s), a thigh likewise,
+        // and the spine tips toward the -X side with +z.
         const dur = 0.9;
         const u = Math.min(1, t / dur);
+        const k = this.blockKind;
+        const s = this.blockHand;
+        const CA = s > 0 ? 'rShoulder' : 'lShoulder';
+        const CE = s > 0 ? 'rElbow' : 'lElbow';
+        const CW = s > 0 ? 'rWrist' : 'lWrist';
+        const OA = s > 0 ? 'lShoulder' : 'rShoulder';
+        const OE = s > 0 ? 'lElbow' : 'rElbow';
+        const NH = s > 0 ? 'rHip' : 'lHip';
+        const NK = s > 0 ? 'rKnee' : 'lKnee';
+        const FH = s > 0 ? 'lHip' : 'rHip';
+        const FK = s > 0 ? 'lKnee' : 'rKnee';
         const jumpT = clamp01((u - 0.08) / 0.8);
-        p.jump = Math.sin(jumpT * Math.PI) * 0.6;
-        const reach = smooth(clamp01(u / 0.25));
-        // Contesting arm straight up; the other up and a little out (in this rig the l arm swings out
-        // with -z and the r arm with +z, so "out" for the off arm is -hand).
-        b[R] = [-3.0 * reach, 0, hand * 0.05];
-        b[RE] = [-0.1, 0, 0];
-        b[L] = [-2.3 * reach, 0, -hand * 0.35 * reach];
-        b[LE] = [-0.35, 0, 0];
-        b.lKnee = [0.4 * (1 - reach) + 0.2, 0, 0];
-        b.rKnee = [0.4 * (1 - reach) + 0.2, 0, 0];
-        b.spine = [-0.1, 0, 0];
-        b.head = [-0.4, 0, 0];
+        const air = Math.sin(jumpT * Math.PI);
+        // (A turnaround gets the hand up as it comes round, a beat later.)
+        const reach = smooth(clamp01((u - (k === 'turn' ? 0.12 : 0.02)) / 0.25));
+        const aim = Math.max(-1.25, Math.min(1.25, this.blockAim));
+        if (k === 'lunge') {
+          // Out at him off one foot: the far knee drives up, the other leg trails, the body leans
+          // into it and the contesting arm goes up and out in front; the other swings back.
+          p.jump = air * 0.48;
+          b.spine = [0.1 + 0.26 * reach, 0, 0];
+          b[CA] = [-2.5 * reach, 0, -s * 0.06];
+          b[CE] = [-0.15, 0, 0];
+          b[CW] = [0.25 * reach, 0, 0];
+          b[OA] = [0.5 * reach, 0, -s * 0.35];
+          b[OE] = [-0.6, 0, 0];
+          b[FH] = [-0.1 - 1.2 * air, 0, -s * 0.05];
+          b[FK] = [0.2 + 1.45 * air, 0, 0];
+          b[NH] = [0.45 * air, 0, s * 0.05];
+          b[NK] = [0.35 + 0.5 * air, 0, 0];
+          b.head = [-0.2 - 0.15 * reach, aim, 0];
+        } else if (k === 'turn') {
+          // Spinning round to him in the air (the body is turned by the match): the head and the
+          // chest come round first, the arms go up as he comes round.
+          p.jump = air * 0.55;
+          b.chest = [0, aim * 0.35, 0];
+          b[CA] = [-2.9 * reach, 0, s * 0.1];
+          b[CE] = [-0.2, 0, 0];
+          b[OA] = [-0.3 - 1.6 * reach, 0, -s * 0.5];
+          b[OE] = [-0.6, 0, 0];
+          b.lHip = [-0.35 * air, 0, -0.06];
+          b.rHip = [-0.35 * air, 0, 0.06];
+          b.lKnee = [0.2 + 0.6 * air, 0, 0];
+          b.rKnee = [0.2 + 0.6 * air, 0, 0];
+          b.spine = [-0.05, 0, 0];
+          b.head = [-0.35 * reach, aim * 0.65, 0];
+        } else if (k === 'side') {
+          // Side-on to him: the body leans over toward him and the near arm goes up and out as far
+          // as it reaches; the far leg pushes off, the near one swings out, the far arm out for balance.
+          p.jump = air * 0.45;
+          b.spine = [0.05, 0, -s * 0.38 * reach];
+          b.chest = [0, 0, -s * 0.12 * reach];
+          b[CA] = [-0.55 * reach, 0, s * 2.8 * reach];
+          b[CE] = [-0.05, 0, 0];
+          b[CW] = [0.2 * reach, 0, 0];
+          b[OA] = [0.15, 0, -s * 0.3 * reach];
+          b[OE] = [-0.55, 0, 0];
+          b[NH] = [-0.45 * air, 0, s * (0.1 + 0.4 * air)];
+          b[NK] = [0.15 + 0.6 * air, 0, 0];
+          b[FH] = [0.1 * air, 0, -s * 0.05];
+          b[FK] = [0.15 + 0.2 * air, 0, 0];
+          b.head = [-0.3 * reach, aim, 0];
+        } else {
+          // Straight up: the contesting arm straight up, the other up and a little out.
+          p.jump = air * 0.6;
+          b[CA] = [-3.0 * reach, 0, s * 0.05];
+          b[CE] = [-0.1, 0, 0];
+          b[OA] = [-2.3 * reach, 0, -s * 0.35 * reach];
+          b[OE] = [-0.35, 0, 0];
+          b.lKnee = [0.4 * (1 - reach) + 0.2, 0, 0];
+          b.rKnee = [0.4 * (1 - reach) + 0.2, 0, 0];
+          b.spine = [-0.1, 0, 0];
+          b.head = [-0.4, aim, 0];
+        }
         break;
       }
       case 'steal': {

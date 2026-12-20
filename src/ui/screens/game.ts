@@ -259,6 +259,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         const atLine = !!match.ft && match.ft.shooter === match.controlled;
         if (atLine) app.touch.setLabels({ a: 'SHOOT', b: '', x: '', y: '' });
         else if (icons && match.users[0].iconKind === 'pick') app.touch.setLabels({ a: iconName('a'), b: iconName('b'), x: 'SPRINT', y: iconName('y'), pick: 'SCREEN' });
+        else if (icons && match.users[0].iconKind === 'bounce') app.touch.setLabels({ a: iconName('a'), b: iconName('b'), x: 'SPRINT', y: iconName('y'), pick: iconName('pick') });
         else if (icons) app.touch.setLabels({ a: iconName('a'), b: 'PASS', x: 'SPRINT', y: iconName('y'), pick: iconName('pick') });
         else if (inbounding) app.touch.setLabels({ a: '', b: 'INBOUND', x: 'SPRINT', y: 'LOB' });
         else if (withBall) app.touch.setLabels({ a: 'SHOOT', b: 'PASS', x: 'SPRINT', y: 'LOB', pick: 'SCREEN' });

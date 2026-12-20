@@ -32,6 +32,32 @@ export interface Stats {
 const emptyStats = (): Stats => ({ pts: 0, ast: 0, reb: 0, stl: 0, blk: 0, fga: 0, fgm: 0, tpa: 0, tpm: 0, to: 0, fta: 0, ftm: 0, pf: 0 });
 
 type ActionType = 'none' | 'shoot' | 'fake' | 'layup' | 'dunk' | 'pass' | 'block' | 'steal' | 'catch';
+
+/**
+ * How a block goes, from how the defender is turned and moving relative to the shooter when he
+ * goes up (see planBlock): straight up; a lunge out at him (running at him); a turnaround (his back
+ * to him, coming toward him: he spins in the air, head first); a side reach (side-on to him, coming
+ * toward him: the body stays side-on and the near arm goes up and out, the longest reach of all).
+ */
+export type BlockKind = 'up' | 'lunge' | 'turn' | 'side';
+export interface BlockPlan {
+  kind: BlockKind;
+  /** The arm that goes for the ball: +1 the r-bone side (local +X), -1 the l. */
+  hand: 1 | -1;
+  /** Horizontal velocity carried into the jump (m/s), dying away through the flight. */
+  carry: THREE.Vector3;
+  /** How far out from his body the contesting hand gets (m). */
+  reach: number;
+  /** What he is blocking: the shooter (null: the ball, going up for a rebound). */
+  target: Athlete | null;
+}
+/** How far out each kind of block reaches (m), and how much it adds to the chance of a block. */
+const BLOCK_REACH: Record<BlockKind, number> = { up: 0.55, lunge: 0.65, turn: 0.5, side: 0.95 };
+const BLOCK_EDGE: Record<BlockKind, number> = { up: 1, lunge: 1.1, turn: 0.85, side: 1 };
+/** A block is in the air with the hand up from BLOCK_ON to BLOCK_OFF seconds in, best at BLOCK_PEAK (the hand up, near the top of the jump). */
+const BLOCK_ON = 0.1;
+const BLOCK_PEAK = 0.38;
+const BLOCK_OFF = 0.72;
 export type PassStyle = 'chest' | 'bounce' | 'lob';
 export type MoveKind = 'cross' | 'legs' | 'behind' | 'spin' | 'hesi' | 'stepback';
 type Mods = ReturnType<Director['mods']>;
@@ -63,6 +89,8 @@ interface Action {
   dunk?: DunkPlan;
   /** A free throw (a jumper with no jump, uncontested, worth one). */
   ft?: boolean;
+  /** A block's plan (kind, arm, carry, reach). */
+  block?: BlockPlan;
   /** An alley-oop dunk: he went up without the ball, to catch a lob on the way up. */
   oop?: boolean;
   /** The lob never got to his hands: he comes straight down. */
@@ -305,16 +333,18 @@ export interface UserSlot {
   meter: { active: boolean; t: number; fade: number; win: number; greenW: number; green: boolean; release: number | null; quality: number | null; endedAt: number };
   /** What started the current jumper: the shoot button (a quick tap is a pump fake) or the skill stick. */
   shotBy: 'button' | 'stick' | null;
-  /** The pass button is held with the ball: a tap passes to the best target, a hold shows receiver icons. */
-  passHold: { at: number; icons: PassIcon[] } | null;
+  /** A pass button (chest or bounce) is held with the ball: a tap passes to the best target, a hold shows receiver icons. */
+  passHold: { at: number; icons: PassIcon[]; style: PassStyle; button: IconButton } | null;
   /** Receiver icons over teammates' heads while the pass button is held (null when hidden). */
   passIcons: PassIcon[] | null;
   /** A receiver picked by tapping or clicking their icon (consumed on the next input step). */
   iconPick: Athlete | null;
   /** The screen button is held with the ball: a tap calls the best screener, a hold shows who can set it. */
   pickHold: { at: number; icons: PassIcon[] } | null;
-  /** What the icons over teammates' heads pick: a receiver (pass held) or a screener (screen held). */
-  iconKind: 'pass' | 'pick';
+  /** What the icons over teammates' heads pick: a receiver (chest or bounce pass held) or a screener (screen held). */
+  iconKind: 'pass' | 'bounce' | 'pick';
+  /** The button being held while the icons are up: letting go of it cancels. */
+  iconHeld: IconButton;
 }
 
 /** A button that picks a receiver while the pass button is held (or a screener while the screen button is). */
@@ -323,8 +353,10 @@ export interface PassIcon {
   athlete: Athlete;
   button: IconButton;
 }
-/** Buttons handed out to teammates, in lineup order, for icon passing. */
+/** Buttons handed out to teammates, in lineup order, for icon passing (chest pass held). */
 export const ICON_BUTTONS: IconButton[] = ['a', 'x', 'y', 'pick'];
+/** Buttons handed out to teammates, in lineup order, for icon bounce passing (bounce pass held). */
+export const BOUNCE_BUTTONS: IconButton[] = ['a', 'b', 'y', 'pick'];
 /** Buttons handed out to teammates, in lineup order, for choosing who sets the screen (screen held). */
 export const PICK_BUTTONS: IconButton[] = ['a', 'x', 'y', 'b'];
 /** How long the pass button is held before the receiver icons show (a quicker tap is a normal pass). */
@@ -616,6 +648,9 @@ export class Match {
   private ballLocOf: Athlete | null = null;
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
+  /** Scratch for planBlock only (it is called from the middle of other work that holds the shared ones). */
+  private readonly tmpBlkTo = new THREE.Vector3();
+  private readonly tmpBlkSide = new THREE.Vector3();
   private readonly tmpR = new THREE.Vector3();
   private readonly tmpM = new THREE.Vector3();
   readonly tmp = new THREE.Vector3();
@@ -665,7 +700,7 @@ export class Match {
   constructor(opts: MatchOptions) {
     this.opts = opts;
     this.coop = !!opts.coop && opts.userControlled && !opts.career;
-    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, win: shotWindow(0), greenW: GREEN_BASE, green: false, release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null, pickHold: null, iconKind: 'pass' });
+    const slot = (id: 0 | 1): UserSlot => ({ id, athlete: null, shootArmed: false, passArmed: null, moveDir: new THREE.Vector3(), moveMag: 0, meter: { active: false, t: 0, fade: 0, win: shotWindow(0), greenW: GREEN_BASE, green: false, release: null, quality: null, endedAt: -10 }, shotBy: null, passHold: null, passIcons: null, iconPick: null, pickHold: null, iconKind: 'pass', iconHeld: 'b' });
     this.users = this.coop ? [slot(0), slot(1)] : [slot(0)];
     this.rng = new Rng(opts.seed ?? `match:${Date.now()}`);
     this.clock = opts.quarterLength;
@@ -1710,7 +1745,7 @@ export class Match {
       if (mag > 0.2) a.facing = Math.atan2(dir.x, dir.z);
       const ready = a.action.type === 'none';
       if (!this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods)) {
-        const style: PassStyle | null = s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : null;
+        const style: PassStyle | null = s.pressed.y ? 'lob' : null;
         if (style && ready) {
           const t = this.pickPassTarget(a, mag > 0.2 ? dir : null, mods, style === 'lob');
           if (t) this.startPass(a, t, style);
@@ -1763,10 +1798,11 @@ export class Match {
     if (hasBall) {
       const fakeReady = a.action.type === 'fake' && a.action.t > FAKE_RECOVER;
       const ready = a.action.type === 'none' || a.action.type === 'catch' || fakeReady;
-      // Pass: tap for the best target, hold to pick a receiver (the other buttons pick while it is held).
+      // Pass (chest or bounce): tap for the best target, hold to pick a receiver (the other buttons pick while it is held).
       const passing = this.handlePassInput(u, a, s, mag > 0.2 ? dir : null, ready, mods);
       // Screen: tap to call the best screener, hold to pick who sets it (the other buttons pick while it is held).
-      const choosing = this.handlePickInput(u, a, s) || passing;
+      // (Not in a frame the pass buttons used: the button that picked a receiver is not also a call for a screen.)
+      const choosing = passing || this.handlePickInput(u, a, s);
       // Shoot: hold & release the shoot button, or pull the skill stick down and hold, then flick it up
       // (or let go) to release; with either, a quick tap is a pump fake. Holding shoot from before the
       // catch shoots on the catch.
@@ -1804,9 +1840,9 @@ export class Match {
           u.meter.release = a.action.t;
         }
       }
-      // Bounce and lob passes (and a one-touch pass armed while the ball was on its way here) go straight away.
+      // Lob passes (and a one-touch pass armed while the ball was on its way here) go straight away.
       const armed = u.passArmed && this.time - u.passArmed.at < 1.4 ? u.passArmed : null;
-      const style: PassStyle | null = choosing ? null : s.pressed.x ? 'bounce' : s.pressed.y ? 'lob' : armed ? armed.style : null;
+      const style: PassStyle | null = choosing ? null : s.pressed.y ? 'lob' : armed ? armed.style : null;
       if (style && ready && a.action.type !== 'shoot') {
         const aim = mag > 0.2 ? dir : armed?.dir ?? null;
         const target = this.pickPassTarget(a, aim, mods, style === 'lob');
@@ -1852,22 +1888,25 @@ export class Match {
   }
 
   /**
-   * The pass button with the ball. A tap passes to the best target (aimed with the stick); holding it
-   * shows a button over each teammate's head, and pressing one (or tapping the icon) passes to him.
-   * Letting go once the icons are up without choosing cancels. Returns true while the pass button is
-   * being held, when the other buttons belong to the receivers.
+   * The pass buttons with the ball: chest pass and bounce pass work the same way. A tap passes to the
+   * best target (aimed with the stick); holding it shows a button over each teammate's head (the
+   * other buttons: see ICON_BUTTONS, BOUNCE_BUTTONS), and pressing one (or tapping the icon) passes
+   * to him that way. Letting go once the icons are up without choosing cancels. Returns true while a
+   * pass button is being held, when the other buttons belong to the receivers.
    */
   private handlePassInput(u: UserSlot, a: Athlete, s: InputState, aim: THREE.Vector3 | null, ready: boolean, mods: Mods | null): boolean {
-    if (s.pressed.b && !u.passHold && !u.pickHold && ready) {
-      if (!s.held.b) {
+    for (const [button, style, buttons] of [['b', 'chest', ICON_BUTTONS], ['x', 'bounce', BOUNCE_BUTTONS]] as const) {
+      if (!s.pressed[button] || u.passHold || u.pickHold || !ready) continue;
+      if (!s.held[button]) {
         // Tapped and let go between two frames.
         const t = this.pickPassTarget(a, aim, mods);
-        if (t) this.startPass(a, t, 'chest');
+        if (t) this.startPass(a, t, style);
         return false;
       }
-      const mates = this.teammates(a).sort((p, q) => p.slot - q.slot).slice(0, ICON_BUTTONS.length);
-      u.passHold = { at: this.time, icons: mates.map((m, i) => ({ athlete: m, button: ICON_BUTTONS[i] })) };
+      const mates = this.teammates(a).sort((p, q) => p.slot - q.slot).slice(0, buttons.length);
+      u.passHold = { at: this.time, icons: mates.map((m, i) => ({ athlete: m, button: buttons[i] })), style, button };
       u.iconPick = null;
+      break;
     }
     const h = u.passHold;
     if (!h) {
@@ -1879,21 +1918,22 @@ export class Match {
     }
     const shown = this.time - h.at >= ICON_PASS_DELAY;
     u.passIcons = shown ? h.icons : null;
-    u.iconKind = 'pass';
+    u.iconKind = h.style === 'bounce' ? 'bounce' : 'pass';
+    u.iconHeld = h.button;
     let pick: Athlete | null = u.iconPick && h.icons.some((i) => i.athlete === u.iconPick) ? u.iconPick : null;
     u.iconPick = null;
     for (const ic of h.icons) if (s.pressed[ic.button]) pick = ic.athlete;
     if (pick && pick.onCourt) {
-      if (ready) this.startPass(a, pick, 'chest');
+      if (ready) this.startPass(a, pick, h.style);
       u.passHold = null;
       u.passIcons = null;
       return true;
     }
-    if (!s.held.b) {
+    if (!s.held[h.button]) {
       // Let go: a quick tap is a normal pass; after the icons came up it is a change of mind.
       if (!shown && ready) {
         const t = this.pickPassTarget(a, aim, mods);
-        if (t) this.startPass(a, t, 'chest');
+        if (t) this.startPass(a, t, h.style);
       }
       u.passHold = null;
       u.passIcons = null;
@@ -1926,6 +1966,7 @@ export class Match {
     const shown = this.time - h.at >= ICON_PASS_DELAY;
     u.passIcons = shown ? h.icons : null;
     u.iconKind = 'pick';
+    u.iconHeld = 'pick';
     let pick: Athlete | null = u.iconPick && h.icons.some((i) => i.athlete === u.iconPick) ? u.iconPick : null;
     u.iconPick = null;
     for (const ic of h.icons) if (s.pressed[ic.button]) pick = ic.athlete;
@@ -1944,7 +1985,7 @@ export class Match {
     return true;
   }
 
-  /** A teammate's icon was tapped or clicked: pass to him (pass held) or call him to screen (screen held). */
+  /** A teammate's icon was tapped or clicked: pass to him (a pass button held) or call him to screen (screen held). */
   iconPass(userId: 0 | 1, target: Athlete) {
     const u = this.users[userId];
     if (u?.passHold || u?.pickHold) u.iconPick = target;
@@ -2313,7 +2354,7 @@ export class Match {
       const d = hdist(a.pos, ballHandler.pos);
       // (Not in the first instant of a jumper: that could still be a pump fake, read separately.)
       const rising = ballHandler.action.type === 'layup' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW);
-      if (rising && ballHandler.action.t < 0.32 && d < 1.7 && a.action.type === 'none' && a.cooldown <= 0) {
+      if (rising && ballHandler.action.t < 0.32 && d < this.blockRange(a, ballHandler) && a.action.type === 'none' && a.cooldown <= 0) {
         if (this.rng.chance(theirForce ? 0.15 : myForce ? 0.95 : 0.6)) this.startAction(a, 'block');
       } else if (d < (myForce ? 1.6 : 1.3) && a.action.type === 'none' && a.cooldown <= 0 && a.stunned <= 0 && (ballHandler.action.type === 'none' || ballHandler.action.type === 'catch')) {
         // Reach when the ball is out there to take; rarely gamble through the body.
@@ -2322,7 +2363,7 @@ export class Match {
         const rate = base * (read > 0.6 ? 1.6 : read > 0.25 ? 0.5 : myForce ? 0.15 : 0.035);
         if (this.rng.chance(dt * rate)) this.startAction(a, 'steal');
       }
-    } else if (ballHandler && (ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW)) && hdist(a.pos, ballHandler.pos) < 1.6 && a.action.type === 'none' && ballHandler.action.t < 0.3 && a.cooldown <= 0) {
+    } else if (ballHandler && (ballHandler.action.type === 'layup' || ballHandler.action.type === 'dunk' || (ballHandler.action.type === 'shoot' && ballHandler.action.t > FAKE_WINDOW)) && hdist(a.pos, ballHandler.pos) < this.blockRange(a, ballHandler) - 0.1 && a.action.type === 'none' && ballHandler.action.t < 0.3 && a.cooldown <= 0) {
       if (this.rng.chance(myForce ? 0.9 : 0.4)) this.startAction(a, 'block');
     }
   }
@@ -2479,9 +2520,93 @@ export class Match {
     }
     if (type === 'block') {
       a.cooldown = 1.2;
-      a.vel.multiplyScalar(0.3);
+      const plan = this.planBlock(a);
+      a.action.block = plan;
+      a.vel.copy(plan.carry);
+      // (A side reach keeps the body side-on; every other block squares up to the shooter.)
+      if (plan.kind !== 'side') a.facing = this.blockFacing(a, plan);
+      a.char.blockKind = plan.kind;
+      a.char.blockHand = plan.hand;
     }
     a.char.setState(type === 'none' ? 'idle' : type);
+  }
+
+  /**
+   * How a block goes (see BlockKind), from how the defender's body is turned and how he is moving
+   * relative to the shooter as he goes up: with his back to him and coming toward him, a turnaround;
+   * side-on and coming toward him, a side reach; running forward, a lunge out at him; else straight
+   * up. Going up for a rebound (no shooter) is always straight up.
+   */
+  private planBlock(a: Athlete): BlockPlan {
+    const h = this.holder;
+    const target = h && h.team !== a.team ? h : null;
+    const to = this.tmpBlkTo.set(0, 0, 0);
+    if (target) to.set(target.pos.x - a.pos.x, 0, target.pos.z - a.pos.z);
+    const d = to.length();
+    const yaw = a.yaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    if (d > 1e-3) to.multiplyScalar(1 / d);
+    else to.set(fx, 0, fz);
+    const side = this.handSide(yaw, this.tmpBlkSide);
+    const lat = to.x * side.x + to.z * side.z;
+    const hand: 1 | -1 = lat >= 0 ? 1 : -1;
+    const facingDot = fx * to.x + fz * to.z;
+    const toward = a.vel.x * to.x + a.vel.z * to.z;
+    const forward = a.vel.x * fx + a.vel.z * fz;
+    const speed = Math.hypot(a.vel.x, a.vel.z);
+    let kind: BlockKind = 'up';
+    if (target) {
+      if (facingDot < -0.3 && toward > 0.6) kind = 'turn';
+      else if (facingDot < 0.5 && toward > 0.6) kind = 'side';
+      else if (forward > 2.2) kind = 'lunge';
+    }
+    const carry = new THREE.Vector3();
+    if (kind === 'up') carry.copy(a.vel).setY(0).multiplyScalar(0.3);
+    else if (kind === 'lunge') {
+      // Out the way he was running, bent toward the shooter.
+      carry.set(a.vel.x / Math.max(speed, 1e-3), 0, a.vel.z / Math.max(speed, 1e-3)).add(to).normalize();
+      carry.multiplyScalar(clamp(speed * 0.9, 2.4, 4.6));
+    } else carry.copy(to).multiplyScalar(clamp(toward * 0.9, kind === 'turn' ? 1.4 : 1.2, kind === 'turn' ? 3.4 : 3.0));
+    return { kind, hand, carry, reach: BLOCK_REACH[kind], target };
+  }
+
+  /** Which way a block faces: square to the shooter (or as he was, going up for a rebound). */
+  private blockFacing(a: Athlete, bp: BlockPlan): number {
+    const t = bp.target;
+    return t ? Math.atan2(t.pos.x - a.pos.x, t.pos.z - a.pos.z) : a.facing;
+  }
+
+  /**
+   * How far from a shooter a defender can go up to block and still get to him: what his hand
+   * reaches, what the jump carries him by the time the shot goes (a lunge at him from a run covers
+   * ground), and the gap a block can still win from (see blockChance).
+   */
+  private blockRange(a: Athlete, shooter: Athlete): number {
+    const h = this.holder;
+    this.holder = shooter;
+    const bp = this.planBlock(a);
+    this.holder = h;
+    return bp.reach + 0.85 + 0.3 * bp.carry.length();
+  }
+
+  /**
+   * The chance a defender's block gets a shot as it is released (0: he is not in it): from how near
+   * his contesting hand gets to the ball (his reach out from his body, see BLOCK_REACH), how well he
+   * timed it (best at the top of his jump), his block rating, the kind of block, and how much space
+   * the shooter made (a fadeaway, an off-balance or a turnaround jumper is harder to get to).
+   */
+  private blockChance(o: Athlete, a: Athlete, type: ActionType): number {
+    const bp = o.action.block;
+    const t = o.action.t;
+    if (o.action.type !== 'block' || !bp || bp.target !== a || t < BLOCK_ON || t > BLOCK_OFF || this.time < (o.bitUntil ?? 0)) return 0;
+    const gap = Math.max(0, hdist(o.pos, a.pos) - bp.reach);
+    if (gap > 1.0) return 0;
+    const close = Math.pow(1 - gap, 0.8);
+    const timing = 1 - 0.5 * clamp(Math.abs(t - BLOCK_PEAK) / (BLOCK_OFF - BLOCK_PEAK), 0, 1);
+    const act = a.action;
+    const space = (1 - 0.55 * (act.fade ?? 0)) * (1 - 0.35 * Math.abs(act.offBalance ?? 0)) * (1 - 0.3 * (act.turn ?? 0));
+    return 0.6 * (o.def.ratings.block / 80) * close * timing * space * BLOCK_EDGE[bp.kind] * (type === 'dunk' ? 0.45 : 1);
   }
 
   private startPass(a: Athlete, target: Athlete, style: PassStyle = 'chest') {
@@ -2718,7 +2843,9 @@ export class Match {
       const d = hdist(o.pos, a.pos);
       // A defender who bit on a pump fake is still coming down: barely a contest.
       const bit = this.time < (o.bitUntil ?? 0);
-      const c = clamp(1 - d / 2.2, 0, 1) * (bit ? 0.2 : o.action.type === 'block' ? 1.4 : 0.8);
+      // (A block contests from where the hand gets to, further out than the body.)
+      const reach = o.action.type === 'block' && o.action.block ? o.action.block.reach : 0;
+      const c = clamp(1 - Math.max(0, d - reach) / 2.2, 0, 1) * (bit ? 0.2 : o.action.type === 'block' ? 1.4 : 0.8);
       contest = Math.max(contest, c);
     }
     return contest;
@@ -2745,15 +2872,16 @@ export class Match {
     // A green release always goes in (only a block stops it).
     const green = type === 'shoot' && !!a.action.greened;
     let willMake = green || this.rng.chance(p);
-    // Blocks: a contesting defender mid-jump can swat it.
+    // Blocks: a defender in the air with his hand up can swat it (see blockChance).
     let blocked = false;
     let blocker: Athlete | null = null;
     for (const o of this.opponents(a)) {
-      if (o.action.type === 'block' && o.action.t > 0.08 && o.action.t < 0.6 && hdist(o.pos, a.pos) < 1.45 && this.time >= (o.bitUntil ?? 0)) {
+      let pb = this.blockChance(o, a, type);
+      if (pb > 0) {
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
-        let pb = 0.3 * (o.def.ratings.block / 80) * disruption * (type === 'dunk' ? 0.4 : 1);
-        if (green) pb *= 0.3;
-        if (this.rng.chance(clamp(pb, 0.02, 0.95))) {
+        pb *= disruption;
+        if (green) pb *= 0.35;
+        if (this.rng.chance(clamp(pb, 0.02, 0.92))) {
           blocked = true;
           blocker = o;
           willMake = false;
@@ -3527,6 +3655,17 @@ export class Match {
         return;
       }
     }
+    if (act === 'block' && a.action.block) {
+      // A block carries him on through the air the way he went up, dying away to the landing.
+      const bp = a.action.block;
+      a.vel.copy(bp.carry);
+      a.pos.addScaledVector(bp.carry, dt);
+      bp.carry.multiplyScalar(Math.exp(-(bp.kind === 'lunge' ? 1.7 : 2.4) * dt));
+      this.clampInside(a);
+      a.pos.y = 0;
+      if (bp.kind !== 'side') a.facing = this.blockFacing(a, bp);
+      return;
+    }
     const userDriven = this.isUserDriven(a);
     const frozen = act === 'shoot' || act === 'fake' || act === 'block' || act === 'steal' || act === 'pass' || this.dribbleDead(a);
     const ib = this.inbound;
@@ -3836,8 +3975,10 @@ export class Match {
           const nz = dz / d;
           // A planted screener, a player in the air on a dunk, or a ball handler on his pivot foot (dribble
           // picked up) does not move; whoever runs into them takes all of it.
-          const aSet = a.screen?.phase === 'set' || a.action.type === 'dunk' || this.dribbleDead(a);
-          const bSet = b.screen?.phase === 'set' || b.action.type === 'dunk' || this.dribbleDead(b);
+          // (Nor a shooter in the air whom a blocker flies into: the blocker gives way.)
+          const shotAt = (x: Athlete, y: Athlete) => (x.action.type === 'shoot' || x.action.type === 'layup') && y.action.type === 'block';
+          const aSet = a.screen?.phase === 'set' || a.action.type === 'dunk' || this.dribbleDead(a) || shotAt(a, b);
+          const bSet = b.screen?.phase === 'set' || b.action.type === 'dunk' || this.dribbleDead(b) || shotAt(b, a);
           const wa = aSet && !bSet ? 0 : bSet && !aSet ? 1 : 0.5;
           const push = minD - d;
           a.pos.x -= nx * push * wa;
@@ -3935,7 +4076,7 @@ export class Match {
     let diff = a.facing - a.yaw;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // A turnaround spins round to the rim through the rise (slower than a normal turn), then squares up.
-    const turning = act === 'shoot' && a.action.turn && a.action.t < 0.45;
+    const turning = (act === 'shoot' && a.action.turn && a.action.t < 0.45) || (act === 'block' && a.action.block?.kind === 'turn');
     // (No faster than a body pivots, and with the ball in his hands no faster than it can be carried
     // round: nobody snaps round in a frame, and the ball never whips across.)
     const turnCap = dt * (this.holder === a ? 10 : 16);
@@ -3943,6 +4084,9 @@ export class Match {
     c.root.rotation.y = a.yaw + spinOffset;
     // Where he is turning to: his eyes get there before his body does.
     c.headingGoal = a.facing + spinOffset;
+    // In a block, where the shooter is from the way his body faces: his eyes stay on him.
+    const blk = act === 'block' ? a.action.block : null;
+    c.blockAim = blk?.target ? Math.atan2(Math.sin(Math.atan2(blk.target.pos.x - a.pos.x, blk.target.pos.z - a.pos.z) - c.root.rotation.y), Math.cos(Math.atan2(blk.target.pos.x - a.pos.x, blk.target.pos.z - a.pos.z) - c.root.rotation.y)) : 0;
     // A live dribble with no hand switch in progress: the hand drives the ball physically.
     c.dribbling = this.holder === a && live && act === 'none' && this.gathered !== a && !(m && m.from !== m.to);
     // Ball held in both hands: put it where it belongs for the pose; the palms go onto it.

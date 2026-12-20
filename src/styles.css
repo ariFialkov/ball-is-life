@@ -512,6 +512,9 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .pass-icon .pi-key { min-width: 34px; height: 34px; padding: 0 7px; display: flex; align-items: center; justify-content: center; border-radius: 17px; font-family: var(--font-display); font-weight: 900; font-size: 18px; line-height: 1; color: #05060c; background: var(--kc); box-shadow: 0 0 0 2px #fff, 0 6px 16px rgba(0,0,0,0.6); }
 .pass-icon .pi-name { font-family: var(--font-display); font-weight: 800; font-style: italic; font-size: 11px; letter-spacing: 0.06em; padding: 0 6px; background: rgba(5,6,12,0.85); transform: skew(-10deg); }
 .pass-icon.d-kb .pi-key, .pass-icon.d-touch .pi-key { font-size: 13px; letter-spacing: 0.04em; }
+/* Bounce pass held: a cyan ring, and a dashed line under the name (the ball goes off the floor). */
+.pass-icon.k-bounce .pi-key { box-shadow: 0 0 0 2px #22d3ee, 0 6px 16px rgba(0,0,0,0.6); }
+.pass-icon.k-bounce .pi-name { border-bottom: 2px dashed #22d3ee; }
 .pass-icon.d-ps.b-a { --kc: #f27ec2; }
 .pass-icon.d-ps.b-x { --kc: #ff5a5a; }
 .pass-icon.d-ps.b-y { --kc: #3ee39a; }

@@ -164,7 +164,7 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 | Sprint | Shift | R2 | RT | SPRINT (hold) |
 | Shoot (hold, release in the green; tap = pump fake) / Reach for a steal on D | Space / J | Square | X | SHOOT / STEAL |
 | Pass (hold = choose the receiver) / Switch on D / Call for the ball off it | E / K | Cross | A | PASS / SWITCH / CALL |
-| Bounce pass | Q / L | Circle | B | |
+| Bounce pass (hold = choose the receiver) | Q / L | Circle | B | |
 | Lob pass / Block on D / Rebound off the ball | R / I | Triangle | Y | LOB / BLOCK / JUMP |
 | Call a screen (with the ball; hold = choose the screener) / Set a screen (off it, standing still) | F | L1 | LB | SCREEN |
 | Dribble moves (skill stick) | Arrow keys | Right stick | Right stick | Swipe on the right side |
@@ -198,6 +198,8 @@ The ball really changes hands: crossovers bounce in front, between-the-legs unde
 - **Nothing** (out of reach, or a quick handler moved it): you lunge at air and are a step behind for a beat.
 
 The aim gets worse against a handler at full speed, for a poor thief, and with every reach in quick succession; a defender hacking away also starts drawing whistles even on the ones that get ball. So mashing steal mostly gives up fouls and blow-bys; a well-timed reach when the ball is exposed wins it about half the time. The AI reads the dribble and reaches when the ball is there to take.
+
+**Blocks.** How a block goes depends on how you are turned and moving when you go up, against the shooter. Facing him and standing (or backing off): straight up. Running forward: a lunge out at him, off one foot, that carries you up to a couple of metres. Your back to him but coming toward him: a turnaround, spinning round to him in the air, head first. Side-on to him and coming toward him: the body stays side-on and the near arm goes up and out over him, the longest reach of all. Whether it gets the ball depends on how close your contesting hand gets to it when he lets it go (each kind reaches a different distance out from the body, and a lunge or a turnaround also carries you in), how well you timed it (best near the top of your jump), your block rating, and how much room he made: a fadeaway, an off-balance or a turnaround jumper, or simply a step of space, is much harder to get to. A tight contest blocks more often than before and a well-made shot from space rarely gets blocked, so on offense it pays to create space with movement or a move before shooting. The AI defends with the same blocks.
 
 **Fouls and free throws.** A reach-in is the only foul in the game. Each one counts as a team foul for the period; until the bonus, the fouled team takes it out of bounds from the side (the shot clock goes back up to 14 if it was lower). From the bonus (the 3rd team foul in a period with 2- or 3-minute quarters, the 2nd with 1-minute quarters, the 5th in long ones) every foul is **two free throws**, and the scorebug shows BONUS by the team shooting them. At the line everyone lines up on the lane and behind the arc, the shooter gets the ball, and you shoot it like a jumper on the shot meter: hold Shoot (or pull the skill stick down) and let go at the top. A green always goes in; otherwise the make chance is the shooter's own number (around 70% for a 60 shooter, into the 90s for the best) scaled by your timing. After a made last free throw the other team inbounds; a miss is a live rebound. The AI shoots its own free throws.
 
