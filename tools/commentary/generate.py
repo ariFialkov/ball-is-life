@@ -4,8 +4,14 @@
 The voice model is Chatterbox (Resemble AI, MIT licence), run locally on the CPU. It takes an
 emotion setting per line, which is what lets Walt rise with a big play and Juice holler. Each
 commentator's voice comes from a short reference recording in tools/commentary/voices; both
-references are synthetic voices (blends of Kokoro's stock voices, slowed and roughened: see
-voices/make.py), not recordings of a person. Changing a reference re-records that voice.
+references are synthetic voices (blends of Kokoro's stock voices, slowed; Juice's roughened,
+Walt's read again by this voice model so it carries a natural delivery: see voices/make.py and
+voices/second.py), not recordings of a person. Changing a reference re-records that voice.
+
+Walt's calls are put together from pieces (a name, the rest of the sentence, a number). Each
+piece is recorded in the context it is heard in (a head or a tail read with it and cut off: see
+export.ts), and has to sit in a pitch band for its delivery (PITCH_BAND), so the pieces of one
+call sound like one man in one breath.
 
 Every clip is checked: it is transcribed back with a speech recogniser (Whisper base, through
 sherpa-onnx) and re-recorded with another seed if the words or the length are off; the best take
@@ -66,7 +72,7 @@ PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}, 'hype': {'up': 260,
 # So every piece of his has to sit in a band (median pitch, Hz) for its delivery; a take outside it
 # is recorded again. The pieces are also recorded in the context they are heard in (see `head` and
 # `tail` in export.ts), so a continuation starts where a sentence carries on, not where one starts.
-PITCH_BAND = {'pbp': {'calm': (86, 120), 'up': (100, 146), 'big': (112, 168), 'max': (122, 190)}}
+PITCH_BAND = {'pbp': {'calm': (92, 136), 'up': (100, 150), 'big': (112, 172), 'max': (122, 195)}}
 
 
 def band_for(c):

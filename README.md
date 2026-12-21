@@ -50,7 +50,7 @@ series and to rosters that keep getting updated.
   from a rolling recording of the scene; the match is paused while one plays, so they never touch
   the game.
 - **Commentary**: a two-man booth calls every game (Settings → Commentary turns it off).
-  - **Walt Hammond** (play-by-play) is the old-timer: a deep, gravelly voice with decades on the
+  - **Walt Hammond** (play-by-play) is the old-timer: a deep, older voice with decades on the
     call, all fundamentals, an old announcer's turns of phrase ("Katie, bar the door!"), the one
     with the substance. He is into the game from the tip and rises with the big moments, and
     saves the dry delivery for the small talk. He follows the ball in whole sentences: who brings
@@ -86,9 +86,19 @@ series and to rosters that keep getting updated.
     shortest calls kept steadier, and Juice's is pushed to where his voice nearly cracks. The
     recorder measures the pitch of every take and records again any where Walt leaves his low
     register or Juice goes up into a squeak. Each commentator's timbre comes from a short
-    reference in `tools/commentary/voices`, built by `voices/make.py`: a blend of stock
-    synthetic voices, slowed a little (an older, deeper man) and roughened. Both are synthetic
-    voices, not recordings of a person, and no real person's voice is cloned.
+    reference in `tools/commentary/voices`: a blend of stock synthetic voices, slowed a little
+    (an older, deeper man), built by `voices/make.py`. Juice's is then roughened. Walt's is made
+    in two steps, because a calm, low voice copied straight from the stock voices reads evenly,
+    like a machine: the blend is only a seed (`walt-first.flac`), and `voices/second.py` has the
+    voice model itself read Walt's passage in that voice with some life in it; the liveliest
+    good reading becomes his reference (`walt.flac`), so everything recorded from it carries a
+    natural delivery. Both are synthetic voices, not recordings of a person, and no real
+    person's voice is cloned.
+  - Walt's calls are put together from pieces (a name, the rest of the sentence, a number), so
+    each piece is recorded the way it is heard: the rest of a sentence after a name ("Jackson,
+    brings it up the floor.", the name cut off), a name opening a sentence, "to Okafor." after
+    a real lead-in, a number closing its sentence. Every piece of his also has to sit in a pitch
+    band for its delivery, and his small talk is read with some life in it too.
   - Recording (`npm run commentary`, see `tools/commentary/generate.py` for the setup) records a
     few lines per generation and cuts them apart with a forced aligner, because the model is
     unreliable on one or two words said alone. Every clip is checked by transcribing it back with a
