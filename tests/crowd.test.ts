@@ -1,38 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { CROWD, CROWD_SIT_ROWS, CROWD_STAND_ROWS, SEAT, STAND, crowdCell, standSeats } from '../src/engine/crowdLayout.ts';
+import { CELL_NUMBERS, CROWD, CROWD_CELLS, CROWD_FRAMES, CROWD_VIEWS, SEAT, STAND, crowdCell, standSeats, type CrowdSheet } from '../src/engine/crowdLayout.ts';
+import fans from '../public/crowd/fans.json';
 
-describe('crowd sprite sheet layout', () => {
-  it('fits every cell on the sheet, none over another', () => {
-    const seen = new Set<string>();
-    let count = 0;
-    for (let look = 0; look < CROWD.LOOKS; look++) {
-      for (const standing of [false, true]) {
-        const frames = standing ? CROWD.STAND_FRAMES + CROWD.RISE_FRAMES : CROWD.SIT_FRAMES;
-        const yaws = standing ? CROWD.STAND_YAWS : CROWD.SIT_YAWS;
-        for (let f = 0; f < frames; f++) {
-          for (let y = 0; y < yaws; y++) {
-            const c = crowdCell(look, standing, f, y);
-            expect(c.x).toBeGreaterThanOrEqual(0);
-            expect(c.x + c.w).toBeLessThanOrEqual(CROWD.SHEET_W);
-            expect(c.y + c.h).toBeLessThanOrEqual(CROWD.SHEET_H);
-            // Seated cells stay above the standing ones.
-            if (!standing) expect(c.y + c.h).toBeLessThanOrEqual(CROWD_SIT_ROWS * CROWD.SIT_H);
-            else expect(c.y).toBeGreaterThanOrEqual(CROWD_SIT_ROWS * CROWD.SIT_H);
-            const key = `${c.x},${c.y}`;
-            expect(c.w).toBe(standing ? CROWD.STAND_W : CROWD.CELL_W);
-            expect(seen.has(key)).toBe(false);
-            seen.add(key);
-            count++;
-          }
-        }
-      }
-    }
-    expect(count).toBe(CROWD.LOOKS * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + (CROWD.STAND_FRAMES + CROWD.RISE_FRAMES) * CROWD.STAND_YAWS));
-    expect(CROWD_SIT_ROWS * CROWD.SIT_H + CROWD_STAND_ROWS * CROWD.STAND_H).toBeLessThanOrEqual(CROWD.SHEET_H);
+describe('crowd sprite sheet', () => {
+  const sheet: CrowdSheet = fans;
+  const at = (i: number) => sheet.cells.slice(i * CELL_NUMBERS, (i + 1) * CELL_NUMBERS);
+
+  it('was baked for this layout', () => {
+    expect(sheet.w).toBe(CROWD.SHEET_W);
+    expect(sheet.cells.length).toBe(CROWD_CELLS * CELL_NUMBERS);
   });
 
-  it('has a phone sheet of whole pixels at half size', () => {
-    for (const n of [CROWD.SHEET_W, CROWD.SHEET_H, CROWD.CELL_W, CROWD.SIT_H, CROWD.STAND_W, CROWD.STAND_H]) expect(n % 2).toBe(0);
+  it('numbers every picture once', () => {
+    const seen = new Set<number>();
+    for (let l = 0; l < CROWD.LOOKS; l++) for (let f = 0; f < CROWD_FRAMES; f++) for (let v = 0; v < CROWD_VIEWS; v++) seen.add(crowdCell(l, f, v));
+    expect(seen.size).toBe(CROWD_CELLS);
+    expect(Math.max(...seen)).toBe(CROWD_CELLS - 1);
+  });
+
+  it('has every picture on it, none over another, on even pixels for the half-size sheet', () => {
+    const taken = new Uint8Array((sheet.w / 2) * (sheet.h / 2));
+    let over = 0;
+    for (let i = 0; i < CROWD_CELLS; i++) {
+      const [x, y, w, h, ox, oy] = at(i);
+      for (const n of [x, y, w, h, ox, oy]) expect(Math.abs(n % 2)).toBe(0);
+      expect(w).toBeGreaterThan(20);
+      expect(h).toBeGreaterThan(60);
+      expect(x + w).toBeLessThanOrEqual(sheet.w);
+      expect(y + h).toBeLessThanOrEqual(sheet.h);
+      for (let r = y / 2; r < (y + h) / 2; r++) for (let c = x / 2; c < (x + w) / 2; c++) over += taken[r * (sheet.w / 2) + c]++;
+    }
+    expect(over).toBe(0);
   });
 });
 

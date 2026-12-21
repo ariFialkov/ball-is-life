@@ -13,16 +13,16 @@
  * number of its own that sets when it claps, when it gets to its feet and whether it is mirrored.
  * `cheer` is how the game tells the crowd something good has happened for a team.
  *
- * A picture cannot be bent from one pose into another, so a fan changes pose by fading: it shows
- * two pictures at once, one going and one coming (crowdAnim.ts works out which two, in each fan's
- * own time), and between sitting and standing it passes through two pictures of getting up.
+ * A picture cannot be bent from one pose into another, so the bending is done when the pictures
+ * are made: the poses between resting, clapping, getting up and cheering are all on the sheet, and
+ * a fan moves by going through them one after the next (crowdAnim.ts). It never shows two at once.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TeamDef } from '../data/teams.ts';
 import { Rng } from '../core/rng.ts';
 import { FanStates } from './crowdAnim.ts';
-import { CROWD, CROWD_M_PER_PX, CROWD_SIT_ROWS, CROWD_UP_FRAMES, SEAT, STAND, standSeats } from './crowdLayout.ts';
+import { CELL_NUMBERS, CROWD, CROWD_CELLS, CROWD_FRAMES, CROWD_VIEWS, SEAT, STAND, standSeats, type CrowdSheet } from './crowdLayout.ts';
 
 export interface CrowdOptions {
   home: TeamDef;
@@ -34,10 +34,14 @@ export interface CrowdOptions {
 interface Sheets {
   map: THREE.Texture;
   mask: THREE.Texture;
-  /** How many of the two have arrived: nothing is drawn until both have. */
+  /** Two texels for every picture: x, y, width, height on the sheet; left, bottom from the floor under the fan, how far forward that is. */
+  cells: THREE.DataTexture;
+  size: THREE.Vector2;
+  /** How many of the three files have arrived: nothing is drawn until all have. */
   loaded: number;
 }
 const sheets: { hi?: Sheets; lo?: Sheets } = {};
+const CELLS_W = 256;
 
 /** The fans' sheets (loaded once, shared by every arena). */
 function loadSheets(mobile: boolean): Sheets {
@@ -45,18 +49,34 @@ function loadSheets(mobile: boolean): Sheets {
   if (sheets[key]) return sheets[key]!;
   const base = `${import.meta.env.BASE_URL}crowd/fans`;
   const loader = new THREE.TextureLoader();
-  const out: Sheets = { map: null!, mask: null!, loaded: 0 };
-  const tex = (url: string, colour: boolean) => {
+  const data = new Float32Array(CELLS_W * Math.ceil((CROWD_CELLS * 2) / CELLS_W) * 4);
+  const cells = new THREE.DataTexture(data, CELLS_W, data.length / 4 / CELLS_W, THREE.RGBAFormat, THREE.FloatType);
+  const out: Sheets = { map: null!, mask: null!, cells, size: new THREE.Vector2(1, 1), loaded: 0 };
+  const tex = (url: string) => {
     const t = loader.load(url, () => out.loaded++);
-    t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.colorSpace = THREE.NoColorSpace;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
     t.anisotropy = 4;
     t.userData.shared = true;
     return t;
   };
-  out.map = tex(`${base}${mobile ? '-lo' : ''}.webp`, true);
-  out.mask = tex(`${base}-mask${mobile ? '-lo' : ''}.webp`, false);
+  out.map = tex(`${base}${mobile ? '-lo' : ''}.webp`);
+  // (Colour times coverage: blurring the picture for a small fan then never mixes in the empty
+  // sheet round it. The shader divides the coverage out again and reads the colour as sRGB.)
+  out.map.premultiplyAlpha = true;
+  out.mask = tex(`${base}-mask${mobile ? '-lo' : ''}.webp`);
+  out.mask.format = THREE.RGFormat;
+  fetch(`${base}.json`)
+    .then((r) => r.json())
+    .then((sheet: CrowdSheet) => {
+      if (sheet.cells.length !== CROWD_CELLS * CELL_NUMBERS) throw new Error('crowd: the sheet was baked for another layout');
+      for (let i = 0; i < CROWD_CELLS; i++) for (let k = 0; k < CELL_NUMBERS; k++) data[i * 8 + k] = sheet.cells[i * CELL_NUMBERS + k];
+      cells.needsUpdate = true;
+      out.size.set(sheet.w, sheet.h);
+      out.loaded++;
+    })
+    .catch((e) => console.warn('The crowd could not be loaded.', e));
   return (sheets[key] = out);
 }
 
@@ -117,53 +137,29 @@ function makeSeat(mobile: boolean): THREE.BufferGeometry {
 }
 
 const N = (x: number, d = 1) => x.toFixed(d);
-const RISE = CROWD.STAND_PIVOT_Z - CROWD.PIVOT_Z;
-const M_UP = CROWD_M_PER_PX / Math.cos((CROWD.ELEVATION * Math.PI) / 180);
+/** Metres a pixel of a picture is, across and (the pictures are taken from a little above) up. */
+const M_ACROSS = 1 / CROWD.PX_PER_M;
+const M_UP = M_ACROSS / Math.cos((CROWD.ELEVATION * Math.PI) / 180);
+/** The spot a fan is seen from every side of, whatever it is doing: metres in front of the middle of its seat. */
+const MIDDLE = 0.14;
 
 const VERT = /* glsl */ `
 attribute vec4 aSeat;   // the middle of the seat on its tread, and the way it faces
 attribute vec4 aFan;    // which look, size, a number of its own (0..1)
-attribute vec3 aAnim;   // the two pictures it shows (frame codes, see crowdAnim.ts) and how far it is from the first to the second
+attribute float aFrame; // the picture it shows (crowdAnim.ts)
 attribute vec3 aTop;
 attribute vec3 aAccent;
 attribute float aTone;
 uniform float uTime;
-varying vec2 vUvA;
-varying vec2 vUvB;
-varying vec4 vCellA;
-varying vec4 vCellB;
-varying float vMix;
+uniform highp sampler2D uCells;
+uniform vec2 uSheet;
+varying vec2 vUv;
+varying vec4 vCell;
 varying vec3 vTop;
 varying vec3 vAccent;
 varying float vTone;
 #include <common>
 #include <fog_pars_vertex>
-
-const vec2 SHEET = vec2( ${N(CROWD.SHEET_W)}, ${N(CROWD.SHEET_H)} );
-
-// The cell of the sheet that holds one frame of this fan seen from one side: where it starts and how big it is (pixels), and whether it is a standing one.
-void cellOf( float code, float rel, float jitter, out vec2 org, out vec2 size, out float standing ) {
-	standing = step( ${N(CROWD.SIT_FRAMES - 0.5)}, code );
-	float frame = code - standing * ${N(CROWD.SIT_FRAMES)};
-	float yaws = mix( ${N(CROWD.SIT_YAWS)}, ${N(CROWD.STAND_YAWS)}, standing );
-	float yaw = mod( floor( rel / 6.2831853 * yaws + 0.5 + jitter ), yaws );
-	float idx = ( aFan.x * mix( ${N(CROWD.SIT_FRAMES)}, ${N(CROWD_UP_FRAMES)}, standing ) + frame ) * yaws + yaw;
-	float perRow = mix( ${N(CROWD.PER_ROW)}, ${N(CROWD.STAND_PER_ROW)}, standing );
-	size = mix( vec2( ${N(CROWD.CELL_W)}, ${N(CROWD.SIT_H)} ), vec2( ${N(CROWD.STAND_W)}, ${N(CROWD.STAND_H)} ), standing );
-	org = vec2( mod( idx, perRow ) * size.x, standing * ${N(CROWD_SIT_ROWS * CROWD.SIT_H)} + floor( idx / perRow ) * size.y );
-}
-
-// Where a point of the card (metres: across from its middle, up from its foot) falls in a picture.
-// The picture may be narrower or shorter than the card, and stand to one side of its middle (a
-// standing fan is in front of its seat).
-vec2 uvOf( vec2 local, vec2 org, vec2 size, float aside, float scale, float mirror, out vec4 cell ) {
-	float u = ( local.x - aside ) / ( size.x * ${N(CROWD_M_PER_PX, 6)} * scale ) + 0.5;
-	float v = local.y / ( size.y * ${N(M_UP, 6)} * scale );
-	u = mix( u, 1.0 - u, mirror );
-	// (Half a pixel in from the cell's edge, so a neighbour never shows.)
-	cell = vec4( ( org.x + 0.5 ) / SHEET.x, 1.0 - ( org.y + size.y - 0.5 ) / SHEET.y, ( org.x + size.x - 0.5 ) / SHEET.x, 1.0 - ( org.y + 0.5 ) / SHEET.y );
-	return vec2( ( org.x + u * size.x ) / SHEET.x, 1.0 - ( org.y + ( 1.0 - v ) * size.y ) / SHEET.y );
-}
 
 void main() {
 	float rnd = aFan.z;
@@ -171,42 +167,40 @@ void main() {
 	float rnd3 = fract( rnd * 191.7 + 0.61 );
 
 	vec3 fwd = vec3( sin( aSeat.w ), 0.0, cos( aSeat.w ) );
-	vec3 base = ( modelMatrix * vec4( aSeat.xyz + fwd * ${N(CROWD.PIVOT_Z, 3)}, 1.0 ) ).xyz;
-	vec3 toCam = cameraPosition - base;
+	vec3 seat = ( modelMatrix * vec4( aSeat.xyz, 1.0 ) ).xyz;
+	vec3 toCam = cameraPosition - seat - fwd * ${N(MIDDLE, 3)};
 	// Which side of the fan the camera is on: the fan is turned a little in its seat, and half of them are mirror images.
 	float rel = atan( toCam.x, toCam.z ) - aSeat.w - ( rnd3 - 0.5 ) * 0.5;
 	float mirror = step( 0.5, fract( rnd * 13.7 ) );
 	rel = mix( rel, -rel, mirror );
-	float jitter = ( rnd2 - 0.5 ) * 0.35;
+	rel -= 6.2831853 * floor( rel / 6.2831853 + 0.5 );
+	float side = floor( rel / ${N((CROWD.VIEW_STEP * Math.PI) / 180, 6)} + 0.5 + ( rnd2 - 0.5 ) * 0.35 );
+	float half_ = ${N((CROWD.FRONT_VIEWS - 1) / 2)};
+	float view = abs( rel ) > ${N((((CROWD.FRONT_VIEWS - 1) / 2) * CROWD.VIEW_STEP + 180) / 2 / 57.29578, 4)} ? ${N(CROWD.FRONT_VIEWS)} : clamp( side, -half_, half_ ) + half_;
+	int cell = 2 * int( ( aFan.x * ${N(CROWD_FRAMES)} + aFrame ) * ${N(CROWD_VIEWS)} + view + 0.5 );
+	vec4 at = texelFetch( uCells, ivec2( cell % ${CELLS_W}, cell / ${CELLS_W} ), 0 );
+	vec4 off = texelFetch( uCells, ivec2( ( cell + 1 ) % ${CELLS_W}, ( cell + 1 ) / ${CELLS_W} ), 0 );
 
-	vec2 orgA, sizeA, orgB, sizeB;
-	float upA, upB;
-	cellOf( aAnim.x, rel, jitter, orgA, sizeA, upA );
-	cellOf( aAnim.y, rel, jitter, orgB, sizeB, upB );
-	float mixAB = aAnim.z;
-	float tall = max( upA, upB );
-
-	// The card: upright, square to the camera, as big as the bigger of its two pictures.
+	// The card: upright, square to the camera, just as big as the picture and where the picture was taken.
 	vec3 right = normalize( vec3( toCam.z, 0.0, -toCam.x ) );
 	float size = aFan.y;
-	vec2 card = mix( vec2( ${N(CROWD.CELL_W)}, ${N(CROWD.SIT_H)} ), vec2( ${N(CROWD.STAND_W)}, ${N(CROWD.STAND_H)} ), tall ) * vec2( ${N(CROWD_M_PER_PX, 6)}, ${N(M_UP, 6)} ) * size;
-	vec2 local = vec2( position.x * card.x, position.y * card.y );
-	// (A seated picture on a standing card sits back from the card's middle, as seen from here.)
-	float back = dot( fwd, right ) * ${N(RISE, 3)};
-	vUvA = uvOf( local, orgA, sizeA, ( upA - tall ) * back, size, mirror, vCellA );
-	vUvB = uvOf( local, orgB, sizeB, ( upB - tall ) * back, size, mirror, vCellB );
-	vMix = mixAB;
+	float px = mix( off.x + ( position.x + 0.5 ) * at.z, - off.x - at.z + ( position.x + 0.5 ) * at.z, mirror );
+	float py = off.y + position.y * at.w;
+	float up = py * ${N(M_UP, 6)} * size;
+	float u = mix( position.x + 0.5, 0.5 - position.x, mirror );
+	vUv = vec2( ( at.x + u * at.z ) / uSheet.x, 1.0 - ( at.y + ( 1.0 - position.y ) * at.w ) / uSheet.y );
+	vCell = vec4( ( at.x + 0.5 ) / uSheet.x, 1.0 - ( at.y + at.w - 0.5 ) / uSheet.y, ( at.x + at.z - 0.5 ) / uSheet.x, 1.0 - ( at.y + 0.5 ) / uSheet.y );
 
-	float sway = sin( uTime * ( 0.5 + rnd2 * 0.5 ) + rnd * 40.0 ) * 0.012 * position.y;
-	// (Only a fan in its cheering frames bounces; one getting up or sitting down does not.)
-	float cheering = step( aAnim.x, ${N(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES - 0.5)} ) * step( aAnim.y, ${N(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES - 0.5)} );
-	float hop = upA * upB * cheering * abs( sin( uTime * ( 5.0 + rnd3 * 2.0 ) + rnd * 9.0 ) ) * 0.05;
-	vec3 p = base + fwd * ( tall * ${N(RISE, 3)} ) + right * ( local.x + sway ) + vec3( 0.0, local.y - ${N(CROWD.FLOOR, 3)} * size + hop, 0.0 );
+	float tall = max( up, 0.0 );
+	float sway = sin( uTime * ( 0.5 + rnd2 * 0.5 ) + rnd * 40.0 ) * 0.009 * tall;
+	vec3 p = seat + fwd * ( off.z * 0.001 * size ) + right * ( px * ${N(M_ACROSS, 6)} * size + sway ) + vec3( 0.0, up, 0.0 );
 	vec4 mvPosition = viewMatrix * vec4( p, 1.0 );
 	gl_Position = projectionMatrix * mvPosition;
 	// Depth: a seated fan's legs are nearer the camera than its back when seen from the front, so the
 	// foot of the card is drawn as if it stood nearer (it then shows over its own seat and the step).
-	float bias = mix( 0.12 + 0.42 * max( cos( rel ), 0.0 ), 0.04, position.y );
+	float bias = mix( 0.12 + 0.42 * max( cos( rel ), 0.0 ), 0.04, clamp( tall / 1.5, 0.0, 1.0 ) );
+	// (A fan on its feet already stands further forward: any nearer and its shoes would show through the seat in front.)
+	bias = max( bias - max( off.z * 0.001 - 0.08, 0.0 ) * 1.5, 0.02 );
 	vec4 near = mvPosition;
 	near.xyz *= 1.0 - bias / max( length( mvPosition.xyz ), 1.0 );
 	vec4 nearClip = projectionMatrix * near;
@@ -222,46 +216,30 @@ const FRAG = /* glsl */ `
 uniform sampler2D uMap;
 uniform sampler2D uMask;
 uniform float uGain;
-uniform float uTime;
-varying vec2 vUvA;
-varying vec2 vUvB;
-varying vec4 vCellA;
-varying vec4 vCellB;
-varying float vMix;
+varying vec2 vUv;
+varying vec4 vCell;
 varying vec3 vTop;
 varying vec3 vAccent;
 varying float vTone;
 #include <common>
 #include <fog_pars_fragment>
 
-// One picture at this point of the card: its colour times how much of it is there, and how much of it is there.
-vec4 picture( vec2 uv, vec4 cell ) {
-	vec2 at = clamp( uv, cell.xy, cell.zw );
-	vec4 m = texture2D( uMask, at );
-	// The outline, kept crisp however small the fan is drawn; nothing outside the picture's own cell.
-	float a = clamp( ( m.a - 0.5 ) / max( fwidth( m.a ), 0.0001 ) + 0.5, 0.0, 1.0 );
-	a *= step( cell.x, uv.x ) * step( uv.x, cell.z ) * step( cell.y, uv.y ) * step( uv.y, cell.w );
-	vec3 c = texture2D( uMap, at ).rgb;
-	// The top takes the fan's shirt colour, its lettering the trim.
-	c *= vec3( max( 1.0 - m.r - m.g, 0.0 ) ) + vTop * m.r + vAccent * m.g;
-	return vec4( c * a, a );
-}
-
 void main() {
-	vec4 p = picture( vUvA, vCellA );
-	// Part way from one picture to the next, the two are mixed: where only one of them has the fan, it shows through by that much.
-	if ( vMix > 0.004 ) p = mix( p, picture( vUvB, vCellB ), vMix );
-	float a = p.a;
-	// A fine grain breaks up the steps a part-shown edge would otherwise take; it moves every frame, so the eye averages it away.
-	vec2 px = gl_FragCoord.xy + 5.588238 * floor( mod( uTime * 60.0, 64.0 ) );
-	float grain = fract( 52.9829189 * fract( dot( px, vec2( 0.06711056, 0.00583715 ) ) ) );
+	vec2 uv = clamp( vUv, vCell.xy, vCell.zw );
+	vec4 c = texture2D( uMap, uv );
+	// The outline, kept crisp however small the fan is drawn.
+	float a = ( c.a - 0.5 ) / max( fwidth( c.a ), 0.0001 ) + 0.5;
 	#ifdef CROWD_COVERAGE
-	a = a < 0.995 ? a + ( grain - 0.5 ) * 0.2 : a;
-	if ( a <= 0.02 ) discard;
+	if ( a <= 0.0 ) discard;
 	#else
-	if ( a < 0.08 + grain * 0.84 ) discard;
+	if ( a < 0.5 ) discard;
 	#endif
-	gl_FragColor = vec4( p.rgb / max( p.a, 0.0001 ) * vTone * uGain, clamp( a, 0.0, 1.0 ) );
+	vec3 rgb = min( c.rgb / max( c.a, 0.01 ), 1.0 );
+	rgb = mix( rgb / 12.92, pow( ( rgb + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, rgb ) );
+	// The top takes the fan's shirt colour, its lettering the trim.
+	vec2 m = texture2D( uMask, uv ).rg;
+	rgb *= vec3( max( 1.0 - m.r - m.g, 0.0 ) ) + vTop * m.r + vAccent * m.g;
+	gl_FragColor = vec4( rgb * vTone * uGain, clamp( a, 0.0, 1.0 ) );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 	#include <fog_fragment>
@@ -273,7 +251,7 @@ export class Crowd {
   readonly seats: number;
   readonly fans: number;
   private uniforms: { uTime: { value: number } };
-  /** What each fan is doing (which pictures it shows): worked out here every frame and handed to the shader. */
+  /** What each fan is doing (which picture it shows): worked out here every frame and handed to the shader. */
   readonly states: FanStates;
   private animAttr: THREE.InstancedBufferAttribute;
   /** How much each side's fans have to shout about: home, away. */
@@ -357,9 +335,9 @@ export class Crowd {
     geo.setAttribute('aAccent', new THREE.InstancedBufferAttribute(aAccent, 3));
     geo.setAttribute('aTone', new THREE.InstancedBufferAttribute(aTone, 1));
     this.states = new FanStates(traits);
-    this.animAttr = new THREE.InstancedBufferAttribute(this.states.anim, 3);
+    this.animAttr = new THREE.InstancedBufferAttribute(this.states.frame, 1);
     this.animAttr.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('aAnim', this.animAttr);
+    geo.setAttribute('aFrame', this.animAttr);
     geo.instanceCount = n;
     const tex = loadSheets(mobile);
     this.sheets = tex;
@@ -367,6 +345,8 @@ export class Crowd {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       uMap: { value: tex.map },
       uMask: { value: tex.mask },
+      uCells: { value: tex.cells },
+      uSheet: { value: tex.size },
       uTime: { value: 0 },
       uGain: { value: 0.8 },
     };
@@ -384,7 +364,7 @@ export class Crowd {
     const fans = new THREE.Mesh(geo, mat);
     fans.name = 'crowdFans';
     fans.frustumCulled = false;
-    fans.visible = tex.loaded === 2;
+    fans.visible = tex.loaded === 3;
     this.fanMesh = fans;
     this.seatMesh = seatMesh;
     this.group.add(fans);
@@ -411,7 +391,7 @@ export class Crowd {
   update(t: number) {
     const dt = Math.min(0.1, Math.max(0, t - this.last));
     this.last = t;
-    this.fanMesh.visible = this.sheets.loaded === 2;
+    this.fanMesh.visible = this.sheets.loaded === 3;
     this.uniforms.uTime.value = t;
     const k = 1 - Math.exp(-dt * SETTLE);
     this.hold.x -= dt;

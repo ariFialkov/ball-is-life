@@ -1,67 +1,69 @@
 /**
- * How the spectators' sprite sheets are laid out (public/crowd, made by tools/crowd/bake.mjs and
- * drawn by engine/crowd.ts). Both sides read these numbers, so a sheet can only be drawn the way
- * it was baked.
+ * What the spectators' sprite sheet holds (public/crowd, made by tools/crowd/bake.mjs and drawn by
+ * engine/crowd.ts). Both sides read these numbers, so a sheet can only be drawn the way it was baked.
  *
- * A fan is a picture of one of the 3D fans (the player models dressed as spectators) from one
- * side. Every look has, seated: its resting pose and two frames of clapping, from SIT_YAWS sides
- * all the way round; and on its feet: three frames of cheering and two of getting up, from
- * STAND_YAWS sides. A cell is
- * found by counting: seated cells first, look by look, frame by frame, side by side, PER_ROW to a
- * row; the standing cells follow in rows of their own (they are taller).
+ * A fan is a picture of one of the 3D fans (the player models dressed as spectators) in one pose
+ * from one side. Every look has FRAMES poses, which are the stops along two paths out of its
+ * resting pose, close enough together that going from one to the next is movement:
+ *
+ *   rest (0) - ready - lively          in the seat: the hands come up, then clap (or pump) to and fro
+ *   rest (0) - rise - cheer            up out of the seat, then cheering to and fro
+ *
+ * Every picture is trimmed to the fan and packed; where each one is, is in public/crowd/fans.json.
  */
 export const CROWD = {
   /** How many different fans there are. */
   LOOKS: 16,
-  /**
-   * The looks that pump a fist in their seat where the others clap (frames 1 and 2 of the seated
-   * ones): they only do it for a better play than a clap takes.
-   */
+  /** The looks that pump a fist in their seat where the others clap: they only do it for a better play than a clap takes. */
   KEEN_LOOKS: [1, 2, 5, 6, 10, 14],
-  SIT_FRAMES: 3,
-  STAND_FRAMES: 3,
-  /** Frames of getting to the feet (and, backwards, of sitting down), kept after the cheering ones. */
-  RISE_FRAMES: 2,
-  /** Sides a seated fan is drawn from (every 30 degrees) and a standing one (every 45). */
-  SIT_YAWS: 12,
-  STAND_YAWS: 8,
-  /** The sheet and its cells, in pixels (the phone sheet is half of each). */
+  /** Poses on the way from resting to the first lively one, and the lively ones. */
+  READY: 4,
+  LIVELY: 6,
+  /** Poses on the way from resting to the first cheering one, and the cheering ones. */
+  RISE: 8,
+  CHEER: 7,
+  /**
+   * The sides a fan is drawn from: FRONT_VIEWS of them VIEW_STEP degrees apart across its front
+   * (from one profile to the other), then one from behind. The game's cameras are over the court,
+   * so they hardly ever see a fan's back.
+   */
+  FRONT_VIEWS: 7,
+  VIEW_STEP: 30,
+  /** Pixels a metre is drawn at (the phone sheet is half that). */
+  PX_PER_M: 73,
   SHEET_W: 4096,
-  SHEET_H: 3432,
-  CELL_W: 70,
-  SIT_H: 122,
-  PER_ROW: 58,
-  /** A standing fan's cell is wider as well as taller (arms out, a lean), so fewer fit across. */
-  STAND_W: 80,
-  STAND_H: 170,
-  STAND_PER_ROW: 51,
-  /** A seated cell's width in metres; every other size follows from the pixels. */
-  WORLD_W: 0.96,
-  /** How far above a cell's bottom edge the floor under the fan is, metres. */
-  FLOOR: 0.12,
   /** The pictures are taken from this far above level, degrees. */
   ELEVATION: 12,
-  /** A cell's middle is this far in front of the middle of the seat, metres: seated, and on the feet (a fan stands in front of its seat and leans and reaches forward). */
-  PIVOT_Z: 0.14,
-  STAND_PIVOT_Z: 0.3,
 } as const;
 
-/** Metres a pixel of the sheet covers. */
-export const CROWD_M_PER_PX = CROWD.WORLD_W / CROWD.CELL_W;
-export const CROWD_SIT_ROWS = Math.ceil((CROWD.LOOKS * CROWD.SIT_FRAMES * CROWD.SIT_YAWS) / CROWD.PER_ROW);
-/** Standing cells a look has: its cheering frames, then its getting-up ones. */
-export const CROWD_UP_FRAMES = CROWD.STAND_FRAMES + CROWD.RISE_FRAMES;
-export const CROWD_STAND_ROWS = Math.ceil((CROWD.LOOKS * CROWD_UP_FRAMES * CROWD.STAND_YAWS) / CROWD.STAND_PER_ROW);
+/** The first frame of each part (the resting pose is frame 0). */
+export const F_READY = 1;
+export const F_LIVELY = F_READY + CROWD.READY;
+export const F_RISE = F_LIVELY + CROWD.LIVELY;
+export const F_CHEER = F_RISE + CROWD.RISE;
+export const CROWD_FRAMES = F_CHEER + CROWD.CHEER;
+export const CROWD_VIEWS = CROWD.FRONT_VIEWS + 1;
+export const CROWD_CELLS = CROWD.LOOKS * CROWD_FRAMES * CROWD_VIEWS;
 
-/** The pixel rectangle of a cell: `frame` counts the seated frames (0 resting, then the lively ones) or the standing ones (cheering, then getting up). */
-export function crowdCell(look: number, standing: boolean, frame: number, yaw: number): { x: number; y: number; w: number; h: number } {
-  if (standing) {
-    const i = (look * CROWD_UP_FRAMES + frame) * CROWD.STAND_YAWS + yaw;
-    return { x: (i % CROWD.STAND_PER_ROW) * CROWD.STAND_W, y: CROWD_SIT_ROWS * CROWD.SIT_H + Math.floor(i / CROWD.STAND_PER_ROW) * CROWD.STAND_H, w: CROWD.STAND_W, h: CROWD.STAND_H };
-  }
-  const i = (look * CROWD.SIT_FRAMES + frame) * CROWD.SIT_YAWS + yaw;
-  return { x: (i % CROWD.PER_ROW) * CROWD.CELL_W, y: Math.floor(i / CROWD.PER_ROW) * CROWD.SIT_H, w: CROWD.CELL_W, h: CROWD.SIT_H };
+/** The number of one picture. */
+export const crowdCell = (look: number, frame: number, view: number) => (look * CROWD_FRAMES + frame) * CROWD_VIEWS + view;
+
+/** The direction a view is taken from: degrees round from straight in front of the fan, toward its +x. */
+export const viewAngle = (view: number) => (view === CROWD.FRONT_VIEWS ? 180 : (view - (CROWD.FRONT_VIEWS - 1) / 2) * CROWD.VIEW_STEP);
+
+/** public/crowd/fans.json. */
+export interface CrowdSheet {
+  /** The sheet's size, pixels. */
+  w: number;
+  h: number;
+  /**
+   * CELL_NUMBERS for every picture, in crowdCell order: its place on the sheet (x, y from the top
+   * left, width, height), where its bottom left corner is from the floor under the fan (pixels
+   * right and up), and how far that spot is in front of the middle of the seat (millimetres).
+   */
+  cells: number[];
 }
+export const CELL_NUMBERS = 7;
 
 /** A stadium seat, metres from the middle of the seat on the floor (the fan faces +z). */
 export const SEAT = { top: 0.44, backZ: -0.25, w: 0.47, pitch: 0.56 } as const;

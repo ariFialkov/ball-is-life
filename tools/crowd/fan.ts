@@ -245,6 +245,13 @@ export interface Fan {
   root: THREE.Group;
   /** Puts it in a pose: one of POSES by name, or a pose itself. */
   pose(name: string | Pose): void;
+  /**
+   * Puts it part way along a path of poses (each at its own place along the way, in order): every
+   * bone is turned part way from one to the next, and the feet are kept where they belong.
+   */
+  between(path: { at: number; pose: string | Pose }[], u: number): void;
+  /** How far in front of the middle of the seat it is, metres: between its pelvis and its feet. */
+  forward(): number;
   dispose(): void;
 }
 
@@ -407,11 +414,76 @@ export function buildFan(look: FanLook, withSeat = false): Fan {
       c.syncHelpers();
       root.updateMatrixWorld(true);
     },
+    between(path, u) {
+      let n = 0;
+      while (n < path.length - 2 && u > path[n + 1].at) n++;
+      const A = path[n];
+      const B = path[n + 1];
+      const t = Math.max(0, Math.min(1, (u - A.at) / (B.at - A.at)));
+      const a = snapshot(A.pose);
+      const b = snapshot(B.pose);
+      BONES.forEach((name, i) => c.bones[name].quaternion.copy(a.rot[i]).slerp(b.rot[i], t));
+      c.hips.position.lerpVectors(a.hips, b.hips, t);
+      for (const side of ['l', 'r'] as const) keepFoot(side, a.feet[side].at.clone().lerp(b.feet[side].at, t), a.feet[side].turn.clone().slerp(b.feet[side].turn, t));
+      c.syncHelpers();
+      root.updateMatrixWorld(true);
+    },
+    forward() {
+      const z = (b: THREE.Object3D) => root.worldToLocal(b.getWorldPosition(new THREE.Vector3())).z;
+      return (z(c.hips) + (z(c.bones.lAnkle) + z(c.bones.rAnkle)) / 2) / 2;
+    },
     dispose() {
       c.dispose();
       print.dispose();
     },
   };
+
+  interface Snapshot {
+    rot: THREE.Quaternion[];
+    hips: THREE.Vector3;
+    feet: Record<'l' | 'r', { at: THREE.Vector3; turn: THREE.Quaternion }>;
+  }
+  const snaps = new Map<string | Pose, Snapshot>();
+  /** A pose as the bones have it (worked out once). */
+  function snapshot(p: string | Pose): Snapshot {
+    let s = snaps.get(p);
+    if (!s) {
+      fan.pose(p);
+      const foot = (b: THREE.Object3D) => ({ at: at(b, new THREE.Vector3()), turn: turnOf(b, new THREE.Quaternion()) });
+      s = { rot: BONES.map((b) => c.bones[b].quaternion.clone()), hips: c.hips.position.clone(), feet: { l: foot(c.bones.lAnkle), r: foot(c.bones.rAnkle) } };
+      snaps.set(p, s);
+    }
+    return s;
+  }
+
+  /** Bends a leg a little more or less, in the plane it is already bent in, so its ankle is at `T` with the foot turned as `turn`. */
+  function keepFoot(side: 'l' | 'r', T: THREE.Vector3, turn: THREE.Quaternion) {
+    const hip = c.bones[`${side}Hip`];
+    const knee = c.bones[`${side}Knee`];
+    const ankle = c.bones[`${side}Ankle`];
+    c.root.updateMatrixWorld(true);
+    const H = at(hip, new THREE.Vector3());
+    const K = at(knee, new THREE.Vector3());
+    const A = at(ankle, new THREE.Vector3());
+    const L1 = K.distanceTo(H);
+    const L2 = A.distanceTo(K);
+    const dist = Math.min(T.distanceTo(H), (L1 + L2) * 0.999);
+    const bendOf = (d: number) => Math.PI - Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2))));
+    const hipQ = turnOf(hip, new THREE.Quaternion());
+    const kneeQ = turnOf(knee, new THREE.Quaternion());
+    const axis = new THREE.Vector3().crossVectors(K.clone().sub(H), A.clone().sub(K));
+    if (axis.lengthSq() < 1e-8) axis.copy(X).applyQuaternion(hipQ);
+    axis.normalize();
+    const more = new THREE.Quaternion().setFromAxisAngle(axis, bendOf(dist) - bendOf(A.distanceTo(H)));
+    kneeQ.premultiply(more);
+    const reachNow = A.clone().sub(K).applyQuaternion(more).add(K).sub(H).normalize();
+    const swing = new THREE.Quaternion().setFromUnitVectors(reachNow, T.clone().sub(H).normalize());
+    hipQ.premultiply(swing);
+    kneeQ.premultiply(swing);
+    hip.quaternion.copy(turnOf(c.hips, new THREE.Quaternion()).invert()).multiply(hipQ);
+    knee.quaternion.copy(hipQ.clone().invert()).multiply(kneeQ);
+    ankle.quaternion.copy(kneeQ.clone().invert()).multiply(turn);
+  }
 
   /** Bends each leg so the foot is flat on the floor where the pose puts it. */
   function legs(p: Pose) {

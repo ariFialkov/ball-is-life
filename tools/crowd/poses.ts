@@ -105,36 +105,47 @@ const moment = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ s
 /** A moment of a clip, in the seat: the pelvis stays put and the feet on the floor. */
 const seated = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ sit: [0, 0, 0], feet: FEET_SIT, rot: {}, clip: { name, t }, ...more });
 
+/** A stretch of a clip a fan goes through to and fro: the pose at `u`, 0 (the end nearer to rest) to 1. */
+export type Stretch = (u: number) => Pose;
+const span = (from: number, to: number, pose: (t: number) => Pose): Stretch => (u) => pose(from + (to - from) * u);
+
 /**
- * What a fan does in its seat when the game gets going: two moments of a Mixamo clip, turn about.
- *   clap  hands apart, hands together (the clip claps in front of the face on these big-headed
+ * What a fan does in its seat when the game gets going.
+ *   clap  hands apart to hands together (the clip claps in front of the face on these big-headed
  *         figures, so the hands are brought down to the chest)
- *   pump  one fist pumped up: beside the head, then high over it
+ *   pump  one fist pumped up from the shoulder to over the head
  */
-export const EXCITED: Record<string, Pose[]> = {
-  clap: [2.3, 2.47].map((t) => seated('sitclap', t, { clipHands: [0, -0.115, 0.02] })),
-  pump: [0.5, 1.05].map((t) => seated('sitcheer', t)),
+export const EXCITED: Record<string, Stretch> = {
+  clap: span(2.2, 2.47, (t) => seated('sitclap', t, { clipHands: [0, -0.115, 0.02] })),
+  // (The fist goes up fast and slows at the top: the poses are closer together in time at the start.)
+  pump: (u) => seated('sitcheer', 0.35 + 0.65 * u * u),
 };
 
 /**
- * Getting to the feet: two moments of the clip that gets up out of a chair, between sitting and
- * standing (the pelvis comes forward off the seat as it rises). Played backwards, sitting down.
+ * Getting to the feet: the clip that gets up out of a chair, the pelvis coming forward off the
+ * seat as it rises. `at` is how far along the way each moment is, from resting (0) to the first
+ * pose of the cheer (1): the legs do their work in the first half or so, and the arms have the
+ * rest to get to where the cheer starts. Backwards, it is sitting down.
  */
-export const RISE: Pose[] = [moment('standcheer', 0.45, { stand: [0, 0, -0.16] }), moment('standcheer', 0.57, { stand: [0, 0, -0.06] })];
+export const RISE: { at: number; pose: Pose }[] = [
+  { at: 0.16, pose: moment('standcheer', 0.4, { stand: [0, 0, -0.2] }) },
+  { at: 0.3, pose: moment('standcheer', 0.48, { stand: [0, 0, -0.13] }) },
+  { at: 0.43, pose: moment('standcheer', 0.56, { stand: [0, 0, -0.06] }) },
+  { at: 0.55, pose: moment('standcheer', 0.63, { stand: [0, 0, -0.01] }) },
+];
 
 /**
- * The ways of cheering on the feet: three moments each from a Mixamo clip (clips.json), played
- * round and round.
- *   up       both arms up, waving
- *   jump     a crouch, then both arms thrown straight up
- *   ovation  clapping at the chest: apart, closing, together
+ * The ways of cheering on the feet, each a stretch of a Mixamo clip (clips.json).
+ *   up       both arms up, waving in and out
+ *   jump     arms thrown straight up out of a crouch
+ *   ovation  clapping at the chest
  *   fist     one fist pumping by the head
  *   pump     a fist punched high over the head (the middle of a stand-up-and-cheer clip)
  */
-export const CHEERS: Record<string, Pose[]> = {
-  up: [0, 0.35, 1.0].map((t) => moment('cheer', t)),
-  jump: [0.4, 0.52, 0.78].map((t) => moment('victory', t)),
-  ovation: [2.07, 2.25, 2.35].map((t) => moment('clap', t)),
-  fist: [0.05, 0.2, 0.4].map((t) => moment('rally', t)),
-  pump: [0.85, 1.0, 1.35].map((t) => moment('standcheer', t)),
+export const CHEERS: Record<string, Stretch> = {
+  up: span(1.55, 1.9, (t) => moment('cheer', t)),
+  jump: span(0.78, 0.42, (t) => moment('victory', t)),
+  ovation: span(2.13, 2.35, (t) => moment('clap', t)),
+  fist: span(0.42, 0.2, (t) => moment('rally', t)),
+  pump: span(0.78, 1.0, (t) => moment('standcheer', t)),
 };

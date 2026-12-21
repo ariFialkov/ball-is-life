@@ -1,17 +1,16 @@
 /**
  * Bakes the crowd: draws every fan (tools/crowd/looks.ts: the game's player models dressed as
- * spectators) in every pose from every side, and writes the sprite sheets the arena's crowd is
- * drawn from to public/crowd/:
- *   fans.webp       the fans, lit; fans-mask.webp: where each one's top (red) and its lettering
- *                   (green) are, with the fan's outline in alpha
- *   fans-lo.webp, fans-mask-lo.webp: the same at half size, for phones
- * How the sheets are laid out is in src/engine/crowdLayout.ts, which the game reads too.
+ * spectators) in every pose from every side, trims and packs the pictures, and writes what the
+ * arena's crowd is drawn from to public/crowd/:
+ *   fans.webp       the fans, lit, their outline in alpha
+ *   fans-mask.webp  where each one's top (red) and its lettering (green) are
+ *   fans.json       where each picture is on the sheet (CrowdSheet in src/engine/crowdLayout.ts)
+ *   fans-lo.webp, fans-mask-lo.webp: the same sheets at half size, for phones
  *
  * Usage (the dev server must be running: npx vite --port 5173):
- *   node tools/crowd/bake.mjs [--only=0,3] [--keep]
- * --only bakes just those looks into the sheets already in the cache; --keep leaves the raw
- * sheets in tools/crowd/.cache. Needs Playwright (set PLAYWRIGHT to its module path when it is
- * not installed in the project) and Python 3 with numpy and Pillow (pack.py).
+ *   node tools/crowd/bake.mjs [--jobs=4]
+ * --jobs: how many pages draw at once. Needs Playwright (set PLAYWRIGHT to its module path when it
+ * is not installed in the project) and Python 3 with numpy and Pillow (pack.py).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,71 +21,99 @@ const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const cache = path.join(here, '.cache');
-const args = process.argv.slice(2);
-const onlyArg = args.find((a) => a.startsWith('--only='));
-const only = onlyArg ? onlyArg.slice(7).split(',').map(Number) : null;
+const out = path.join(root, 'public/crowd');
+const jobsArg = process.argv.find((a) => a.startsWith('--jobs='));
+const JOBS = jobsArg ? Number(jobsArg.slice(7)) : 4;
+/** Clear pixels round every picture, so a small or distant fan never blurs into its neighbour. */
+const GAP = 4;
 fs.mkdirSync(cache, { recursive: true });
+fs.mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch();
-const page = await (await browser.newContext()).newPage();
-page.on('pageerror', (e) => console.log('page error:', e.message));
-page.on('console', (m) => {
-  if (m.text().startsWith('crowd:')) console.log(m.text());
-});
-await page.goto((process.env.URL ?? 'http://localhost:5173') + '/?noreel&lowgl', { waitUntil: 'load' });
-await page.waitForFunction(() => !!window.__app, null, { timeout: 120000 });
-await page.evaluate(() => window.__app.renderer.stop());
-
 const t0 = Date.now();
-const info = await page.evaluate(async (only) => {
-  const { bakeSheets } = await import('/tools/crowd/sheet.ts');
-  let last = 0;
-  const s = await bakeSheets((done, of) => {
-    if (done - last >= 80 || done === of) {
-      last = done;
-      console.log(`crowd: ${done} / ${of} cells`);
-    }
-  }, only ?? undefined);
-  window.__sheets = s;
-  return { w: s.w, h: s.h, clipped: s.clipped };
-}, only);
-console.log(`drawn in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
-if (info.clipped.length) {
-  // Which fans do not fit their cell, by look and pose.
-  const by = {};
-  for (const c of info.clipped) {
-    const k = c.replace(/ side \d+$/, '');
-    by[k] = (by[k] ?? 0) + 1;
-  }
-  console.log(`WARNING: ${info.clipped.length} cells touch their edge:\n  ${Object.entries(by).map(([k, n]) => `${k} (${n} sides)`).join('\n  ')}`);
-}
+const open = async () => {
+  const page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (e) => console.log('page error:', e.message));
+  page.on('console', (m) => {
+    if (m.text().startsWith('crowd:') || /shader|THREE.WebGLProgram/i.test(m.text())) console.log(m.text().slice(0, 600));
+  });
+  await page.goto((process.env.URL ?? 'http://localhost:5173') + '/?noreel&lowgl', { waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.__app, null, { timeout: 120000 });
+  await page.evaluate(() => window.__app.renderer.stop());
+  return page;
+};
+const pages = [];
+for (let i = 0; i < JOBS; i++) pages.push(await open());
+const layout = await pages[0].evaluate(async () => {
+  const L = await import('/src/engine/crowdLayout.ts');
+  return { looks: L.CROWD.LOOKS, frames: L.CROWD_FRAMES, views: L.CROWD_VIEWS, w: L.CROWD.SHEET_W, numbers: L.CELL_NUMBERS };
+});
 
-// The raw sheets come over in bands (a whole sheet is too big for one message).
-for (const name of ['colour', 'mask']) {
-  const file = path.join(cache, `${name}.raw`);
-  const had = only && fs.existsSync(file) ? fs.readFileSync(file) : null;
-  const out = Buffer.alloc(info.w * info.h * 4);
-  const BAND = 128;
-  for (let y = 0; y < info.h; y += BAND) {
-    const b64 = await page.evaluate(
-      ([name, y0, y1, w]) => {
-        const a = window.__sheets[name].subarray(y0 * w * 4, y1 * w * 4);
+// Each page takes the next look until there are none left.
+const pictures = [];
+const clipped = [];
+let nextLook = 0;
+await Promise.all(
+  pages.map(async (page) => {
+    while (nextLook < layout.looks) {
+      const look = nextLook++;
+      const r = await page.evaluate(async (look) => {
+        const { bakeLooks } = await import('/tools/crowd/sheet.ts');
+        const all = [];
+        const clipped = await bakeLooks([look], (p) => all.push(p));
+        const size = all.reduce((n, p) => n + p.colour.length, 0);
+        const bytes = new Uint8Array(size * 2);
+        let at = 0;
+        for (const p of all) {
+          bytes.set(p.colour, at);
+          bytes.set(p.mask, at + p.colour.length);
+          at += p.colour.length * 2;
+        }
         let s = '';
-        for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000));
-        return btoa(s);
-      },
-      [name, y, Math.min(info.h, y + BAND), info.w],
-    );
-    Buffer.from(b64, 'base64').copy(out, y * info.w * 4);
-  }
-  if (had && had.length === out.length) {
-    // --only: keep every cell that was not drawn this time.
-    for (let i = 0; i < out.length; i += 4) if (out[i + 3] === 0 && had[i + 3] !== 0) had.copy(out, i, i, i + 4);
-  }
-  fs.writeFileSync(file, out);
-}
+        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return { clipped, bytes: btoa(s), cells: all.map(({ look, frame, view, w, h, ox, oy, z }) => ({ look, frame, view, w, h, ox, oy, z })) };
+      }, look);
+      clipped.push(...r.clipped);
+      const bytes = Buffer.from(r.bytes, 'base64');
+      let at = 0;
+      for (const c of r.cells) {
+        const n = c.w * c.h * 4;
+        pictures.push({ ...c, colour: bytes.subarray(at, at + n), mask: bytes.subarray(at + n, at + 2 * n) });
+        at += 2 * n;
+      }
+    }
+  }),
+);
 await browser.close();
+console.log(`${pictures.length} pictures drawn in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+if (clipped.length) console.log(`WARNING: ${clipped.length} pictures do not fit their frame:\n  ${clipped.slice(0, 20).join('\n  ')}`);
 
-fs.mkdirSync(path.join(root, 'public/crowd'), { recursive: true });
-execFileSync(process.env.PYTHON ?? 'python3', [path.join(here, 'pack.py'), cache, path.join(root, 'public/crowd'), String(info.w), String(info.h)], { stdio: 'inherit' });
-if (!args.includes('--keep')) for (const n of ['colour.raw', 'mask.raw']) fs.rmSync(path.join(cache, n), { force: true });
+// Pack them on shelves, tallest first.
+const W = layout.w;
+const order = [...pictures].sort((a, b) => b.h - a.h || a.look - b.look || a.frame - b.frame || a.view - b.view);
+let x = GAP;
+let y = GAP;
+let shelf = 0;
+for (const p of order) {
+  if (x + p.w + GAP > W) {
+    x = GAP;
+    y += shelf + GAP;
+    shelf = 0;
+  }
+  p.x = x;
+  p.y = y;
+  x += p.w + GAP;
+  shelf = Math.max(shelf, p.h);
+}
+const H = (y + shelf + GAP + 7) & ~7;
+const sheets = { colour: Buffer.alloc(W * H * 4), mask: Buffer.alloc(W * H * 4) };
+const cells = new Array(layout.looks * layout.frames * layout.views * layout.numbers).fill(0);
+for (const p of pictures) {
+  for (const name of ['colour', 'mask']) for (let r = 0; r < p.h; r++) p[name].copy(sheets[name], ((p.y + r) * W + p.x) * 4, r * p.w * 4, (r + 1) * p.w * 4);
+  const i = ((p.look * layout.frames + p.frame) * layout.views + p.view) * layout.numbers;
+  [p.x, p.y, p.w, p.h, p.ox, p.oy, p.z].forEach((v, k) => (cells[i + k] = v));
+}
+for (const name of ['colour', 'mask']) fs.writeFileSync(path.join(cache, `${name}.raw`), sheets[name]);
+fs.writeFileSync(path.join(out, 'fans.json'), JSON.stringify({ w: W, h: H, cells }));
+console.log(`sheet ${W} x ${H}`);
+execFileSync(process.env.PYTHON ?? 'python3', [path.join(here, 'pack.py'), cache, out, String(W), String(H)], { stdio: 'inherit' });

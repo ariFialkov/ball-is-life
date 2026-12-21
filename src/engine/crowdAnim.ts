@@ -1,35 +1,27 @@
 /**
- * What every fan in the crowd is doing from one frame to the next.
+ * What every fan in the crowd is doing from one moment to the next.
  *
- * A fan is a picture, so it cannot be bent from one pose into another; what it can do is fade
- * from one picture into the next, and do it in its own time. Each fan is in one of three states
- * (resting in its seat, lively in its seat, on its feet) and this works out, every frame, which
- * two pictures it shows and how far it is from the first to the second:
- *   - in a lively or standing state it goes round that state's frames at its own pace, each frame
- *     held for a moment and then blended into the next;
- *   - when the crowd's mood crosses the fan's own threshold it waits a moment (everyone's wait is
- *     different, so a stand rises as a ripple, not as one), lets its loop reach a whole frame, and
- *     blends from that frame into the first of the new state's. Between its seat and its feet it
- *     goes by way of the getting-up frames, one blended into the next (backwards to sit down).
- * So a fan never shows more than two pictures at once, which is what the shader can draw.
+ * A fan is one of the pictures of it in crowdLayout.ts, and those are stops along two paths out of
+ * its resting pose: ready and lively (in its seat), rise and cheer (up on its feet). So a fan moves
+ * by going along a path, one stop after the next, and never leaves it: to clap it brings its hands
+ * up and then claps to and fro; to stop, it goes back the way it came; to get to its feet from
+ * clapping it puts its hands down first. It only ever shows one picture, and the next one is
+ * always the one beside it.
  *
- * The result is three numbers a fan (`anim`): the first picture's frame code, the second's, and
- * the blend. Frame codes count the seated frames (0 resting, then the lively ones), then the
- * standing ones (cheering, then getting up).
+ * Each fan has its own thresholds (how good a moment has to be), pace, and delay before it reacts,
+ * so a stand rises as a ripple, not as one. `frame` is the result: the picture each fan shows.
  */
-import { CROWD } from './crowdLayout.ts';
+import { CROWD, F_RISE } from './crowdLayout.ts';
 
 export const REST = 0;
 export const LIVELY = 1;
 export const STANDING = 2;
-type State = typeof REST | typeof LIVELY | typeof STANDING;
 
-/** The first frame code of a state, and how many frames it goes round. */
-const FIRST = [0, 1, CROWD.SIT_FRAMES];
-const COUNT = [1, CROWD.SIT_FRAMES - 1, CROWD.STAND_FRAMES];
-/** The first of the getting-up frames. */
-const RISE = CROWD.SIT_FRAMES + CROWD.STAND_FRAMES;
-const NONE = 255;
+/** By state: how far along its path the part it goes to and fro in starts, and ends. */
+const FROM = [0, CROWD.READY + 1, CROWD.RISE + 1];
+const TO = [0, CROWD.READY + CROWD.LIVELY, CROWD.RISE + CROWD.CHEER];
+/** The frame a place along each path is, less that place (the first stop, 0, is the resting pose on both). */
+const PATH = [0, 0, F_RISE - 1];
 
 const fract = (x: number) => x - Math.floor(x);
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -45,20 +37,23 @@ export interface FanTraits {
 
 export class FanStates {
   readonly count: number;
-  /** Per fan: first frame code, second frame code, how far from the first to the second (0..1). */
-  readonly anim: Float32Array;
-  private state: Uint8Array;
-  /** The state it is blending into (NONE when it is settled). */
-  private next: Uint8Array;
-  /** The state it has noticed it should be in, and how long until it acts on it. */
+  /** The picture each fan shows (a frame number, see crowdLayout.ts). */
+  readonly frame: Float32Array;
+  /** The path it is on (REST only while it is resting). */
+  private path: Uint8Array;
+  /** Where it is along the path. */
+  private at: Float32Array;
+  /** On its way: from where, to where, how far through and how long it takes (0: not on its way). */
+  private from: Float32Array;
+  private to: Float32Array;
+  private through: Float32Array;
+  private span: Float32Array;
+  /** What it will do once it is back at rest. */
+  private goal: Uint8Array;
+  /** What it has noticed it should be doing, and how long until it acts on it. */
   private pending: Uint8Array;
   private wait: Float32Array;
-  /** How far through the change it is, and how long the change takes. */
-  private change: Float32Array;
-  private span: Float32Array;
-  /** The frame it is changing from. */
-  private from: Uint8Array;
-  /** Where it is in its loop, 0..1. */
+  /** Where it is in its to and fro, 0..1. */
   private phase: Float32Array;
   private thrLively: Float32Array;
   private thrStand: Float32Array;
@@ -68,14 +63,16 @@ export class FanStates {
   constructor(private traits: FanTraits) {
     const n = traits.rnd.length;
     this.count = n;
-    this.anim = new Float32Array(n * 3);
-    this.state = new Uint8Array(n);
-    this.next = new Uint8Array(n).fill(NONE);
+    this.frame = new Float32Array(n);
+    this.path = new Uint8Array(n);
+    this.at = new Float32Array(n);
+    this.from = new Float32Array(n);
+    this.to = new Float32Array(n);
+    this.through = new Float32Array(n);
+    this.span = new Float32Array(n);
+    this.goal = new Uint8Array(n);
     this.pending = new Uint8Array(n);
     this.wait = new Float32Array(n);
-    this.change = new Float32Array(n);
-    this.span = new Float32Array(n);
-    this.from = new Uint8Array(n);
     this.phase = new Float32Array(n);
     this.thrLively = new Float32Array(n);
     this.thrStand = new Float32Array(n);
@@ -85,8 +82,7 @@ export class FanStates {
       // The more a moment means, the more of the crowd claps, then stands: each fan has its own level for both.
       this.thrLively[i] = traits.keen[i] ? 0.5 + 0.28 * r : 0.28 + 0.4 * r;
       this.thrStand[i] = 0.7 + 0.3 * fract(r * 57.31 + 0.137);
-      // Loops a second.
-      this.pace[i] = 1.15 + 0.6 * fract(r * 191.7 + 0.61);
+      this.pace[i] = 0.85 + 0.3 * fract(r * 191.7 + 0.61);
     }
   }
 
@@ -99,107 +95,90 @@ export class FanStates {
     return this.seed / 4294967296;
   }
 
-  /** The state a fan settles in at this mood (it holds on to a livelier state a little longer than it took to get there). */
-  private wanted(i: number, mood: number): State {
-    const s = this.state[i];
+  /** What a fan does at this mood (it holds on to a livelier state a little longer than it took to get there). */
+  private wanted(i: number, mood: number): number {
+    const s = this.goal[i];
     if (mood >= this.thrStand[i] - (s === STANDING ? 0.07 : 0)) return STANDING;
     if (mood >= this.thrLively[i] - (s !== REST ? 0.05 : 0)) return LIVELY;
     return REST;
   }
 
-  /** How many fans are in each state (a fan part way through a change counts as where it is going). */
+  /** How many fans are resting, lively and on their feet (one on its way counts as where it is going). */
   census(): [number, number, number] {
     const c: [number, number, number] = [0, 0, 0];
-    for (let i = 0; i < this.count; i++) c[this.next[i] === NONE ? this.state[i] : this.next[i]]++;
+    for (let i = 0; i < this.count; i++) c[this.goal[i]]++;
     return c;
   }
 
-  /** Moves every fan on by `dt` seconds. Returns whether any picture changed. */
+  /** Sets a fan off along its path. */
+  private go(i: number, to: number, seconds: number) {
+    this.from[i] = this.at[i];
+    this.to[i] = to;
+    this.through[i] = 0;
+    this.span[i] = seconds;
+  }
+
+  /** From rest, out along the path to what it wants to do. */
+  private setOff(i: number) {
+    const s = this.goal[i];
+    this.path[i] = s;
+    if (s !== REST) this.go(i, FROM[s], s === STANDING ? 0.55 + this.random() * 0.2 : 0.26 + this.random() * 0.1);
+  }
+
+  /** Moves every fan on by `dt` seconds. Returns whether any of them shows another picture. */
   step(dt: number, moodHome: number, moodAway: number): boolean {
-    const a = this.anim;
     let changed = false;
     for (let i = 0; i < this.count; i++) {
-      const o = i * 3;
-      const a0 = a[o];
-      const a1 = a[o + 1];
-      const a2 = a[o + 2];
-      const mood = this.traits.side[i] ? moodAway : moodHome;
-      if (this.next[i] !== NONE) {
-        // Part way from one state to another.
-        this.change[i] += dt / this.span[i];
-        if (this.change[i] >= 1) {
-          this.state[i] = this.next[i];
-          this.next[i] = NONE;
-          this.pending[i] = this.state[i];
+      if (this.span[i] > 0) {
+        // On its way: it eases off and eases in.
+        this.through[i] = Math.min(1, this.through[i] + dt / this.span[i]);
+        this.at[i] = this.from[i] + (this.to[i] - this.from[i]) * smooth(this.through[i]);
+        if (this.through[i] >= 1) {
+          this.at[i] = this.to[i];
+          this.span[i] = 0;
           this.phase[i] = 0;
-          a[o] = a[o + 1] = FIRST[this.state[i]];
-          a[o + 2] = 0;
-        } else {
-          const to = FIRST[this.next[i]];
-          const up = this.next[i] === STANDING;
-          if (!up && this.state[i] !== STANDING) {
-            a[o] = this.from[i];
-            a[o + 1] = to;
-            a[o + 2] = smooth(this.change[i]);
-          } else {
-            // By way of the getting-up frames: eased over the whole change, even from one frame to the next.
-            const steps = CROWD.RISE_FRAMES + 1;
-            const g = Math.min(steps - 1e-4, smooth(this.change[i]) * steps);
-            const k = Math.floor(g);
-            const at = (n: number) => (n === 0 ? this.from[i] : n === steps ? to : up ? RISE + n - 1 : RISE + CROWD.RISE_FRAMES - n);
-            a[o] = at(k);
-            a[o + 1] = at(k + 1);
-            a[o + 2] = g - k;
-          }
+          this.pending[i] = this.goal[i];
+          if (this.at[i] === 0) this.setOff(i);
         }
       } else {
-        const s = this.state[i] as State;
-        const want = this.wanted(i, mood);
+        const s = this.path[i];
+        const want = this.wanted(i, this.traits.side[i] ? moodAway : moodHome);
         if (want !== s) {
           if (this.pending[i] !== want) {
-            // It has just noticed: getting up is quick, settling back down takes its time.
+            // It has just noticed: getting going is quick, settling back down takes its time.
             this.pending[i] = want;
-            this.wait[i] = want > s ? this.random() * (want === STANDING ? 0.45 : 0.5) : 0.25 + this.random() * 1.1;
+            this.wait[i] = want > s ? this.random() * 0.5 : 0.25 + this.random() * 1.1;
           }
           this.wait[i] -= dt;
         } else this.pending[i] = s;
-        const go = this.pending[i] !== s && this.wait[i] <= 0;
-        let frame = FIRST[s];
-        let onFrame = true;
-        if (s !== REST) {
-          const n = COUNT[s];
-          const before = Math.floor(this.phase[i] * n);
-          this.phase[i] += dt * this.pace[i];
-          const f = this.phase[i] * n;
-          const k = Math.floor(f);
-          this.phase[i] = fract(this.phase[i]);
-          frame = FIRST[s] + (k % n);
-          // (It leaves its loop only on a whole frame, so there are never three pictures to mix.)
-          onFrame = k !== before;
-          if (!(go && onFrame)) {
-            a[o] = frame;
-            a[o + 1] = FIRST[s] + ((k + 1) % n);
-            // Each frame is held, then blended into the next.
-            const t = (f - k - 0.3) / 0.7;
-            a[o + 2] = t <= 0 ? 0 : smooth(t);
+        if (want !== s && this.wait[i] <= 0) {
+          this.goal[i] = want;
+          if (s === REST) this.setOff(i);
+          else {
+            // Back the way it came: a clapper on its way up only drops its hands, a stander sits down.
+            const all = this.at[i] / FROM[s];
+            this.go(i, 0, s === STANDING ? (0.6 + this.random() * 0.25) * Math.sqrt(all) : (want === STANDING ? 0.2 : 0.32) * Math.sqrt(all));
           }
-        } else if (!go) {
-          a[o] = a[o + 1] = REST;
-          a[o + 2] = 0;
-        }
-        if (go && onFrame) {
-          const to = this.wanted(i, mood);
-          this.next[i] = to;
-          this.from[i] = frame;
-          this.change[i] = 0;
-          const feet = s === STANDING || to === STANDING;
-          this.span[i] = !feet ? 0.3 : to === STANDING ? 0.5 + this.random() * 0.2 : 0.7 + this.random() * 0.3;
-          a[o] = a[o + 1] = frame;
-          a[o + 2] = 0;
+        } else if (s !== REST) {
+          // To and fro, slowing at each end as arms do.
+          this.phase[i] = fract(this.phase[i] + dt * this.pace[i] * (s === STANDING ? 1.25 : this.traits.keen[i] ? 1.15 : 1.75));
+          this.at[i] = FROM[s] + (TO[s] - FROM[s]) * (0.5 - 0.5 * Math.cos(this.phase[i] * Math.PI * 2));
         }
       }
-      if (a[o] !== a0 || a[o + 1] !== a1 || a[o + 2] !== a2) changed = true;
+      const stop = Math.round(this.at[i]);
+      const f = stop === 0 ? 0 : stop + PATH[this.path[i]];
+      if (f !== this.frame[i]) {
+        this.frame[i] = f;
+        changed = true;
+      }
     }
     return changed;
   }
+}
+
+/** The frames beside a frame on its path: what a fan showing it may show next. */
+export function besideFrame(f: number): number[] {
+  if (f === 0) return [1, F_RISE];
+  const last = f < F_RISE ? F_RISE - 1 : F_RISE + CROWD.RISE + CROWD.CHEER - 1;
+  return [f === F_RISE ? 0 : f - 1, ...(f < last ? [f + 1] : [])];
 }

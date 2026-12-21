@@ -1,139 +1,147 @@
 /**
- * Draws the crowd's sprite sheets in the page (bake.mjs drives it): every fan (looks.ts), in each
- * of its frames, from every side, into the cells crowdLayout.ts lays out.
+ * Draws the crowd's pictures in the page (bake.mjs drives it, a few looks to a page): a fan
+ * (looks.ts) in every one of its poses, from every side, each trimmed to the fan.
  *
- * Each cell is drawn large (SS times its size, on top of the canvas's own antialiasing) and
+ * Each picture is drawn large (SS times its size, on top of the canvas's own antialiasing) and
  * averaged down, twice: once lit, once as the mask (red: the top the game tints, green: its
- * lettering and trim). What comes back is two sheets of raw pixels, colour times coverage with the
- * coverage in alpha; pack.py turns them into the files the game loads.
+ * lettering and trim). What comes back is raw pixels, colour times coverage with the coverage in
+ * alpha; bake.mjs packs them on a sheet and pack.py turns that into the files the game loads.
  */
 import * as THREE from 'three';
-import { CROWD, CROWD_M_PER_PX, CROWD_UP_FRAMES, crowdCell } from '../../src/engine/crowdLayout.ts';
+import { CROWD, CROWD_FRAMES, CROWD_VIEWS, F_CHEER, F_LIVELY, F_READY, F_RISE, viewAngle } from '../../src/engine/crowdLayout.ts';
 import { preloadPlayerModels } from '../../src/engine/models/playerModels.ts';
-import { buildFan, fanLights, setPass } from './fan.ts';
+import { buildFan, fanLights, setPass, type Fan } from './fan.ts';
 import { FAN_LOOKS } from './looks.ts';
-import { CHEERS, EXCITED, RISE, type Pose } from './poses.ts';
+import { CHEERS, EXCITED, RISE } from './poses.ts';
 
-const SS = 4;
+const SS = 2;
+/** The picture before it is trimmed, pixels, and where the floor under the fan is in it. */
+const BW = 176;
+const BH = 200;
+const FLOOR = 28;
 
-export interface Sheets {
+export interface Picture {
+  look: number;
+  frame: number;
+  view: number;
   w: number;
   h: number;
+  /** Its bottom left corner, pixels from the floor under the fan. */
+  ox: number;
+  oy: number;
+  /** How far that spot is in front of the middle of the seat, millimetres. */
+  z: number;
   colour: Uint8ClampedArray;
   mask: Uint8ClampedArray;
-  /** Cells whose picture touches an edge (the fan does not fit). */
-  clipped: string[];
 }
 
-export async function bakeSheets(progress?: (done: number, of: number) => void, only?: number[]): Promise<Sheets> {
+/** Puts a fan in one of its frames. */
+export function poseFrame(fan: Fan, frame: number) {
+  const { look } = fan;
+  const lively = EXCITED[look.seated];
+  const cheer = CHEERS[look.cheer];
+  if (!lively || !cheer) throw new Error(`crowd: ${look.name}: no "${look.seated}" or no "${look.cheer}"`);
+  if (frame < F_READY) fan.pose(look.idle);
+  else if (frame < F_LIVELY) fan.between([{ at: 0, pose: look.idle }, { at: 1, pose: firstOf(lively) }], (frame - F_READY + 1) / (CROWD.READY + 1));
+  else if (frame < F_RISE) fan.pose(lively((frame - F_LIVELY) / (CROWD.LIVELY - 1)));
+  else if (frame < F_CHEER) fan.between([{ at: 0, pose: look.idle }, ...RISE, { at: 1, pose: firstOf(cheer) }], (frame - F_RISE + 1) / (CROWD.RISE + 1));
+  else fan.pose(cheer((frame - F_CHEER) / (CROWD.CHEER - 1)));
+}
+/** (The same object every time, so a fan works the pose out once.) */
+const firsts = new Map<unknown, ReturnType<(typeof CHEERS)[string]>>();
+function firstOf(s: (typeof CHEERS)[string]) {
+  if (!firsts.has(s)) firsts.set(s, s(0));
+  return firsts.get(s)!;
+}
+
+export async function bakeLooks(looks: number[], put: (p: Picture) => void): Promise<string[]> {
   if (FAN_LOOKS.length !== CROWD.LOOKS) throw new Error(`crowd: ${FAN_LOOKS.length} looks, the layout has ${CROWD.LOOKS}`);
   if (!(await preloadPlayerModels(false))) throw new Error('crowd: the player models did not load');
-  const canvas = document.createElement('canvas');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.setClearColor(0x000000, 0);
+  renderer.setSize(BW * SS, BH * SS, false);
   const gl = renderer.getContext();
   const scene = new THREE.Scene();
   scene.add(fanLights());
-
-  const W = CROWD.SHEET_W;
-  const H = CROWD.SHEET_H;
-  const sheets: Sheets = { w: W, h: H, colour: new Uint8ClampedArray(W * H * 4), mask: new Uint8ClampedArray(W * H * 4), clipped: [] };
   const el = (CROWD.ELEVATION * Math.PI) / 180;
-  const cam = new THREE.OrthographicCamera();
-  const pivot = new THREE.Vector3();
+  const m = 1 / CROWD.PX_PER_M;
+  const cam = new THREE.OrthographicCamera((-BW / 2) * m, (BW / 2) * m, (BH - FLOOR) * m, -FLOOR * m, 0.1, 30);
+  const px = new Uint8Array(BW * SS * BH * SS * 4);
+  const clipped: string[] = [];
 
-  /** Draws the scene into one cell of a sheet. */
-  const shoot = (into: Uint8ClampedArray, cell: { x: number; y: number; w: number; h: number }): boolean => {
-    const cw = cell.w * SS;
-    const ch = cell.h * SS;
+  /** Draws the scene and averages it down, top row first. */
+  const shoot = (): Uint8ClampedArray => {
     renderer.render(scene, cam);
-    const px = new Uint8Array(cw * ch * 4);
-    gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    let edge = false;
-    for (let y = 0; y < cell.h; y++) {
-      for (let x = 0; x < cell.w; x++) {
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let a = 0;
-        for (let j = 0; j < SS; j++) {
-          // (readPixels starts at the bottom row.)
-          const row = (ch - 1 - (y * SS + j)) * cw;
-          for (let i = 0; i < SS; i++) {
-            const o = (row + x * SS + i) * 4;
-            r += px[o];
-            g += px[o + 1];
-            b += px[o + 2];
-            a += px[o + 3];
-          }
-        }
-        const n = SS * SS;
-        const o = ((cell.y + y) * W + cell.x + x) * 4;
-        into[o] = r / n;
-        into[o + 1] = g / n;
-        into[o + 2] = b / n;
-        into[o + 3] = a / n;
-        if (a / n > 10 && (x === 0 || y === 0 || x === cell.w - 1 || y === cell.h - 1)) edge = true;
+    gl.readPixels(0, 0, BW * SS, BH * SS, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const sum = new Uint32Array(BW * BH * 4);
+    for (let y = 0; y < BH * SS; y++) {
+      const to = (BH - 1 - Math.floor(y / SS)) * BW;
+      for (let x = 0; x < BW * SS; x++) {
+        const o = (y * BW * SS + x) * 4;
+        if (!px[o + 3]) continue;
+        const d = (to + ((x / SS) | 0)) * 4;
+        sum[d] += px[o];
+        sum[d + 1] += px[o + 1];
+        sum[d + 2] += px[o + 2];
+        sum[d + 3] += px[o + 3];
       }
     }
-    return edge;
+    const out = new Uint8ClampedArray(BW * BH * 4);
+    for (let i = 0; i < out.length; i++) out[i] = sum[i] / (SS * SS);
+    return out;
   };
 
-  const looks = only ?? FAN_LOOKS.map((_, i) => i);
-  if (RISE.length !== CROWD.RISE_FRAMES) throw new Error(`crowd: ${RISE.length} getting-up frames, the layout has ${CROWD.RISE_FRAMES}`);
-  const total = looks.length * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + CROWD_UP_FRAMES * CROWD.STAND_YAWS);
-  let done = 0;
   for (const li of looks) {
     const look = FAN_LOOKS[li];
+    if ((look.seated === 'pump') !== (CROWD.KEEN_LOOKS as readonly number[]).includes(li)) throw new Error(`crowd: ${look.name} (look ${li}) ${look.seated}s in its seat, but CROWD.KEEN_LOOKS says otherwise`);
     const fan = buildFan(look);
     scene.add(fan.root);
-    const cheer = CHEERS[look.cheer];
-    if (!cheer || cheer.length !== CROWD.STAND_FRAMES) throw new Error(`crowd: ${look.name} cheers "${look.cheer}", which is not a cheer of ${CROWD.STAND_FRAMES} frames`);
-    const excited = EXCITED[look.seated];
-    if (!excited || excited.length !== CROWD.SIT_FRAMES - 1) throw new Error(`crowd: ${look.name}: the seated frames are the resting pose and ${CROWD.SIT_FRAMES - 1} of "${look.seated}"`);
-    if ((look.seated === 'pump') !== (CROWD.KEEN_LOOKS as readonly number[]).includes(li)) throw new Error(`crowd: ${look.name} (look ${li}) ${look.seated}s in its seat, but CROWD.KEEN_LOOKS says otherwise`);
-    const frames: { pose: string | Pose; name: string; standing: boolean; frame: number }[] = [
-      { pose: look.idle, name: look.idle, standing: false, frame: 0 },
-      ...excited.map((c, i) => ({ pose: c, name: `${look.seated} ${i}`, standing: false, frame: 1 + i })),
-      ...cheer.map((c, i) => ({ pose: c, name: `${look.cheer} ${i}`, standing: true, frame: i })),
-      ...RISE.map((c, i) => ({ pose: c, name: `rise ${i}`, standing: true, frame: CROWD.STAND_FRAMES + i })),
-    ];
-    for (const f of frames) {
-      fan.pose(f.pose);
-      const yaws = f.standing ? CROWD.STAND_YAWS : CROWD.SIT_YAWS;
-      pivot.set(0, 0, f.standing ? CROWD.STAND_PIVOT_Z : CROWD.PIVOT_Z);
-      const hpx = f.standing ? CROWD.STAND_H : CROWD.SIT_H;
-      const wpx = f.standing ? CROWD.STAND_W : CROWD.CELL_W;
-      renderer.setSize(wpx * SS, hpx * SS, false);
-      cam.left = (-wpx * CROWD_M_PER_PX) / 2;
-      cam.right = (wpx * CROWD_M_PER_PX) / 2;
-      cam.bottom = -CROWD.FLOOR;
-      cam.top = hpx * CROWD_M_PER_PX - CROWD.FLOOR;
-      cam.near = 0.1;
-      cam.far = 30;
-      cam.updateProjectionMatrix();
-      for (let y = 0; y < yaws; y++) {
-        // Side y: the camera stands that far round from straight in front of the fan, toward its +x.
-        const a = (y / yaws) * Math.PI * 2;
-        cam.position.set(pivot.x + Math.sin(a) * Math.cos(el) * 10, pivot.y + Math.sin(el) * 10, pivot.z + Math.cos(a) * Math.cos(el) * 10);
+    for (let frame = 0; frame < CROWD_FRAMES; frame++) {
+      poseFrame(fan, frame);
+      const z = Math.round(fan.forward() * 1000);
+      const pivot = new THREE.Vector3(0, 0, z / 1000);
+      for (let view = 0; view < CROWD_VIEWS; view++) {
+        const a = (viewAngle(view) * Math.PI) / 180;
+        cam.position.set(Math.sin(a) * Math.cos(el) * 10, Math.sin(el) * 10, pivot.z + Math.cos(a) * Math.cos(el) * 10);
         cam.lookAt(pivot);
-        const cell = crowdCell(li, f.standing, f.frame, y);
         setPass('colour');
-        if (shoot(sheets.colour, cell)) sheets.clipped.push(`${look.name} ${f.name} side ${y}`);
+        const colour = shoot();
         setPass('mask');
-        shoot(sheets.mask, cell);
-        done++;
+        const mask = shoot();
+        // Trim it to the fan, a pixel to spare, on even pixels (so the half-size sheet lines up).
+        let [x0, x1, y0, y1] = [BW, -1, BH, -1];
+        for (let y = 0; y < BH; y++) {
+          for (let x = 0; x < BW; x++) {
+            if (colour[(y * BW + x) * 4 + 3] < 6) continue;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+          }
+        }
+        if (x0 === 0 || y0 === 0 || x1 === BW - 1 || y1 === BH - 1) clipped.push(`${look.name} frame ${frame} view ${view}`);
+        x0 = Math.max(0, x0 - 1) & ~1;
+        y0 = Math.max(0, y0 - 1) & ~1;
+        x1 = Math.min(BW, (x1 + 3) & ~1);
+        y1 = Math.min(BH, (y1 + 3) & ~1);
+        const [w, h] = [x1 - x0, y1 - y0];
+        const cut = (from: Uint8ClampedArray) => {
+          const out = new Uint8ClampedArray(w * h * 4);
+          for (let y = 0; y < h; y++) out.set(from.subarray(((y0 + y) * BW + x0) * 4, ((y0 + y) * BW + x1) * 4), y * w * 4);
+          return out;
+        };
+        put({ look: li, frame, view, w, h, ox: x0 - BW / 2, oy: BH - FLOOR - y1, z, colour: cut(colour), mask: cut(mask) });
       }
-      progress?.(done, total);
-      // Let the page breathe (and the driver read the progress).
-      await new Promise((r) => setTimeout(r, 0));
     }
     scene.remove(fan.root);
     fan.dispose();
+    // Let the page breathe (and the driver read the progress).
+    console.log(`crowd: ${look.name} done`);
+    await new Promise((r) => setTimeout(r, 0));
   }
   setPass('colour');
   renderer.dispose();
-  return sheets;
+  return clipped;
 }
