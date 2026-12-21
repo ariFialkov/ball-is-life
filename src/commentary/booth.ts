@@ -3,11 +3,12 @@
  *
  * Walt (play-by-play) follows the ball: who brings it up, where each pass goes, who is sizing up
  * his man or driving, the shot as it leaves the hands and what became of it. Juice (colour) jumps
- * in on the big plays, hollering over the call, and riffs in dead time. Walt rarely answers him.
+ * in on the big plays the moment Walt's call ends, and riffs in dead time. Walt rarely answers him.
  *
- * The two talk the way a booth does rather than taking strict turns: a reaction starts under the
- * end of the call, a holler goes straight over it, and when the play needs calling whoever is
- * mid-thought trails off instead of being chopped. Calls only use what has already happened on
+ * They take turns: neither ever starts while the other is talking, and neither cuts the other
+ * off. Each waits for the other to finish and leaves a short beat (TURN_GAP); a call that has gone
+ * stale by then is let go rather than said over him. The only line that gives way is Walt's own
+ * small talk, which he trails off when the play needs calling. Calls only use what has already happened on
  * the floor: a shot is called as it leaves the hands ("for three...") and its result only when it
  * lands, so the booth never gives away how a play will turn out.
  *
@@ -97,6 +98,9 @@ interface Who {
   PTS?: number;
 }
 
+/** The beat between one man finishing and the other starting (s). */
+const TURN_GAP = 0.12;
+
 interface Utter {
   speaker: Speaker;
   keys: string[];
@@ -106,10 +110,8 @@ interface Utter {
   /** Booth time it was queued and how long it stays worth starting. */
   at: number;
   ttl: number;
-  /** May start this long before the other voice finishes (negative: leave a beat after it). */
+  /** Negative: leave this much more than the usual beat after the other voice finishes. (Never starts before it does: see TURN_GAP.) */
   overlap: number;
-  /** A holler: goes straight over whoever is talking. */
-  over?: boolean;
   /** Small talk, which gives way to the action. */
   chat?: boolean;
   /** Not before this line has started (a reaction to it, the next line of an exchange)... */
@@ -130,7 +132,6 @@ interface Opt {
   prio: number;
   ttl: number;
   overlap?: number;
-  over?: boolean;
   chat?: boolean;
   after?: Utter | null;
   afterDelay?: number;
@@ -280,7 +281,7 @@ export class Booth {
           } else if (e.kind === 'screen' && a && m.holder && m.holder.team === a.team && this.waltFree() && Math.random() < 0.45) this.line('pbp', 'screen', { P: a }, { prio: 1, ttl: 0.7 });
           else if (e.kind === 'pumpfake' && a && Math.random() < 0.4) {
             const u = this.line('pbp', 'pumpFake', { P: a }, { prio: 1, ttl: 1 });
-            if (Math.random() < 0.35) this.line('hype', 'pumpFake', {}, { prio: 1, ttl: 1.6, overlap: 0.2, after: u });
+            if (Math.random() < 0.35) this.line('hype', 'pumpFake', {}, { prio: 1, ttl: 2.6, overlap: 0.2, after: u });
           }
           break;
         case 'score':
@@ -306,7 +307,7 @@ export class Booth {
           const offensive = this.lastShotTeam === a.team;
           if (offensive && Math.random() < 0.75) {
             const u = this.line('pbp', 'offRebound', { P: a, T: a.team }, { prio: 1, ttl: 1.5 });
-            if (Math.random() < 0.15) this.line('hype', 'offRebound', {}, { prio: 1, ttl: 2, overlap: 0.15, after: u });
+            if (Math.random() < 0.15) this.line('hype', 'offRebound', {}, { prio: 1, ttl: 3, overlap: 0.15, after: u });
           } else if (!offensive && Math.random() < 0.65) this.line('pbp', 'rebound', { P: a, T: a.team }, { prio: 1, ttl: 1.3 });
           this.lastShotTeam = -1;
           break;
@@ -382,7 +383,7 @@ export class Booth {
     if (u && where && u.keys.length > 1) this.lastZone = where;
     if (u && open && Math.random() < 0.5) {
       const w = this.line('pbp', 'open', {}, { prio: 1, ttl: 1.2 });
-      if (w && Math.random() < 0.25) this.line('hype', 'open', {}, { prio: 1, ttl: 1.5, overlap: 0.15, after: w });
+      if (w && Math.random() < 0.25) this.line('hype', 'open', {}, { prio: 1, ttl: 2.5, overlap: 0.15, after: w });
     }
   }
 
@@ -546,13 +547,19 @@ export class Booth {
     const midLine = this.playing.some((p) => p.u.speaker === 'pbp' && p.end - now > 0.2);
     const o: Opt = { prio: big ? 3 : 2, ttl: big ? 2.5 : 1.4 };
     const call = this.line('pbp', cat, who, o) ?? (cat !== hypeCat ? this.line('pbp', hypeCat, who, o) : null);
+    void midLine;
     if (hype) {
-      if (big && Math.random() < 0.55) {
-        // He cannot wait for Walt to finish: straight over the top, a beat into the call.
+      // Mostly about the play; now and then, whatever comes into his head. (On the biggest plays
+      // he sometimes just hollers: a short one, straight after the call.)
+      if (big && Math.random() < 0.35) {
         const yell = this.pickLine('hype', INTERRUPTS, {});
-        if (yell) this.enqueue('hype', yell, { prio: 3, ttl: 1.2, over: true, after: call && !midLine ? call : null, afterDelay: 0.25 });
+        if (yell) {
+          this.enqueue('hype', yell, { prio: 3, ttl: 4, after: call });
+          this.lastHype = this.t;
+          if (after && Math.random() < 0.3) this.chatSoon(after);
+          return;
+        }
       }
-      // Mostly about the play; now and then, whatever comes into his head.
       this.line('hype', ex >= 2 && Math.random() < 0.25 ? 'wild' : hypeCat, who, { prio: big ? 3 : 2, ttl: 4, overlap: big ? 0.25 : 0.12, after: call });
       this.lastHype = this.t;
     }
@@ -644,7 +651,7 @@ export class Booth {
     if (live && h && m.shotClock < 5 && m.shotClock > 3.5 && !this.lowClockSaid && m.clock > 6) {
       this.lowClockSaid = true;
       const u = Math.random() < 0.6 ? this.line('pbp', 'shotClockLow', {}, { prio: 1, ttl: 1 }) : null;
-      if (Math.random() < 0.15) this.line('hype', 'shotClockLow', {}, { prio: 1, ttl: 1.5, overlap: 0.2, after: u });
+      if (Math.random() < 0.15) this.line('hype', 'shotClockLow', {}, { prio: 1, ttl: 2.5, overlap: 0.2, after: u });
     }
     if (m.shotClock > 6) this.lowClockSaid = false;
     // Crunch time, once.
@@ -772,7 +779,7 @@ export class Booth {
   }
 
   private enqueue(s: Speaker, pick: { text: string; keys: string[] }, o: Opt): Utter {
-    const u: Utter = { speaker: s, keys: pick.keys, text: pick.text, prio: o.prio, at: this.t, ttl: o.ttl, overlap: o.overlap ?? 0.1, over: o.over, chat: o.chat, after: o.after ?? undefined, afterDelay: o.afterDelay };
+    const u: Utter = { speaker: s, keys: pick.keys, text: pick.text, prio: o.prio, at: this.t, ttl: o.ttl, overlap: o.overlap ?? 0, chat: o.chat, after: o.after ?? undefined, afterDelay: o.afterDelay };
     // Higher priority goes first; same priority keeps its order.
     let i = this.queue.findIndex((q) => q.prio < u.prio);
     if (i < 0) i = this.queue.length;
@@ -812,9 +819,11 @@ export class Booth {
       else if (u.chat && u.after?.endAt !== undefined && now > u.after.endAt + 1.6) u.dropped = true;
     }
     this.queue = this.queue.filter((u) => !u.dropped);
-    // The first line that can start does (each voice keeps its own order).
+    // The first line that can start does (each voice keeps its own order); when both men have one
+    // ready, the more important goes first (the call before the colour).
     const blocked = new Set<Speaker>();
-    for (const u of this.queue) {
+    const order = [...this.queue].sort((x, y) => y.prio - x.prio);
+    for (const u of order) {
       if (blocked.has(u.speaker)) continue;
       if (!u.buffers) this.prefetch();
       if (!u.buffers || !this.canStart(u, now)) {
@@ -844,16 +853,10 @@ export class Booth {
     }
     // A breath between his own lines.
     if (now < this.lastEnd[u.speaker] + (u.chat ? 0.2 : 0.09)) return false;
-    if (u.over) return true;
+    // Never over the other man: he finishes, a beat, then this one starts.
     const o: Speaker = u.speaker === 'pbp' ? 'hype' : 'pbp';
-    const other = this.playing.find((p) => p.u.speaker === o);
-    if (other && u.speaker === 'pbp' && u.prio >= 2 && u.prio >= other.u.prio && !other.u.over && other.end - now > 0.8) {
-      // The play has the right of way: Juice trails off as Walt starts the call.
-      if (!other.fading) this.fade(other, 0.3, now);
-      u.holdUntil = now + 0.14;
-      return false;
-    }
-    return now >= this.lastEnd[o] - u.overlap;
+    if (this.playing.some((p) => p.u.speaker === o && p.end > now)) return false;
+    return now >= this.lastEnd[o] + TURN_GAP + Math.max(0, -u.overlap);
   }
 
   private start(u: Utter, bus: NonNullable<ReturnType<typeof audio.voiceBus>>, now: number) {
@@ -889,7 +892,7 @@ export class Booth {
       const k = u.keys[i];
       at = end + (k.includes('|lead|') ? 0 : k.includes('|name|') ? (k.endsWith('|c') ? 0.02 : k.endsWith('|n') || k.endsWith('|x') ? 0.1 : 0.06) : 0.04);
     });
-    const over = this.playing.some((p) => p.u.speaker !== u.speaker && p.end - now > 0.15);
+    const over = this.playing.some((p) => p.u.speaker !== u.speaker && p.end > now + 0.02);
     this.playing.push({ u, gain, srcs, end });
     u.endAt = end;
     this.lastEnd[u.speaker] = end;

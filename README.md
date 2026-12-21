@@ -63,12 +63,13 @@ series and to rosters that keep getting updated.
     full of innuendo ("Thunders it down!" "He just balls on faced him!" "That rim is going to
     need a cigarette!"), or whatever comes into his head ("I spilled my beer, and I do not even
     care!"). On the big plays (dunks, alley-oops, deep threes, blocks, broken ankles, clutch
-    shots) he hollers straight over Walt's call and has his say as Walt finishes. Now and then he
+    shots) he hollers the moment Walt's call ends, or has his say about it. Now and then he
     beats Walt to it: "For threeee!" as a shot goes up, or the shooter's name and "Hits it!"
     before Walt can say it went in.
-  - The two overlap the way a booth does instead of taking strict turns: a reaction starts under
-    the tail of the call, and when the play needs calling whoever is mid-thought trails off rather
-    than being chopped.
+  - They take turns and never talk over each other: each waits for the other to finish and leaves
+    a short beat, and neither cuts the other off. When both have something ready, the call of the
+    play goes first; a line that has gone stale by the time it could be said is let go. The only
+    line that gives way is Walt's own small talk, which he trails off when the play needs calling.
   - In dead time Walt talks basketball and Juice runs with it. Walt does not answer him back,
     except to sign off an opener ("I am fired up, Walt!" "As am I, Juice.") and on the odd night
     Juice gets a rise out of him (once a game at the very most).
