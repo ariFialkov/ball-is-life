@@ -47,7 +47,9 @@ KBPS = 48
 DELIVERY = {
     # Walt: into it as soon as the ball is live. Pushed this far the model sometimes sends the
     # voice up out of its low register, so those takes are thrown out (PITCH_CEILING).
-    'pbp': {'calm': (0.5, 0.5), 'up': (1.1, 0.33), 'big': (1.25, 0.3), 'max': (1.35, 0.3)},
+    # (His small talk is read with some life in it too: read flat, it is the flattest thing in the
+    # booth, and sounds like a machine.)
+    'pbp': {'calm': (0.72, 0.42), 'up': (1.1, 0.33), 'big': (1.25, 0.3), 'max': (1.35, 0.3)},
     # Juice: hollering, and at the top of it close to losing control of his voice.
     'hype': {'calm': (0.7, 0.45), 'up': (1.1, 0.35), 'big': (1.5, 0.28), 'max': (1.8, 0.24)},
 }
@@ -58,6 +60,25 @@ SHORT_DELIVERY = {'pbp': {'up': (0.85, 0.4), 'big': (0.95, 0.37), 'max': (1.0, 0
 # whose pitch (median, Hz) is above this has gone up into a shriek or a squeak, and is recorded
 # again (the later tries with less pushed into it).
 PITCH_CEILING = {'pbp': {'up': 200, 'big': 220, 'max': 250}, 'hype': {'up': 260, 'big': 300, 'max': 340}}
+# Walt's lines are put together from pieces (a name, the rest of the sentence, a number), each from
+# its own recording. Left alone, one piece comes out at 100 Hz and the next at 180: joined, his
+# voice jumps half an octave mid-sentence, which is what makes a stitched call sound like a machine.
+# So every piece of his has to sit in a band (median pitch, Hz) for its delivery; a take outside it
+# is recorded again. The pieces are also recorded in the context they are heard in (see `head` and
+# `tail` in export.ts), so a continuation starts where a sentence carries on, not where one starts.
+PITCH_BAND = {'pbp': {'calm': (86, 120), 'up': (100, 146), 'big': (112, 168), 'max': (122, 190)}}
+
+
+def band_for(c):
+    """The pitch band (Hz) a clip's take has to sit in, or None. A piece that ends a sentence after
+    its lead-in ("to Okafor.") or carries one on after a name sits lower than one that opens it: a
+    voice comes down through a sentence."""
+    b = PITCH_BAND.get(c['speaker'], {}).get(c['level'])
+    if not b:
+        return None
+    head = c.get('head') or ''
+    k = (0.84, 0.88) if head and not head.endswith(',') else (0.92, 0.95) if head else (1, 1)
+    return (b[0] * k[0], b[1] * k[1])
 EASED = {'pbp': [(1.0, 0.35), (0.85, 0.4)], 'hype': [(1.5, 0.28), (1.25, 0.32)]}
 
 
@@ -85,7 +106,7 @@ def voice_id(s):
 
 
 def take_path(c):
-    h = hashlib.sha1(json.dumps([VERSION, voice_id(c['speaker']), c['speaker'], c['level'], c['text'], delivery(c)] + ([c['tail']] if c.get('tail') else [])).encode()).hexdigest()[:16]
+    h = hashlib.sha1(json.dumps([VERSION, voice_id(c['speaker']), c['speaker'], c['level'], c['text'], delivery(c)] + ([c['tail']] if c.get('tail') else []) + (['head', c['head']] if c.get('head') else [])).encode()).hexdigest()[:16]
     return os.path.join(TAKES, h)
 
 
@@ -232,9 +253,9 @@ def batches(todo, rnd):
     rng = random.Random(rnd)
     groups = {}
     for c in todo:
-        groups.setdefault((c['speaker'], c['level'], kind(c)), []).append(c)
+        groups.setdefault((c['speaker'], c['level'], kind(c), bool(c.get('head')), bool(c.get('tail'))), []).append(c)
     out = []
-    for (s, lv, k), items in sorted(groups.items()):
+    for (s, lv, k, _h, _t), items in sorted(groups.items()):
         rng.shuffle(items)
         if rnd >= 2:  # last resort: one at a time
             size, budget = 1, 999
@@ -246,6 +267,10 @@ def batches(todo, rnd):
                 out.append((s, lv, k, cur))
                 cur = []
             cur.append(c)
+            # (A piece read with its context is a whole sentence: fewer of those fit one generation.)
+            if (c.get('head') or (c.get('tail') and k.startswith('name'))) and len(cur) >= 3 and rnd < 2:
+                out.append((s, lv, k, cur))
+                cur = []
         if cur:
             out.append((s, lv, k, cur))
     return out
@@ -294,12 +319,16 @@ def record(spec, shard, limit):
                 ex, cfg = min(ex, float(os.environ['TAKE_EX'])), max(cfg, 0.4)
             model.conds = conds[s]
             name = k.startswith('name')
-            carrier = NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
+            # (A piece with its own context needs no run-up: the context is the run-up.)
+            ctx = bool(items[0].get('head')) or (name and bool(items[0].get('tail')))
+            carrier = '' if ctx else NAME_CARRIER[lv] if k == 'name' else FORM_CARRIER[k] if name else NAME_CARRIER['calm'] if k == 'num' else CARRIER[s][lv] if k in ('short', 'lead') else ''
             # A held "for three..." reads best as a trailing comma; the last one keeps a full stop.
             # A lead-in is read with something to run into ("Swings it to Jackson."), which is cut off.
-            said = [re.sub(r'\.\.\.$', ',', c['text']) + (' ' + c['tail'] if c.get('tail') else '') for c in items]
-            # Mid-sentence names are read as a list, which has to end on something else.
-            trail = 'and the others.' if k == 'namec' else ''
+            # A piece with a head is read after it, as the rest of that sentence ("Jackson, brings it up.").
+            low = lambda t: t[0].lower() + t[1:]
+            said = [(c['head'] + ' ' + low(re.sub(r'\.\.\.$', ',', c['text'])) if c.get('head') else re.sub(r'\.\.\.$', ',', c['text'])) + (' ' + c['tail'] if c.get('tail') else '') for c in items]
+            # Mid-sentence names read as a list (Juice's) have to end on something else.
+            trail = 'and the others.' if k == 'namec' and not ctx else ''
             if not trail:
                 said[-1] = re.sub(r',$', '.', said[-1])
             text = ' '.join(([carrier] if carrier else []) + said + ([trail] if trail else []))
@@ -312,16 +341,20 @@ def record(spec, shard, limit):
                 for c, st in zip(items, said):
                     total = len(al.norm(st))
                     n = len(al.norm(c['text']))
-                    ws = spans[pos:pos + n]
-                    prev_end = spans[pos - 1][2] if pos > 0 else 0.0
-                    last = pos + n >= len(spans)
-                    nxt = len(a) / SR if last else spans[pos + n][1]
+                    head = c.get('head') or ''
+                    at = pos + len(al.norm(head))
+                    ws = spans[at:at + n]
+                    prev_end = spans[at - 1][2] if at > 0 else 0.0
+                    last = at + n >= len(spans)
+                    nxt = len(a) / SR if last else spans[at + n][1]
                     pos += total
                     if not ws:
                         continue
                     lead = bool(c.get('tail'))
                     gap0, gap1 = ws[0][1] - prev_end, nxt - ws[-1][2]
-                    s0 = 0.0 if prev_end == 0 else max(prev_end + gap0 * 0.5, ws[0][1] - 0.15)
+                    # (After a head that runs straight into it ("Swings it to Okafor.") the cut is at the word.)
+                    run_in = bool(head) and not head.endswith(',')
+                    s0 = 0.0 if prev_end == 0 else max(prev_end + gap0 * 0.5, ws[0][1] - (0.04 if run_in else 0.15))
                     if lead:
                         # Cut right after its last word: the name follows at once.
                         s1 = ws[-1][2] + min(0.05, max(0.0, gap1 * 0.5))
@@ -333,11 +366,12 @@ def record(spec, shard, limit):
                     lo, hi = 0.035 * nchar + (0.05 if lead else 0.12), (0.1 * nchar + 0.55 if name else 0.13 * nchar + 0.9)
                     # A pause on both sides, so the cut is in silence (commas in a list are short ones).
                     need1 = 0.0 if lead else 0.05 if k == 'namec' else 0.1
-                    gap_ok = (prev_end == 0 or gap0 >= 0.1) and (last or gap1 >= need1)
+                    need0 = 0.0 if run_in else 0.05 if head else 0.1
+                    gap_ok = (prev_end == 0 or gap0 >= need0) and (last or gap1 >= need1)
                     # A clip that is already loud in its first or last few ms was cut inside a sound.
                     e = int(0.012 * SR)
                     rms = lambda x: float(np.sqrt(np.mean(x ** 2)))
-                    gap_ok = gap_ok and len(seg) > 2 * e and max(rms(seg[:e]), 0.0 if lead else rms(seg[-e:])) <= 0.12 * float(np.abs(seg).max() + 1e-9)
+                    gap_ok = gap_ok and len(seg) > 2 * e and max(rms(seg[:e]) * (0.6 if run_in else 1), 0.0 if lead else rms(seg[-e:])) <= 0.12 * float(np.abs(seg).max() + 1e-9)
                     ali = float(np.mean([w[3] for w in ws]))
                     heard = ears.hear(seg) if not name else ''
                     sim = similarity(c['expect'], heard) if c['expect'] else ali
@@ -350,11 +384,16 @@ def record(spec, shard, limit):
                     ok = ok and gap_ok and lo <= dur <= hi
                     score -= 0 if (gap_ok and lo <= dur <= hi) else 0.5
                     ceiling = PITCH_CEILING.get(s, {}).get(lv)
-                    f0 = pitch(seg) if ceiling else 0.0
+                    band = band_for(c)
+                    f0 = pitch(seg) if ceiling or band else 0.0
                     if ceiling and f0 > ceiling:
                         # Too high: try again, and if every take is, the one least over is kept.
                         ok = False
                         score -= min(0.45, 0.1 + (f0 / ceiling - 1))
+                    elif band and f0 > 0 and not band[0] <= f0 <= band[1]:
+                        # Out of his band for this delivery: likewise, and the nearest to it is kept.
+                        ok = False
+                        score -= min(0.4, 0.08 + abs(np.log2(f0 / (band[0] if f0 < band[0] else band[1]))))
                     if c['key'] not in best or score > best[c['key']][0]:
                         best[c['key']] = (score, ok, seg, {'key': c['key'], 'text': c['text'], 'heard': heard, 'sim': round(sim, 2), 'align': round(ali, 2), 'dur': round(dur, 2), 'f0': round(f0), 'round': rnd, 'ok': bool(ok)})
             # Save what is settled (good takes now, the best doubtful ones after the last round).
