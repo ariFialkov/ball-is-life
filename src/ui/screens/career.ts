@@ -436,7 +436,7 @@ function hubScreen(app: App, save: CareerSave): Screen {
   });
   const opp = opponentFor(save, save.gamesPlayed);
   const lineFor = () => careerLine(save, team, opp);
-  const stake = stakePanel({ label: `STAKE ON GAME ${save.gamesPlayed + 1} · ${team.abbr} vs ${opp.abbr}`, line: lineFor(), onChange: () => refresh() });
+  const stake = stakePanel({ label: `GAME ${save.gamesPlayed + 1} · ${team.abbr} TO BEAT ${opp.abbr}`, line: lineFor(), onChange: () => refresh() });
   const play = h('button', { class: 'btn primary' }, h('span', {}, `PLAY GAME ${save.gamesPlayed + 1} VS ${opp.abbr}`));
   let priced = '';
   const refresh = () => {
@@ -468,7 +468,7 @@ function hubScreen(app: App, save: CareerSave): Screen {
       h('div', { class: 'kicker', style: 'margin:2px 0 6px' }, `Staked ${platform.format(staked)} · Won ${platform.format(won)} · Next game ~${Math.round(save.minutes * 100)}% of the minutes`),
       save.log.length ? log : h('div', { class: 'muted' }, 'No games yet. The coach has you pencilled in for limited minutes.'),
     ),
-    h('div', { class: 'panel gold' }, stake.el),
+    stake.el,
   );
   refresh();
   return { el: f.el, keepReel: true, update: refresh };

@@ -4,7 +4,7 @@ import { formatClock, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
 import { streakIconSvg } from './streakIcon.ts';
-import { teamAccent, type TeamDef } from '../data/teams.ts';
+import type { TeamDef } from '../data/teams.ts';
 
 export interface HudContext {
   /** Text shown in the top strip (odds, round, contract...). */
@@ -28,10 +28,10 @@ export class Hud {
   /** Icon passing: a badge over each teammate's head while the pass button is held (per user). */
   private icons: { el: HTMLElement; key: HTMLElement; name: HTMLElement; athlete: Athlete | null; sig: string }[][] = [];
   private iconsEl!: HTMLElement;
-  /** Streak badges over the heads of players on fire or ice cold (not the ball handler: his is on his tag). */
+  /** Streak badges over the heads of players on fire or ice cold. */
   private streakEls = new Map<Athlete, HTMLElement>();
   /** The ball handler's name tag, under his ring (with his streak badge when he has one). */
-  private holderTag: { el: HTMLElement; name: HTMLElement; badge: HTMLElement; sig: string } | null = null;
+  private holderTag: { el: HTMLElement; name: HTMLElement; sig: string } | null = null;
   private hintEl: HTMLElement;
   private stripEl: HTMLElement;
   private bannerEl: HTMLElement;
@@ -216,6 +216,10 @@ export class Hud {
     this.replayEl.classList.toggle('show', on);
     (this.replayEl.querySelector('.replay-bug span') as HTMLElement).textContent = caption;
     this.el.classList.toggle('replaying', on);
+    // Everything pinned to players on screen (streak badges, the name tag, pass icons) goes with the
+    // live picture: the HUD is not updated during a replay, so anything left up would sit frozen over it.
+    this.iconsEl.classList.toggle('replaying', on);
+    if (on) this.clearWorldTags();
     if (!on && was && this.chyronLater) {
       const c = this.chyronLater;
       this.chyronLater = null;
@@ -414,9 +418,16 @@ export class Hud {
     this.updateStreakTags(match, replaying);
   }
 
+  /** Takes down the streak badges and the name tag (they are put back by the next update that wants them). */
+  clearWorldTags() {
+    for (const el of this.streakEls.values()) el.remove();
+    this.streakEls.clear();
+    this.holderTag?.el.classList.remove('on');
+  }
+
   /**
-   * The ball handler's name tag sits under his ring (number and name, and his on-fire or ice-cold
-   * badge beside it); anyone else on a streak has the badge floating over his head.
+   * The ball handler's name tag sits under his ring (number and name); anyone on a streak, the ball
+   * handler included, has his on-fire or ice-cold badge floating over his head.
    */
   private updateStreakTags(match: Match, replaying: boolean) {
     const cam = this.camera.position;
@@ -427,32 +438,26 @@ export class Hud {
       el.className = 'holder-tag';
       const name = document.createElement('span');
       name.className = 'ht-name';
-      const badge = document.createElement('span');
-      badge.className = 'streak-ico';
-      el.append(name, badge);
+      el.append(name);
       this.iconsEl.append(el);
-      this.holderTag = { el, name, badge, sig: '' };
+      this.holderTag = { el, name, sig: '' };
     }
     const tag = this.holderTag;
     const at = holder && holder.onCourt ? this.underRing(holder, cam) : null;
     tag.el.classList.toggle('on', !!at);
     if (holder && at) {
-      const st = holder.streak.state;
-      const sig = `${holder.def.number}|${holder.def.last}|${st}|${holder.team}`;
+      const sig = `${holder.def.number}|${holder.def.last}`;
       if (sig !== tag.sig) {
         tag.sig = sig;
         tag.name.textContent = `${holder.def.number} ${holder.def.last.toUpperCase()}`;
-        tag.badge.className = st ? `streak-ico ${st}` : 'streak-ico';
-        tag.badge.innerHTML = st ? streakIconSvg(st) : '';
-        tag.el.style.setProperty('--tc', teamAccent(match.opts.teams[holder.team]));
       }
       tag.el.style.transform = `translate3d(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px, 0) translate(-50%, 0)`;
     }
     // Badges over heads.
     const want = new Set<Athlete>();
-    if (!replaying) {
+    if (!replaying && match.phase !== 'end') {
       for (const a of match.athletes) {
-        if (!a.onCourt || !a.streak.state || a === holder) continue;
+        if (!a.onCourt || !a.streak.state) continue;
         // (A pass badge over him has the spot: it is only up for a moment.)
         if (match.users.some((u) => u.passIcons?.some((i) => i.athlete === a))) continue;
         want.add(a);

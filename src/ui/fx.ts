@@ -3,7 +3,7 @@
  *
  * - ambient: sparks drifting up in red and blue, and slow light streaks, on every menu;
  * - burst / confetti: for a pick, a draft call, a bracket slot;
- * - wipe: the red and blue slabs that cross the screen when the menu changes.
+ * - wipe: the red and blue slabs (a white edge between them) that cross the screen when the menu changes.
  *
  * Nothing here is drawn during a game, and people who ask their system for less motion get none.
  */
@@ -108,9 +108,11 @@ class Fx {
     if (this.calm || typeof document === 'undefined') return;
     const el = document.createElement('div');
     el.className = 'wipe';
-    el.innerHTML = '<i></i><i></i><i></i>';
+    el.innerHTML = '<i></i><i></i>';
     document.body.append(el);
-    setTimeout(() => el.remove(), 700);
+    // Gone when the last slab has left the screen (and in any case shortly after).
+    (el.lastElementChild as HTMLElement).addEventListener('animationend', () => el.remove());
+    setTimeout(() => el.remove(), 900);
   }
 
   update(dt: number) {

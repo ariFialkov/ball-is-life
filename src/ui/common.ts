@@ -150,6 +150,7 @@ export function fineRound(roundId: string): HTMLElement {
 }
 
 export interface StakePanelOptions {
+  /** What the bet is on, in a few words (the tag at the top of the ticket). */
   label?: string;
   line: Line | null;
   onChange?: (stake: number) => void;
@@ -160,40 +161,87 @@ export interface StakePanel {
   readonly stake: number;
   /** Prices a new line (another opponent, another contest). */
   setLine(line: Line | null): void;
+  /** Changes what the ticket says the bet is on. */
+  setLabel(text: string): void;
   setEnabled(v: boolean): void;
 }
 
 /**
- * The stake picker: the session's play amounts for the line, and what a win pays at the line's
- * odds. Amounts and odds are the platform's; the panel only chooses among them.
+ * The stake ticket: what a win pays (the headline, by a long way), the line's odds and chance, and
+ * the session's play amounts to choose from. Amounts and odds are the platform's; the ticket only
+ * chooses among them. The prize counts up or down to its new value when the stake or the line changes.
  */
 export function stakePanel(opts: StakePanelOptions): StakePanel {
   let line = opts.line;
   let stake = platform.defaultStake(line);
+  const tag = h('div', { class: 'bp-tag' }, h('span', {}, opts.label ?? 'TO WIN'));
+  const amount = h('div', { class: 'bp-amt' }, '—');
+  const prize = h('div', { class: 'bp-prize' }, h('div', { class: 'bp-k' }, 'WIN PAYS'), amount);
+  const oddsN = h('div', { class: 'bp-odds-n' }, '—');
+  const chanceN = h('b', {}, '');
+  const chanceBar = h('i', {});
+  const odds = h('div', { class: 'bp-odds' }, h('div', { class: 'bp-k' }, 'ODDS'), oddsN, h('div', { class: 'bp-chance' }, h('span', {}, chanceN, ' CHANCE'), h('div', { class: 'bp-bar' }, chanceBar)));
   const amounts = h('div', { class: 'bet-amounts' });
-  const label = h('div', { class: 'muted' }, opts.label ?? 'STAKE');
-  const pays = h('div', { class: 'bet-pays' });
-  const render = () => {
+  const el = h('div', { class: 'bet-panel' }, tag, h('div', { class: 'bp-main' }, prize, odds), h('div', { class: 'bp-stake' }, h('div', { class: 'bp-k' }, 'STAKE'), amounts));
+
+  // The prize on show, counting toward the real one.
+  let shown: number | null = null;
+  let goal: number | null = null;
+  let raf = 0;
+  const showPrize = (to: number | null, pop: boolean) => {
+    if (to === goal) return;
+    goal = to;
+    cancelAnimationFrame(raf);
+    if (to === null || shown === null || fx.calm) {
+      shown = to;
+      amount.textContent = to === null ? '—' : platform.format(to);
+      return;
+    }
+    if (pop) {
+      amount.classList.remove('pop');
+      void amount.offsetWidth;
+      amount.classList.add('pop');
+    }
+    const from = shown;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const k = Math.min(1, (now - t0) / 320);
+      const e = 1 - (1 - k) * (1 - k) * (1 - k);
+      shown = Math.round(from + (to - from) * e);
+      amount.textContent = platform.format(shown);
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  };
+
+  const render = (pop = false) => {
     amounts.innerHTML = '';
     const list = platform.stakes(line);
     if (!list.includes(stake)) stake = platform.defaultStake(line);
     for (const v of list) {
       const b = h('button', { class: `btn small${v === stake ? ' active' : ''}` }, platform.format(v));
       b.onclick = () => {
+        if (v === stake) return;
         audio.click();
         stake = v;
-        render();
+        render(true);
+        // A few sparks off the prize as it changes.
+        const r = amount.getBoundingClientRect();
+        if (r.width) fx.burst(r.left + r.width / 2, r.top + r.height / 2, ['#ffd23f', '#fff3b0', '#ff9d1a'], 12);
         opts.onChange?.(stake);
       };
       if (v > platform.balance) (b as HTMLButtonElement).disabled = true;
       amounts.append(b);
     }
     if (!list.length) amounts.append(h('div', { class: 'muted' }, platform.ready ? 'No stakes available' : 'Connecting to the platform…'));
-    pays.innerHTML = '';
-    if (line && list.length) pays.append(h('span', {}, 'WIN PAYS '), h('b', {}, platform.format(platform.prize(stake, line))), h('span', { class: 'muted' }, ` · ${formatOdds(line.odds)} · ${Math.round(line.p * 100)}% CHANCE`));
+    const priced = !!line && list.length > 0;
+    el.classList.toggle('unpriced', !priced);
+    showPrize(priced ? platform.prize(stake, line!) : null, pop);
+    oddsN.textContent = priced ? formatOdds(line!.odds) : '—';
+    chanceN.textContent = priced ? `${Math.round(line!.p * 100)}%` : '';
+    chanceBar.style.width = priced ? `${Math.round(line!.p * 100)}%` : '0%';
   };
   render();
-  const el = h('div', { class: 'bet-panel' }, label, amounts, pays);
   return {
     el,
     get stake() {
@@ -202,6 +250,9 @@ export function stakePanel(opts: StakePanelOptions): StakePanel {
     setLine(l) {
       line = l;
       render();
+    },
+    setLabel(text) {
+      (tag.firstChild as HTMLElement).textContent = text;
     },
     setEnabled(v: boolean) {
       el.style.opacity = v ? '1' : '0.5';

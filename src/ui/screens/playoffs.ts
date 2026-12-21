@@ -283,7 +283,7 @@ function bracketScreen(app: App, save: PlayoffSave): Screen {
 
   const actions = f.foot;
   const lineFor = () => (opp ? platform.lineFor(matchupChance(mine.ovr, opp.ovr)) : null);
-  const stake = stakePanel({ label: opp ? `STAKE ON ${mine.abbr} vs ${opp.abbr}` : 'STAKE', line: lineFor(), onChange: () => refresh() });
+  const stake = stakePanel({ label: opp ? `${mine.name} TO WIN` : 'TO WIN', line: lineFor(), onChange: () => refresh() });
   const play = h('button', { class: 'btn primary' }, h('span', {}, opp ? `PLAY THE ${PLAYOFF_ROUND_NAMES[round].toUpperCase()}` : 'WAITING'));
   const leave = h('button', { class: 'btn' }, 'LEAVE THE RUN');
   leave.onclick = () => {

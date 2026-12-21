@@ -122,13 +122,57 @@ button { font-family: inherit; color: inherit; }
 .team-card.wide .city { display: block; font-size: var(--fs-s); letter-spacing: 0.04em; text-transform: none; color: #dfe3f2; line-height: 1.3; }
 @media (max-aspect-ratio: 1/1) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-.bet-panel { display: flex; flex-direction: column; gap: 6px; }
-.bet-panel > .muted { font-family: var(--font-display); font-size: var(--fs-s); letter-spacing: 0.12em; text-transform: uppercase; }
-.bet-amounts { display: flex; gap: 6px; flex-wrap: wrap; }
-.bet-amounts .btn { min-width: 44px; }
-.bet-amounts .btn.active { background: #fff; color: #05060c; }
-.bet-pays { font-family: var(--font-display); font-size: var(--fs-s); letter-spacing: 0.08em; text-transform: uppercase; min-height: 1.2em; }
-.bet-pays b { color: var(--gold); font-size: 1.2em; }
+/* ---------- The stake ticket (stakePanel): the prize first, then the odds, then the stake ---------- */
+.bet-panel { position: relative; display: flex; flex-direction: column; gap: clamp(6px, 1.5vh, 14px); min-width: 0; padding: clamp(10px, 2.2vh, 22px) clamp(12px, 1.8vw, 26px) clamp(10px, 2vh, 20px); overflow: hidden; font-family: var(--font-display); text-transform: uppercase; background: linear-gradient(125deg, rgba(255, 196, 40, 0.2), rgba(7, 9, 20, 0.94) 34%, rgba(7, 9, 20, 0.94) 72%, rgba(255, 140, 20, 0.16)); border-top: 3px solid var(--gold); box-shadow: inset 0 0 0 1px rgba(255, 210, 63, 0.32), 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 70px rgba(255, 180, 40, 0.14); animation: bpIn 0.42s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+/* (Gold hazard stripes in the top-right corner, and a slow sheen crossing the ticket.) */
+.bet-panel::before { content: ''; position: absolute; top: 0; right: 0; width: clamp(60px, 9vw, 130px); height: 7px; background: repeating-linear-gradient(-60deg, var(--gold) 0 7px, transparent 7px 14px); opacity: 0.9; }
+.bet-panel::after { content: ''; position: absolute; top: -20%; bottom: -20%; left: 0; width: 22%; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.09), transparent); transform: translateX(-160%) skewX(-18deg); animation: bpSheen 4.6s ease-in-out 0.6s infinite; pointer-events: none; }
+.bp-tag { display: flex; }
+.bp-tag span { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 900; font-style: italic; font-size: var(--fs-m); letter-spacing: 0.08em; color: #1a1000; background: linear-gradient(90deg, #ff9d00, var(--gold)); padding: 2px 14px 1px 12px; transform: skew(-10deg); box-shadow: 4px 4px 0 rgba(255, 255, 255, 0.85); }
+.bp-k { font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.24em; color: var(--muted); line-height: 1.1; }
+.bp-main { display: flex; align-items: flex-end; justify-content: space-between; gap: clamp(10px, 2vw, 28px); min-width: 0; }
+.bp-prize { min-width: 0; }
+.bp-amt { display: inline-block; font-weight: 900; font-style: italic; font-size: clamp(44px, min(8.4vw, 15vh), 124px); line-height: 0.92; letter-spacing: -0.01em; white-space: nowrap; padding: 0.04em 0.1em 0 0; background: linear-gradient(100deg, #fff6c4 0%, #ffd23f 28%, #ff9d1a 52%, #ffd23f 76%, #fff6c4 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; filter: drop-shadow(0 3px 0 rgba(110, 52, 0, 0.6)) drop-shadow(0 0 20px rgba(255, 180, 40, 0.5)); transform-origin: 0 80%; animation: bpShine 3.4s linear infinite; }
+.bp-amt.pop { animation: bpPop 0.34s cubic-bezier(0.2, 0.9, 0.2, 1), bpShine 3.4s linear infinite; }
+.bp-odds { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; text-align: right; padding-bottom: clamp(2px, 0.8vh, 8px); }
+.bp-odds-n { font-weight: 900; font-style: italic; font-size: clamp(26px, min(4.4vw, 8vh), 64px); line-height: 0.9; color: #fff; text-shadow: 3px 3px 0 var(--ta, var(--hot)); padding-right: 0.06em; }
+.bp-chance { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-weight: 800; font-size: var(--fs-s); letter-spacing: 0.16em; color: var(--muted); }
+.bp-chance b { color: #fff; }
+.bp-bar { width: clamp(70px, 9vw, 140px); height: 4px; background: rgba(255, 255, 255, 0.16); }
+.bp-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ff9d1a, var(--gold)); transition: width 0.3s ease; }
+.bp-stake { display: flex; flex-direction: column; gap: clamp(4px, 0.9vh, 8px); padding-top: clamp(6px, 1.4vh, 12px); border-top: 1px solid rgba(255, 255, 255, 0.14); min-width: 0; }
+/* (Equal chips in one row where they fit, in even columns where they don't.) */
+.bet-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(clamp(54px, 4.6vw, 84px), 1fr)); gap: clamp(5px, 0.7vw, 9px); min-width: 0; padding: 0 5px; }
+.bet-amounts .btn { min-width: 0; min-height: clamp(30px, 5.4vh, 46px); padding: 4px 4px; font-size: clamp(13px, min(1.5vw, 2.6vh), 19px); font-weight: 900; letter-spacing: 0; }
+.bet-amounts > .muted { grid-column: 1 / -1; }
+.bet-amounts .btn.active { background: linear-gradient(120deg, #ffe680, var(--gold) 50%, #ff9d1a); color: #1a1000; box-shadow: 0 0 0 2px #fff, 0 6px 24px rgba(255, 190, 50, 0.6); transform: skew(-10deg) scale(1.08); z-index: 1; }
+.bet-panel.unpriced .bp-odds, .bet-panel.unpriced .bp-prize { opacity: 0.45; }
+/* Inside another panel (the playoff bracket's next game): no frame of its own, a size down. */
+.panel .bet-panel { padding: 4px 0 0; background: none; border-top: 0; box-shadow: none; overflow: visible; animation: none; }
+.panel .bet-panel::before, .panel .bet-panel::after { display: none; }
+.panel .bet-panel .bp-amt { font-size: clamp(36px, min(5.4vw, 11vh), 84px); }
+.panel .bet-panel .bp-odds-n { font-size: clamp(22px, min(3.2vw, 6.4vh), 46px); }
+@keyframes bpIn { from { opacity: 0; transform: translateY(14px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes bpSheen { 0%, 55% { transform: translateX(-160%) skewX(-18deg); } 100% { transform: translateX(620%) skewX(-18deg); } }
+@keyframes bpShine { from { background-position: 0% 0; } to { background-position: -220% 0; } }
+@keyframes bpPop { from { transform: scale(1.16); filter: drop-shadow(0 3px 0 rgba(110, 52, 0, 0.6)) drop-shadow(0 0 34px rgba(255, 210, 90, 0.9)) brightness(1.25); } to { transform: scale(1); } }
+/* Short screens (a phone on its side): everything a size down, the stake label goes. */
+@media (max-height: 480px) {
+  .bet-panel { gap: 4px; padding: 8px 12px; }
+  .bp-amt { font-size: clamp(34px, 14vh, 60px); }
+  .bp-odds-n { font-size: clamp(22px, 8vh, 34px); }
+  .bp-stake { padding-top: 5px; }
+  .bp-stake > .bp-k { display: none; }
+  .bet-amounts { grid-template-columns: repeat(auto-fit, minmax(38px, 1fr)); gap: 4px; }
+  .bet-amounts .btn { min-height: 28px; padding: 3px 2px; font-size: 12px; }
+}
+/* Upright (a phone held tall): the ticket has the full width, so the prize can be big. */
+@media (max-aspect-ratio: 1/1) {
+  .bp-amt { font-size: clamp(48px, 17vw, 110px); }
+  .bp-odds-n { font-size: clamp(26px, 8vw, 52px); }
+  .panel .bet-panel .bp-amt { font-size: clamp(40px, 13vw, 84px); }
+}
+@media (prefers-reduced-motion: reduce) { .bet-panel, .bet-panel::after, .bp-amt, .bp-amt.pop { animation: none; } }
 .odds { font-family: var(--font-display); font-weight: 900; font-style: italic; font-size: var(--fs-xl); color: var(--lime); line-height: 0.9; }
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
 .table th, .table td { padding: clamp(2px, 0.6vh, 6px) 6px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -506,6 +550,7 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 .hud.replaying .coop-tags, .hud.opening .coop-tags { opacity: 0; }
 /* Icon passing: receiver buttons over teammates' heads while pass is held (tap or click one to pass). */
 #overlay > .pass-icons { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 7; }
+#overlay > .pass-icons.replaying > * { display: none !important; }
 .pass-icon.edge .pi-key { box-shadow: 0 0 0 2px rgba(255,255,255,0.6), 0 6px 16px rgba(0,0,0,0.6); opacity: 0.85; }
 .pass-icon { position: absolute; left: 0; top: 0; display: none; flex-direction: column; align-items: center; gap: 3px; padding: 4px; margin: 0; border: 0; background: none; color: #fff; cursor: pointer; pointer-events: none; will-change: transform; touch-action: none; --kc: var(--gold); }
 .pass-icon.on { display: flex; pointer-events: auto; animation: piIn 0.16s ease-out both; }
@@ -541,8 +586,6 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 /* The ball handler's name tag under his ring, and the on-fire / ice-cold badges (see streakIcon.ts). */
 .holder-tag { position: absolute; left: 0; top: 0; display: none; align-items: center; gap: 5px; color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 15px; letter-spacing: 0.05em; line-height: 20px; white-space: nowrap; pointer-events: none; will-change: transform; -webkit-text-stroke: 3px rgba(4,5,10,0.85); paint-order: stroke fill; text-shadow: 0 1px 3px rgba(0,0,0,0.6); }
 .holder-tag.on { display: inline-flex; }
-.holder-tag .streak-ico { width: 26px; height: 26px; margin: -4px 0; }
-.holder-tag .streak-ico:empty { display: none; }
 .streak-ico { display: block; width: 34px; height: 34px; pointer-events: none; }
 .streak-ico svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .streak-ico.head { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity 0.2s; }
@@ -553,3 +596,5 @@ input[type=text], select { background: rgba(0,0,0,0.5); border: 0; box-shadow: i
 @keyframes skHeat { from { transform: translateY(0) scale(1); } to { transform: translateY(-1.5px) scale(1.06); } }
 @keyframes skFrost { from { opacity: 0.88; transform: scale(0.97); } to { opacity: 1; transform: scale(1.03); } }
 @media (prefers-reduced-motion: reduce) { .streak-ico svg { animation: none !important; } }
+.panel .bet-amounts { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 5px; padding: 0 4px; }
+.panel .bet-amounts .btn { font-size: clamp(12px, min(1.2vw, 2.4vh), 16px); }

@@ -4,8 +4,8 @@ import { BALL_R } from './constants.ts';
 /**
  * The ball of a player on a streak: on fire (flames roaring up off it, embers spitting from it, a
  * hot orange glow, the leather lit from inside) or ice cold (a frosted blue ball radiating ice
- * crystals and snow, more the faster it moves, a pass or a shot trailing a plume of it, with cold
- * steam rising off it). It fades in when he gets the ball and out when it leaves him, never
+ * crystals and snow, more the faster it moves, with cold steam rising off it). Thrown, either one
+ * keeps a short tail close behind the ball, not a long streak. It fades in when he gets the ball and out when it leaves him, never
  * snapping on or off, and goes out completely before changing from one to the other.
  *
  * The effects are one small particle system (points in a shader). Each particle is born on the
@@ -18,6 +18,8 @@ export type AuraKind = 'fire' | 'frost';
 const N = 520;
 /** How fast it fades in or out (per second: a little under half a second either way). */
 const FADE = 2.6;
+/** How much of the ball's own velocity a new particle starts with: the rest is how fast it is left behind. */
+const CARRY = 0.78;
 /** Seeds above these are embers (fire), and steam / snowflakes (frost). */
 const EMBER = 0.86;
 const STEAM = 0.74;
@@ -194,11 +196,16 @@ export class BallAura {
     const lv = this.level;
     const fire = this.kind !== 'frost';
     const p = this.ball.position;
-    // New particles, from the ball's surface. (Frost sheds more the faster the ball goes: a pass or
-    // a shot trails a plume of snow.)
+    // New particles, from the ball's surface. Each goes along with the ball at most of its speed
+    // (CARRY) and drifts off it from there, so a pass or a shot leaves a short tail close behind
+    // the ball (about a metre at full speed) instead of a long streak across the floor; lives are
+    // short, so what comes off a held ball stays round the ball and clear of the play.
     const speed = ballVel.length();
     if (lv > 0.01 && this.kind) {
-      this.owed += dt * lv * (fire ? 420 : 150 + Math.min(speed, 14) * 32);
+      this.owed += dt * lv * (fire ? 420 : 170 + Math.min(speed, 14) * 26);
+      const cx = ballVel.x * CARRY;
+      const cy = ballVel.y * CARRY;
+      const cz = ballVel.z * CARRY;
       while (this.owed >= 1) {
         this.owed -= 1;
         const i = this.next;
@@ -209,45 +216,40 @@ export class BallAura {
         this.pos[i * 3 + 1] = p.y + _v.y * BALL_R * 0.85;
         this.pos[i * 3 + 2] = p.z + _v.z * BALL_R * 0.85;
         if (fire && sd > EMBER) {
-          // Embers spit out of it, higher and further than the flames.
-          this.vel[i * 3] = _v.x * 1.1 - ballVel.x * 0.25;
-          this.vel[i * 3 + 1] = 1.8 + Math.random() * 1.6;
-          this.vel[i * 3 + 2] = _v.z * 1.1 - ballVel.z * 0.25;
-          this.life[i] = 0.5 + Math.random() * 0.5;
+          // Embers spit out of it, a little higher and further than the flames.
+          this.vel[i * 3] = cx + _v.x * 0.8;
+          this.vel[i * 3 + 1] = cy + 0.9 + Math.random() * 0.9;
+          this.vel[i * 3 + 2] = cz + _v.z * 0.8;
+          this.life[i] = 0.3 + Math.random() * 0.3;
         } else if (fire) {
-          // Flames up off it, and streaming back behind it as it moves.
-          this.vel[i * 3] = _v.x * 0.4 - ballVel.x * 0.4;
-          this.vel[i * 3 + 1] = 1.2 + Math.random() * 1.3 - ballVel.y * 0.2;
-          this.vel[i * 3 + 2] = _v.z * 0.4 - ballVel.z * 0.4;
-          this.life[i] = 0.28 + Math.random() * 0.4;
+          // Flames licking up off it.
+          this.vel[i * 3] = cx + _v.x * 0.3;
+          this.vel[i * 3 + 1] = cy + 0.7 + Math.random() * 0.8;
+          this.vel[i * 3 + 2] = cz + _v.z * 0.3;
+          this.life[i] = 0.22 + Math.random() * 0.24;
         } else if (sd > STEAM) {
           // Steam rising off the frost.
-          this.vel[i * 3] = _v.x * 0.12 - ballVel.x * 0.1;
-          this.vel[i * 3 + 1] = 0.35 + Math.random() * 0.3;
-          this.vel[i * 3 + 2] = _v.z * 0.12 - ballVel.z * 0.1;
-          this.life[i] = 0.7 + Math.random() * 0.6;
+          this.vel[i * 3] = cx + _v.x * 0.1;
+          this.vel[i * 3 + 1] = cy + 0.3 + Math.random() * 0.25;
+          this.vel[i * 3 + 2] = cz + _v.z * 0.1;
+          this.life[i] = 0.45 + Math.random() * 0.4;
         } else {
-          // Ice and snow radiating off it, left behind as it travels, drifting down.
-          const out = 0.45 + Math.random() * 0.5;
-          this.vel[i * 3] = _v.x * out - ballVel.x * 0.25;
-          this.vel[i * 3 + 1] = _v.y * out * 0.6 - 0.1;
-          this.vel[i * 3 + 2] = _v.z * out - ballVel.z * 0.25;
-          this.life[i] = sd > FLAKE ? 0.8 + Math.random() * 0.7 : 0.45 + Math.random() * 0.5;
+          // Ice and snow radiating off it, drifting down.
+          const out = 0.3 + Math.random() * 0.35;
+          this.vel[i * 3] = cx + _v.x * out;
+          this.vel[i * 3 + 1] = cy + _v.y * out * 0.6 - 0.1;
+          this.vel[i * 3 + 2] = cz + _v.z * out;
+          this.life[i] = sd > FLAKE ? 0.45 + Math.random() * 0.4 : 0.3 + Math.random() * 0.3;
         }
         this.age[i] = 0;
       }
     }
-    // Move and age every live particle (flames and steam rise; snow slows and settles).
+    // Move and age every live particle (flames and steam rise; embers and snow fall).
     for (let i = 0; i < N; i++) {
       if (this.age[i] >= 1) continue;
       this.age[i] = Math.min(1, this.age[i] + dt / this.life[i]);
-      if (fire) this.vel[i * 3 + 1] += (this.seed[i] > EMBER ? -1.5 : 1.4) * dt;
-      else if (this.seed[i] <= STEAM) {
-        const drag = Math.exp(-2.2 * dt);
-        this.vel[i * 3] *= drag;
-        this.vel[i * 3 + 2] *= drag;
-        this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 0.25 * dt;
-      }
+      if (fire) this.vel[i * 3 + 1] += (this.seed[i] > EMBER ? -1.5 : 1.2) * dt;
+      else if (this.seed[i] <= STEAM) this.vel[i * 3 + 1] -= 0.5 * dt;
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;

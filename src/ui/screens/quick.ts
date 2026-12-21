@@ -35,11 +35,9 @@ export function quickGameScreen(app: App): Screen {
   /** The key that opened this screen or changed its step is still down in that frame: it is not for us. */
   let fresh = true;
 
-  const oddsEl = h('div', { class: 'odds' }, '');
-  const payoutEl = h('div', { class: 'muted' }, '');
   const preview = h('div', { class: 'mu-line' });
   const line = () => platform.lineFor(matchupChance(mine.ovr, opp.ovr));
-  const stake = stakePanel({ line: line(), onChange: () => refreshOdds() });
+  const stake = stakePanel({ label: `${mine.name} TO WIN`, line: line(), onChange: () => refreshOdds() });
   const start = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'PLACE BET & TIP OFF'));
   const next = h('button', { class: 'btn primary' }, h('span', {}, 'TO THE TIP OFF'), arrow());
   const random = h('button', { class: 'btn' }, h('span', {}, 'RANDOM OPPONENT'));
@@ -94,15 +92,13 @@ export function quickGameScreen(app: App): Screen {
       if (l) preview.append(h('span', {}, `A ${mine.name} WIN PAYS`), h('b', {}, formatOdds(l.odds)), h('span', {}, `${Math.round(l.p * 100)}% CHANCE`));
       else preview.append(h('span', {}, 'Connecting to the platform…'));
     }
-    oddsEl.textContent = l ? formatOdds(l.odds) : '—';
-    payoutEl.textContent = l ? `A ${mine.name} win pays ${platform.format(platform.prize(stake.stake, l))} on a ${platform.format(stake.stake)} stake.` : 'Connecting to the platform…';
     (start as HTMLButtonElement).disabled = !platform.canPlay(stake.stake, l);
   };
 
   const mid = h('div', { class: 'mu-mid' });
   const sideA: SidePicker = sidePicker({ side: 'a', tag: 'AWAY · YOUR TEAM', onStep: (d) => change('a', stepTeam(mine, d, opp), d), onPick: (t) => change('a', t, 0), disabled: () => opp });
   const sideB: SidePicker = sidePicker({ side: 'b', tag: 'HOME · OPPONENT', onStep: (d) => change('b', stepTeam(opp, d, mine), d), onPick: (t) => change('b', t, 0), disabled: () => mine });
-  const betBox = h('div', { class: 'panel gold bet-box' }, h('h3', {}, 'MONEYLINE'), h('div', { class: 'row nowrap' }, oddsEl, h('div', { class: 'grow muted', style: 'font-size:var(--fs-s)' }, payoutEl)), stake.el, coopLine);
+  const betBox = h('div', { class: 'bet-box' }, stake.el, coopLine);
 
   /** The middle of the screen: the two line-ups while picking, the bet once the matchup is set. */
   const renderMid = () => {
@@ -121,6 +117,7 @@ export function quickGameScreen(app: App): Screen {
     fx.setPalette([teamAccent(mine), teamAccent(opp)]);
     sideA.set(mine, side === 'a' ? dir : 0);
     sideB.set(opp, side === 'b' ? dir : 0);
+    stake.setLabel(`${mine.name} TO WIN`);
     priced = '';
     renderMid();
     refreshOdds();

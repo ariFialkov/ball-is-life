@@ -47,6 +47,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   const booth = new Booth(match, store.data.settings.commentary && app.timeScale === 1);
   booth.intro();
   (window as any).__booth = booth;
+  (window as any).__hud = hud;
   const touchSetting = store.data.settings.touch;
   const showTouch = touchSetting === 'on' || (touchSetting === 'auto' && app.mobile);
   app.touch.setVisible(showTouch);
@@ -102,6 +103,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   const startSim = (text: string) => {
     booth.silence();
     simOverlay?.remove();
+    hud.clearWorldTags();
     simOverlay = h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, text), h('div', { class: 'scoreline' }, `${match.scores[0]} – ${match.scores[1]}`), h('div', { class: 'muted' }, 'SIMULATING...'));
     app.overlay.appendChild(simOverlay);
     simTimer = 1.6;

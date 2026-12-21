@@ -105,7 +105,7 @@ function playerStep(app: App, contest: ContestId): Screen {
   const fieldSeed = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const fieldFor = (e: Entrant) => pickBots(contest, e.team, `bots:${contest}:${fieldSeed}`);
   const lineOf = (e: Entrant) => platform.lineFor(contestChance(e.def.ratings[key], fieldFor(e).map((b) => b.def.ratings[key])));
-  const stake = stakePanel({ label: 'ENTRY STAKE', line: lineOf(me), onChange: () => refresh() });
+  const stake = stakePanel({ label: 'TO WIN THE TITLE', line: lineOf(me), onChange: () => refresh() });
   const enter = h('button', { class: 'btn primary', 'data-nav-advance': '' }, h('span', {}, 'ENTER THE CONTEST'));
   const step = (d: number) => pick(list[(list.indexOf(me) + d + list.length) % list.length], d);
   const mine = sideFrame({ side: 'a', tag: 'YOUR PLAYER', onStep: step, first: true });
@@ -114,7 +114,7 @@ function playerStep(app: App, contest: ContestId): Screen {
   field.cap.className = 'mu-field';
   const mid = h('div', { class: 'mu-mid' });
   const preview = h('div', { class: 'mu-line' });
-  const betBox = h('div', { class: 'panel gold bet-box' }, stake.el);
+  const betBox = h('div', { class: 'bet-box' }, stake.el);
   const shoulders = shoulderSteps();
   let priced = '';
   const refresh = () => {
