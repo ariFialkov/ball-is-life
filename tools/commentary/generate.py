@@ -76,13 +76,15 @@ PITCH_BAND = {'pbp': {'calm': (92, 136), 'up': (100, 150), 'big': (112, 172), 'm
 
 
 def band_for(c):
-    """The pitch band (Hz) a clip's take has to sit in, or None. A piece that ends a sentence after
+    """The pitch band (Hz) the take of a piece of a stitched call has to sit in, or None. A piece that ends a sentence after
     its lead-in ("to Okafor.") or carries one on after a name sits lower than one that opens it: a
     voice comes down through a sentence."""
     b = PITCH_BAND.get(c['speaker'], {}).get(c['level'])
-    if not b:
-        return None
     head = c.get('head') or ''
+    # (Only pieces that are joined to others: a whole sentence said on its own is free to move, up
+    # to the ceiling.)
+    if not b or not (head or kind(c) != 'long' and kind(c) != 'short'):
+        return None
     k = (0.84, 0.88) if head and not head.endswith(',') else (0.92, 0.95) if head else (1, 1)
     return (b[0] * k[0], b[1] * k[1])
 EASED = {'pbp': [(1.0, 0.35), (0.85, 0.4)], 'hype': [(1.5, 0.28), (1.25, 0.32)]}
