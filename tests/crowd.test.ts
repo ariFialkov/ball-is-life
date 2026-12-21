@@ -19,6 +19,7 @@ describe('crowd sprite sheet layout', () => {
             if (!standing) expect(c.y + c.h).toBeLessThanOrEqual(CROWD_SIT_ROWS * CROWD.SIT_H);
             else expect(c.y).toBeGreaterThanOrEqual(CROWD_SIT_ROWS * CROWD.SIT_H);
             const key = `${c.x},${c.y}`;
+            expect(c.w).toBe(standing ? CROWD.STAND_W : CROWD.CELL_W);
             expect(seen.has(key)).toBe(false);
             seen.add(key);
             count++;
@@ -31,7 +32,7 @@ describe('crowd sprite sheet layout', () => {
   });
 
   it('has a phone sheet of whole pixels at half size', () => {
-    for (const n of [CROWD.SHEET_W, CROWD.SHEET_H, CROWD.CELL_W, CROWD.SIT_H, CROWD.STAND_H]) expect(n % 2).toBe(0);
+    for (const n of [CROWD.SHEET_W, CROWD.SHEET_H, CROWD.CELL_W, CROWD.SIT_H, CROWD.STAND_W, CROWD.STAND_H]) expect(n % 2).toBe(0);
   });
 });
 

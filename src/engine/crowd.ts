@@ -135,8 +135,11 @@ void main() {
 	// The more a moment means to its side, the more of the crowd claps, then stands.
 	float standing = step( 0.7 + 0.3 * rnd2, mood );
 	float clapping = step( 0.28 + 0.4 * rnd, mood ) * ( 1.0 - standing );
-	float beat = step( 0.5, fract( uTime * ( 2.6 + rnd3 * 1.3 ) + rnd * 7.0 ) );
-	float frame = standing > 0.5 ? beat : clapping * ( 1.0 + beat );
+	// Each fan goes round its frames at its own pace: the cheer on its feet, or the clap in its seat.
+	float turn = fract( uTime * ( 1.3 + rnd3 * 0.65 ) + rnd * 7.0 );
+	float frame = standing > 0.5
+		? floor( turn * ${CROWD.STAND_FRAMES.toFixed(1)} )
+		: clapping * ( 1.0 + floor( turn * ${(CROWD.SIT_FRAMES - 1).toFixed(1)} ) );
 
 	vec3 fwd = vec3( sin( aSeat.w ), 0.0, cos( aSeat.w ) );
 	vec3 base = ( modelMatrix * vec4( aSeat.xyz + fwd * ${CROWD.PIVOT_Z.toFixed(3)}, 1.0 ) ).xyz;
@@ -150,24 +153,25 @@ void main() {
 	float idx = standing > 0.5
 		? ( aFan.x * ${CROWD.STAND_FRAMES.toFixed(1)} + frame ) * yaws + yaw
 		: ( aFan.x * ${CROWD.SIT_FRAMES.toFixed(1)} + frame ) * yaws + yaw;
-	float col = mod( idx, ${CROWD.PER_ROW.toFixed(1)} );
-	float row = floor( idx / ${CROWD.PER_ROW.toFixed(1)} );
-	float cellH = standing > 0.5 ? ${CROWD.STAND_H.toFixed(1)} : ${CROWD.SIT_H.toFixed(1)};
-	vec2 org = vec2( col * ${CROWD.CELL_W.toFixed(1)}, standing * ${(CROWD_SIT_ROWS * CROWD.SIT_H).toFixed(1)} + row * cellH );
+	float perRow = standing > 0.5 ? ${CROWD.STAND_PER_ROW.toFixed(1)} : ${CROWD.PER_ROW.toFixed(1)};
+	float col = mod( idx, perRow );
+	float row = floor( idx / perRow );
+	vec2 cell = standing > 0.5 ? vec2( ${CROWD.STAND_W.toFixed(1)}, ${CROWD.STAND_H.toFixed(1)} ) : vec2( ${CROWD.CELL_W.toFixed(1)}, ${CROWD.SIT_H.toFixed(1)} );
+	vec2 org = vec2( col * cell.x, standing * ${(CROWD_SIT_ROWS * CROWD.SIT_H).toFixed(1)} + row * cell.y );
 	vec2 sheet = vec2( ${CROWD.SHEET_W.toFixed(1)}, ${CROWD.SHEET_H.toFixed(1)} );
 	float u = mix( position.x + 0.5, 0.5 - position.x, mirror );
-	vUv = vec2( ( org.x + u * ${CROWD.CELL_W.toFixed(1)} ) / sheet.x, 1.0 - ( org.y + ( 1.0 - position.y ) * cellH ) / sheet.y );
+	vUv = vec2( ( org.x + u * cell.x ) / sheet.x, 1.0 - ( org.y + ( 1.0 - position.y ) * cell.y ) / sheet.y );
 	// (Half a pixel in from the cell's edge, so a neighbour never shows.)
-	vCell = vec4( ( org.x + 0.5 ) / sheet.x, 1.0 - ( org.y + cellH - 0.5 ) / sheet.y, ( org.x + ${CROWD.CELL_W.toFixed(1)} - 0.5 ) / sheet.x, 1.0 - ( org.y + 0.5 ) / sheet.y );
+	vCell = vec4( ( org.x + 0.5 ) / sheet.x, 1.0 - ( org.y + cell.y - 0.5 ) / sheet.y, ( org.x + cell.x - 0.5 ) / sheet.x, 1.0 - ( org.y + 0.5 ) / sheet.y );
 
 	// The card: upright, square to the camera.
 	vec3 right = normalize( vec3( toCam.z, 0.0, -toCam.x ) );
 	float size = aFan.y;
-	float h = cellH * ${(CROWD_M_PER_PX / Math.cos((CROWD.ELEVATION * Math.PI) / 180)).toFixed(6)} * size;
-	float w = ${CROWD.WORLD_W.toFixed(3)} * size;
+	float h = cell.y * ${(CROWD_M_PER_PX / Math.cos((CROWD.ELEVATION * Math.PI) / 180)).toFixed(6)} * size;
+	float w = cell.x * ${CROWD_M_PER_PX.toFixed(6)} * size;
 	float sway = sin( uTime * ( 0.5 + rnd2 * 0.5 ) + rnd * 40.0 ) * 0.012 * position.y;
 	float hop = standing * abs( sin( uTime * ( 5.0 + rnd3 * 2.0 ) + rnd * 9.0 ) ) * 0.05;
-	vec3 p = base + right * ( position.x * w + sway ) + vec3( 0.0, position.y * h - ${CROWD.FLOOR.toFixed(3)} * size + hop, 0.0 );
+	vec3 p = base + fwd * ( standing * ${(CROWD.STAND_PIVOT_Z - CROWD.PIVOT_Z).toFixed(3)} ) + right * ( position.x * w + sway ) + vec3( 0.0, position.y * h - ${CROWD.FLOOR.toFixed(3)} * size + hop, 0.0 );
 	vec4 mvPosition = viewMatrix * vec4( p, 1.0 );
 	gl_Position = projectionMatrix * mvPosition;
 	// Depth: a seated fan's legs are nearer the camera than its back when seen from the front, so the

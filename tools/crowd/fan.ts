@@ -16,12 +16,17 @@
 import * as THREE from 'three';
 import { Character } from '../../src/engine/character.ts';
 import { TEAMS, type PlayerDef } from '../../src/data/teams.ts';
-import type { SkeletonBone } from '../../src/engine/body.ts';
+import { SKELETON_BONES, type SkeletonBone } from '../../src/engine/body.ts';
+import type { Clip } from '../../src/engine/anim/clips.ts';
+import clipData from './clips.json';
 import { bodyTypeFor } from '../../src/engine/models/playerModels.ts';
 import { SEAT } from '../../src/engine/crowdLayout.ts';
 import { POSES, type Pose } from './poses.ts';
 
 export type Pass = 'colour' | 'mask';
+
+/** The ready-made clips a pose can take a moment from. */
+export const CLIPS = clipData as unknown as Record<string, Clip>;
 
 export interface FanLook {
   name: string;
@@ -236,7 +241,8 @@ export interface Fan {
   look: FanLook;
   /** The fan and its seat, the middle of the seat at the origin, facing +z. */
   root: THREE.Group;
-  pose(name: string): void;
+  /** Puts it in a pose: one of POSES by name, or a pose itself. */
+  pose(name: string | Pose): void;
   dispose(): void;
 }
 
@@ -359,10 +365,24 @@ export function buildFan(look: FanLook, withSeat = false): Fan {
   const fan: Fan = {
     look,
     root,
-    pose(name: string) {
-      const p: Pose | undefined = POSES[name];
+    pose(name: string | Pose) {
+      const p: Pose | undefined = typeof name === 'string' ? POSES[name] : name;
       if (!p) throw new Error(`fan: no pose ${name}`);
       for (const b of BONES) c.bones[b].quaternion.identity();
+      let rise = 0;
+      if (p.clip) {
+        const cl = CLIPS[p.clip.name];
+        if (!cl) throw new Error(`fan: no clip ${p.clip.name}`);
+        const f = (((p.clip.t / cl.duration) % 1) + 1) % 1 * cl.frames;
+        const i0 = Math.floor(f) % cl.frames;
+        const i1 = (i0 + 1) % cl.frames;
+        const N = SKELETON_BONES.length;
+        SKELETON_BONES.forEach((b, n) => {
+          c.bones[b].quaternion.fromArray(cl.rot, (i0 * N + n) * 4).slerp(q.fromArray(cl.rot, (i1 * N + n) * 4), f - Math.floor(f)).normalize();
+        });
+        // (The clip's drift across the floor is left out: the fan stays at its seat.)
+        rise = (cl.hips[i0 * 3 + 1] + (cl.hips[i1 * 3 + 1] - cl.hips[i0 * 3 + 1]) * (f - Math.floor(f))) * h;
+      }
       for (const [b, r] of Object.entries(p.rot) as [SkeletonBone, [number, number, number]][]) {
         if (!c.bones[b]) continue;
         c.bones[b].quaternion.copy(q.setFromEuler(e.set(r[0] * D, r[1] * D, r[2] * D, 'YXZ')));
@@ -373,7 +393,7 @@ export function buildFan(look: FanLook, withSeat = false): Fan {
         c.hips.position.set(p.sit[0] / sc.x, (lift + p.sit[1]) / sc.y, (p.sit[2] - 0.1) / sc.z);
       } else {
         const s = p.stand ?? [0, 0, 0];
-        c.hips.position.set(s[0] / sc.x, 0.535 * h + s[1] / sc.y, (0.2 + s[2]) / sc.z);
+        c.hips.position.set(s[0] / sc.x, 0.535 * h + rise + s[1] / sc.y, (0.2 + s[2]) / sc.z);
       }
       legs(p);
       // The arms reach for their hands twice: the shoulder moves a little as the arm lifts.

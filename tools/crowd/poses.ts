@@ -29,6 +29,13 @@ export interface Pose {
   stand?: [number, number, number];
   /** Each foot: out from the hip, forward of it, off the floor (metres), and turned out (degrees). */
   feet?: { l?: [number, number, number?, number?]; r?: [number, number, number?, number?] };
+  /**
+   * One moment of a ready-made clip (tools/crowd/clips.json: Mixamo animations baked onto the game's
+   * skeleton by tools/anim/bake.mjs), `t` seconds in. It turns every bone; `rot`, `feet` and `hands`
+   * then change what they name. A standing fan also takes the clip's rise and fall (a jump); a
+   * seated one stays on its seat.
+   */
+  clip?: { name: string; t: number };
   /** Each hand's goal: the arm is bent to reach it. Without one the arm is turned by `rot`. */
   hands?: { l?: HandGoal; r?: HandGoal };
   rot: Partial<Record<SkeletonBone, [number, number, number]>>;
@@ -45,7 +52,6 @@ const both = (g: HandGoal): Pose['hands'] => ({ r: g, l: { ...g, at: [-g.at[0], 
 
 const UPRIGHT: Rot = { hips: [-3, 0, 0], spine: [4, 0, 0], chest: [4, 0, 0], head: [2, 0, 0] };
 const KEEN: Rot = { hips: [2, 0, 0], spine: [5, 0, 0], chest: [5, 0, 0], head: [-4, 0, 0] };
-const UP: Rot = { hips: [-2, 0, 0], spine: [-3, 0, 0], chest: [-4, 0, 0], head: [-6, 0, 0] };
 const THIGHS: HandGoal = { at: [0.075, 0.03, 0.13], from: 'hips', roll: -70, bend: -12 };
 
 export const POSES: Record<string, Pose> = {
@@ -93,21 +99,22 @@ export const POSES: Record<string, Pose> = {
   // --- seated, clapping: hands apart, hands together
   clapA: sit(KEEN, both({ at: [0.1, 0.03, 0.15], pole: [0.6, -1, -0.3], bend: -6 })),
   clapB: sit(KEEN, both({ at: [0.036, 0.05, 0.175], pole: [0.6, -1, -0.3], bend: -6 })),
-
-  // --- on their feet
-  /** Both arms up. */
-  upA: stand(UP, both({ at: [0.115, 0.352, 0.0], pole: [1, -0.1, -0.2], roll: 40 })),
-  upB: stand(UP, both({ at: [0.085, 0.362, 0.02], pole: [1, -0.1, -0.2], roll: 40 }), { stand: [0, 0.04, 0], feet: { l: [0.07, 0, 0.04, 10], r: [0.07, 0, 0.04, 10] } }),
-  /** One fist pumping. */
-  fistA: stand({ ...UP, chest: [-4, 8, 0] }, { r: { at: [0.14, 0.31, 0.06], pole: [1, -0.3, -0.2], roll: 40 }, l: { at: [-0.12, -0.03, 0.06], from: 'hips' } }),
-  fistB: stand({ ...UP, chest: [-2, 8, 0] }, { r: { at: [0.13, 0.17, 0.12], pole: [1, -0.8, -0.2], roll: 40 }, l: { at: [-0.12, -0.03, 0.06], from: 'hips' } }, { stand: [0, -0.03, 0] }),
-  /** Clapping over the head. */
-  highA: stand(UP, both({ at: [0.1, 0.34, 0.03], pole: [1, -0.2, 0.1] })),
-  highB: stand(UP, both({ at: [0.034, 0.355, 0.04], pole: [1, -0.2, 0.1] })),
-  /** Clapping at the chest, stood up. */
-  ovationA: stand({ ...UP, head: [-2, 0, 0] }, both({ at: [0.1, 0.03, 0.15], pole: [0.6, -1, -0.3], bend: -6 })),
-  ovationB: stand({ ...UP, head: [-2, 0, 0] }, both({ at: [0.036, 0.05, 0.175], pole: [0.6, -1, -0.3], bend: -6 })),
 };
 
-/** The two frames of each way of cheering on the feet. */
-export const CHEERS: Record<string, [string, string]> = { up: ['upA', 'upB'], fist: ['fistA', 'fistB'], high: ['highA', 'highB'], ovation: ['ovationA', 'ovationB'] };
+/** A moment of a clip, on the feet in front of the seat. */
+const moment = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ stand: [0, 0, 0], rot: {}, clip: { name, t }, ...more });
+
+/**
+ * The ways of cheering on the feet: three moments each from a Mixamo clip (clips.json), played
+ * round and round.
+ *   up       both arms up, waving
+ *   jump     a crouch, then both arms thrown straight up
+ *   ovation  clapping at the chest: apart, closing, together
+ *   fist     one fist pumping by the head
+ */
+export const CHEERS: Record<string, Pose[]> = {
+  up: [0, 0.35, 1.0].map((t) => moment('cheer', t)),
+  jump: [0.4, 0.52, 0.78].map((t) => moment('victory', t)),
+  ovation: [2.07, 2.25, 2.35].map((t) => moment('clap', t)),
+  fist: [0.05, 0.2, 0.4].map((t) => moment('rally', t)),
+};

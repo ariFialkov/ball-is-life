@@ -12,7 +12,7 @@ import { CROWD, CROWD_M_PER_PX, crowdCell } from '../../src/engine/crowdLayout.t
 import { preloadPlayerModels } from '../../src/engine/models/playerModels.ts';
 import { buildFan, fanLights, setPass } from './fan.ts';
 import { FAN_LOOKS } from './looks.ts';
-import { CHEERS } from './poses.ts';
+import { CHEERS, type Pose } from './poses.ts';
 
 const SS = 4;
 
@@ -42,7 +42,7 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
   const sheets: Sheets = { w: W, h: H, colour: new Uint8ClampedArray(W * H * 4), mask: new Uint8ClampedArray(W * H * 4), clipped: [] };
   const el = (CROWD.ELEVATION * Math.PI) / 180;
   const cam = new THREE.OrthographicCamera();
-  const pivot = new THREE.Vector3(0, 0, CROWD.PIVOT_Z);
+  const pivot = new THREE.Vector3();
 
   /** Draws the scene into one cell of a sheet. */
   const shoot = (into: Uint8ClampedArray, cell: { x: number; y: number; w: number; h: number }): boolean => {
@@ -89,21 +89,23 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
     const fan = buildFan(look);
     scene.add(fan.root);
     const cheer = CHEERS[look.cheer];
-    if (!cheer) throw new Error(`crowd: ${look.name} cheers "${look.cheer}", which is not a cheer`);
-    const frames: { pose: string; standing: boolean; frame: number }[] = [
-      { pose: look.idle, standing: false, frame: 0 },
-      { pose: 'clapA', standing: false, frame: 1 },
-      { pose: 'clapB', standing: false, frame: 2 },
-      { pose: cheer[0], standing: true, frame: 0 },
-      { pose: cheer[1], standing: true, frame: 1 },
+    if (!cheer || cheer.length !== CROWD.STAND_FRAMES) throw new Error(`crowd: ${look.name} cheers "${look.cheer}", which is not a cheer of ${CROWD.STAND_FRAMES} frames`);
+    const claps: string[] = ['clapA', 'clapB'];
+    if (claps.length !== CROWD.SIT_FRAMES - 1) throw new Error('crowd: the seated frames are the resting pose and the clapping ones');
+    const frames: { pose: string | Pose; name: string; standing: boolean; frame: number }[] = [
+      { pose: look.idle, name: look.idle, standing: false, frame: 0 },
+      ...claps.map((c, i) => ({ pose: c, name: c, standing: false, frame: 1 + i })),
+      ...cheer.map((c, i) => ({ pose: c, name: `${look.cheer} ${i}`, standing: true, frame: i })),
     ];
     for (const f of frames) {
       fan.pose(f.pose);
       const yaws = f.standing ? CROWD.STAND_YAWS : CROWD.SIT_YAWS;
+      pivot.set(0, 0, f.standing ? CROWD.STAND_PIVOT_Z : CROWD.PIVOT_Z);
       const hpx = f.standing ? CROWD.STAND_H : CROWD.SIT_H;
-      renderer.setSize(CROWD.CELL_W * SS, hpx * SS, false);
-      cam.left = -CROWD.WORLD_W / 2;
-      cam.right = CROWD.WORLD_W / 2;
+      const wpx = f.standing ? CROWD.STAND_W : CROWD.CELL_W;
+      renderer.setSize(wpx * SS, hpx * SS, false);
+      cam.left = (-wpx * CROWD_M_PER_PX) / 2;
+      cam.right = (wpx * CROWD_M_PER_PX) / 2;
       cam.bottom = -CROWD.FLOOR;
       cam.top = hpx * CROWD_M_PER_PX - CROWD.FLOOR;
       cam.near = 0.1;
@@ -116,7 +118,7 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
         cam.lookAt(pivot);
         const cell = crowdCell(li, f.standing, f.frame, y);
         setPass('colour');
-        if (shoot(sheets.colour, cell)) sheets.clipped.push(`${look.name} ${f.pose} side ${y}`);
+        if (shoot(sheets.colour, cell)) sheets.clipped.push(`${look.name} ${f.name} side ${y}`);
         setPass('mask');
         shoot(sheets.mask, cell);
         done++;
