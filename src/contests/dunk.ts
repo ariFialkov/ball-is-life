@@ -393,6 +393,8 @@ class DunkContest {
     this.comboEl.textContent = label === 'NO DUNK' ? '' : label.toUpperCase();
     s.sub.textContent = `${t.name.toUpperCase()} · TOTAL ${t.scores.reduce((x, y) => x + y, 0)}`;
     if (score >= 44) audio.cheer(1);
+    // The judges' cards go up: the better the dunk, the more of the building is on its feet.
+    if (label !== 'NO DUNK') s.arena.crowd.cheer(score >= 48 ? 1 : score >= 44 ? 0.92 : score >= 39 ? 0.76 : 0.55, 'all');
     t.pause = 2.6;
     t.dunkNo++;
     this.legendEl.innerHTML = '';
@@ -715,6 +717,7 @@ class DunkContest {
       a.made = made;
       if (made) {
         audio.cheer(0.9);
+        s.arena.crowd.cheer(0.8, 'all');
         this.app.camera.shake = 0.25;
       } else {
         audio.rim();

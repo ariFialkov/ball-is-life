@@ -7,3 +7,4 @@ tools/commentary/.cache/
 __pycache__/
 tools/menu-video/.cache/
 public/_dev/
+tools/crowd/.cache/

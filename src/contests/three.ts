@@ -373,6 +373,7 @@ class ThreePointContest {
       t.score += shot.value;
       this.scene.big.textContent = String(t.score);
       audio.cheer(shot.value > 1 ? 0.8 : 0.4);
+      this.scene.arena.crowd.cheer(shot.value > 1 ? 0.8 : 0.5, 'all');
     }
     if (this.turn === t) this.markBoard(t, shot);
     // A bot whose ball did not do what was planned re-plans the balls it has not shot yet.

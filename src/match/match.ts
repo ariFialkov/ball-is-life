@@ -763,6 +763,10 @@ export class Match {
   lastEventText = '';
   debug = false;
   private crowdLevel = 0.2;
+  /** Gives a team's fans in the stands something to cheer (see Crowd.cheer). */
+  private fans(team: number, level: number) {
+    this.arena.crowd.cheer(level, team === this.opts.homeIndex ? 'home' : 'away');
+  }
   shotFeedback: { text: string; at: number; color: string } | null = null;
   paused = false;
   /** Test hook: 'ai' lets the bots drive the controlled player, 'stall' makes the controlled player hold the ball and run from defenders. */
@@ -886,6 +890,7 @@ export class Match {
   dispose() {
     this.opts.scene.remove(this.group);
     for (const a of this.athletes) a.char.dispose();
+    this.arena.dispose();
   }
 
   // ---------------------------------------------------------------------------
@@ -1450,6 +1455,8 @@ export class Match {
     if (this.period >= 4 && !tied) {
       if (this.opts.script && this.opts.script.userWins !== this.margin > 0) this.directorMisses++;
       this.phase = 'end';
+      // The winners' fans are on their feet at the final buzzer.
+      this.fans(this.scores[0] > this.scores[1] ? 0 : 1, 1);
       this.phaseTimer = 4;
       this.events.push({ type: 'end', team: this.margin > 0 ? 0 : 1, text: 'FINAL' });
       for (const a of this.athletes) {
@@ -3523,6 +3530,7 @@ export class Match {
           this.streakPlay(o, 'block');
           this.events.push({ type: 'block', team: o.team, text: `${o.def.last.toUpperCase()} WITH THE BLOCK!`, athlete: o });
           this.crowdLevel = 0.8;
+          this.fans(o.team, 0.82);
           audio.cheer(0.6);
           break;
         }
@@ -3606,6 +3614,7 @@ export class Match {
       if (willMake) {
         this.opts.camera.shake = 0.25;
         this.crowdLevel = 1;
+        this.fans(a.team, 1);
       }
       return;
     }
@@ -3872,6 +3881,7 @@ export class Match {
     this.lastPassTime = this.time;
     this.events.push({ type: 'tip', team: a.team, text: 'ALLEY-OOP!' });
     this.crowdLevel = Math.max(this.crowdLevel, 0.7);
+    this.fans(a.team, 0.6);
     this.pickControlled();
   }
 
@@ -3971,6 +3981,7 @@ export class Match {
       this.shotClock = 24;
       this.defenseTouch(a);
       this.crowdLevel = 0.7;
+      this.fans(a.team, 0.72);
       audio.cheer(0.5);
       this.pickControlled();
       a.reachHeat = 0;
@@ -4283,6 +4294,7 @@ export class Match {
     this.defenseTouch(d);
     this.events.push({ type: 'tip', team: d.team, text: `${d.def.last.toUpperCase()} POKES IT LOOSE` });
     this.crowdLevel = 0.6;
+    this.fans(d.team, 0.5);
   }
 
   private shotClockViolation() {
@@ -5127,6 +5139,7 @@ export class Match {
           this.catchBall(o);
           this.shotClock = 24;
           this.crowdLevel = 0.7;
+          this.fans(o.team, 0.74);
           audio.cheer(0.5);
           return;
         }
@@ -5281,6 +5294,7 @@ export class Match {
       }
       this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} HITS THE FREE THROW`, points: 1, athlete: shooter });
       this.crowdLevel = team === this.opts.homeIndex ? 0.6 : 0.35;
+      this.fans(team, 0.45);
       if (!s.touchedRim) audio.swish();
       this.ball.shot = null;
       this.ball.mode = 'loose';
@@ -5309,6 +5323,8 @@ export class Match {
     const tag = s.oop ? 'ALLEY-OOP SLAM!' : s.dunk ? 'SLAMS IT HOME' : s.value === 3 ? 'FROM DOWNTOWN!' : s.touchedRim ? 'GETS THE ROLL' : 'SWISH';
     this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} ${tag}`, points: s.value, athlete: shooter });
     this.crowdLevel = team === this.opts.homeIndex ? 0.9 : 0.5;
+    // A dunk or an alley-oop lifts the whole section, a three most of it; a plain basket is applause.
+    this.fans(team, s.oop || s.dunk ? 1 : s.value === 3 ? 0.9 : 0.72);
     audio.cheer(team === this.opts.homeIndex ? 0.9 : 0.4);
     if (!s.touchedRim) audio.swish();
     this.ball.shot = null;

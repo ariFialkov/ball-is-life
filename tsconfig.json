@@ -16,5 +16,5 @@
     "resolveJsonModule": true,
     "types": ["vite/client", "@rollerz/sdk", "@rollerz/ragency"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "tools/crowd"]
 }

@@ -375,6 +375,7 @@ export class ContestScene {
     this.clearBalls();
     this.app.renderer.scene.remove(this.group);
     for (const c of this.chars) c.dispose();
+    this.arena.dispose();
   }
 }
 

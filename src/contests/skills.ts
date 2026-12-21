@@ -648,6 +648,7 @@ class SkillsChallenge {
     s.track(r.ball, (made) => {
       if (made) {
         audio.cheer(kind === 'three' ? 0.8 : 0.4);
+        s.arena.crowd.cheer(kind === 'three' ? 0.8 : 0.5, 'all');
         if (kind === 'layup') {
           r.stage = 'three';
           r.busy = false;
@@ -777,6 +778,7 @@ class SkillsChallenge {
         this.app.camera.shake = 0.2;
         s.track(r.ball, () => {
           audio.cheer(0.7);
+          s.arena.crowd.cheer(0.85, 'all');
           if (r.id === USER) s.prompt.textContent = 'SLAM! · OUT TO THE LOGO';
         });
       }

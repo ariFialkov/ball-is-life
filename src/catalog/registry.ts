@@ -11,6 +11,8 @@ import * as P from '../engine/props.ts';
 import { teamLogoCanvas } from '../data/logos.ts';
 import { TEAMS, type TeamDef } from '../data/teams.ts';
 import arenaSrc from '../engine/arena.ts?raw';
+import crowdSrc from '../engine/crowd.ts?raw';
+import crowdLayoutSrc from '../engine/crowdLayout.ts?raw';
 import ballSrc from '../engine/ball.ts?raw';
 import bodySrc from '../engine/body.ts?raw';
 import characterSrc from '../engine/character.ts?raw';
@@ -24,6 +26,8 @@ export const REPO = 'https://github.com/ariFialkov/ball-is-life/blob/main/';
 /** Source text by repo path, for line links and code excerpts. */
 export const SOURCES: Record<string, string> = {
   'src/engine/arena.ts': arenaSrc,
+  'src/engine/crowd.ts': crowdSrc,
+  'src/engine/crowdLayout.ts': crowdLayoutSrc,
   'src/engine/ball.ts': ballSrc,
   'src/engine/body.ts': bodySrc,
   'src/engine/character.ts': characterSrc,
@@ -158,8 +162,8 @@ const assets: AssetDef[] = [
     category: 'Arena',
     tags: ['seating', 'bleachers', 'facade', 'table', 'roof'],
     teamColored: true,
-    description: '14 stepped rows of seating on all four sides, the upper-deck facade band (team primary, slightly emissive), the scorer’s table and the dark roof plane.',
-    reskin: 'Arena.buildStands. Row count/depth/height are the loop constants; the crowd (separate asset) is placed on the same rows, so change both together.',
+    description: '14 stepped rows on all four sides with aisles of stairs across them, the upper-deck facade band (team primary, slightly emissive), the scorer’s table and the dark roof plane.',
+    reskin: 'Arena.buildStands. The rows and aisles are the STAND numbers in engine/crowdLayout.ts, which the crowd (separate asset) seats itself by.',
     sources: [src('src/engine/arena.ts', 'private buildStands', 'Arena.buildStands')],
     view: [0.8, 0.8, 1.0],
     frameIgnore: ['roof'],
@@ -169,11 +173,13 @@ const assets: AssetDef[] = [
     id: 'crowd',
     name: 'Crowd',
     category: 'Arena',
-    tags: ['fans', 'instanced', 'capsule', 'shader', 'animated'],
+    tags: ['fans', 'seats', 'instanced', 'sprites', 'impostor', 'shader', 'animated'],
     teamColored: true,
-    description: 'Thousands of capsule fans in one InstancedMesh (one draw call), coloured per instance from a palette of the home and away team colours plus neutrals. A small vertex-shader patch makes some of them bob.',
-    reskin: 'Arena.buildCrowd. Swap the CapsuleGeometry for a low-poly fan mesh (keep it under ~60 triangles: it is instanced thousands of times). Colours: the palette array. Animation: the onBeforeCompile patch (uTime).',
-    sources: [src('src/engine/arena.ts', 'private buildCrowd', 'Arena.buildCrowd')],
+    description:
+      'Every seat in the stands (one instanced mesh, in the home colour) and a spectator in most of them. The spectators are the player models dressed as fans, drawn ahead of time from every side into sprite sheets (public/crowd); each fan is one card that faces the camera and shows the picture taken from where the camera is. Shirts are tinted per fan in home, away and plain colours; fans clap and get to their feet when the game calls Crowd.cheer.',
+    reskin:
+      'The fans themselves: tools/crowd (looks.ts is the cast, poses.ts how they sit and cheer, fan.ts how a player model is dressed); run node tools/crowd/bake.mjs to redraw the sheets. Sheet layout: engine/crowdLayout.ts. Seats, colours, how many fans and how they react: engine/crowd.ts.',
+    sources: [src('src/engine/crowd.ts', 'export class Crowd', 'Crowd'), src('src/engine/crowdLayout.ts', 'export const CROWD', 'sheet layout'), src('src/engine/crowdLayout.ts', 'export function standSeats', 'standSeats')],
     view: [0.6, 0.9, 1.0],
     build: (ctx) => arenaPart(ctx, 'crowd'),
   },

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { TeamDef } from '../data/teams.ts';
 import { drawLogo } from '../data/logos.ts';
 import { FLOOR_OUT, WOOD_TILE, floorStain, floorStyleFor, woodTexture } from './floor.ts';
+import { Crowd } from './crowd.ts';
+import { STAND } from './crowdLayout.ts';
 import {
   BACKBOARD_BOTTOM,
   BACKBOARD_H,
@@ -30,9 +32,8 @@ export interface ArenaOptions {
 /** Builds the court, hoops, stands, crowd and lighting for a home team's arena. */
 export class Arena {
   readonly group = new THREE.Group();
-  readonly crowd: THREE.InstancedMesh;
+  readonly crowd: Crowd;
   readonly jumbotron: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; texture: THREE.CanvasTexture };
-  private crowdUniform = { value: 0 };
   readonly nets: THREE.LineSegments[] = [];
   readonly home: TeamDef;
 
@@ -45,16 +46,21 @@ export class Arena {
     g.add(this.buildHoop(1));
     g.add(this.buildHoop(-1));
     g.add(this.buildStands(opts.homeTeam));
-    this.crowd = this.buildCrowd(opts.homeTeam, opts.awayTeam ?? opts.homeTeam, opts.mobile);
-    g.add(this.crowd);
+    this.crowd = new Crowd({ home: opts.homeTeam, away: opts.awayTeam ?? opts.homeTeam, mobile: opts.mobile });
+    g.add(this.crowd.group);
     this.jumbotron = this.buildJumbotron();
     g.add(this.buildLights(opts.mobile));
     g.add(this.buildAdBoards(opts.homeTeam));
   }
 
-  /** Animate crowd bob and ad boards. */
+  /** Animates the crowd. */
   update(t: number) {
-    this.crowdUniform.value = t;
+    this.crowd.update(t);
+  }
+
+  /** Frees the crowd's buffers when the arena is done with. */
+  dispose() {
+    this.crowd.dispose();
   }
 
   /**
@@ -292,14 +298,14 @@ export class Arena {
     const grp = new THREE.Group();
     grp.name = 'stands';
     const mat = new THREE.MeshStandardMaterial({ color: 0x15161c, roughness: 0.9 });
-    const rows = 14;
-    const inner = { x: HALF_L + 4.5, z: HALF_W + 4.5 };
+    const rows = STAND.ROWS;
+    const inner = { x: STAND.INNER_X, z: STAND.INNER_Z };
     for (let r = 0; r < rows; r++) {
-      const d = r * 0.95;
-      const h = 0.45 + r * 0.42;
+      const d = r * STAND.STEP;
+      const h = STAND.BASE + r * STAND.RISE;
       const lx = (inner.x + d) * 2 + 1.9;
       const lz = (inner.z + d) * 2 + 1.9;
-      const step = 0.95;
+      const step = STAND.STEP;
       const sideA = new THREE.Mesh(new THREE.BoxGeometry(lx, h, step), mat);
       sideA.position.set(0, h / 2, inner.z + d + step / 2);
       const sideB = sideA.clone();
@@ -314,12 +320,46 @@ export class Arena {
         grp.add(m);
       }
     }
+    // The aisles: a paler strip of stairs across every row (a half step on each tread), in one mesh.
+    {
+      const boxes: [number, number, number, number, number, number][] = [];
+      for (let r = 0; r < rows; r++) {
+        const d = r * STAND.STEP;
+        const y = STAND.BASE + r * STAND.RISE;
+        const w = STAND.AISLE_W;
+        const put = (along: number, out: number, side: boolean, sign: number) => {
+          // The tread's own strip, a touch proud of it, and the half step at its back.
+          for (const [dy, h, dd, depth] of [
+            [0.004, 0.008, STAND.STEP / 2, STAND.STEP],
+            [STAND.RISE / 4, STAND.RISE / 2, STAND.STEP * 0.75, STAND.STEP / 2],
+          ]) {
+            const o = sign * (out + d + dd);
+            if (side) boxes.push([along, y + dy, o, w, h, depth]);
+            else boxes.push([o, y + dy, along, depth, h, w]);
+          }
+        };
+        for (const a of STAND.AISLES_SIDE) for (const s of [-1, 1]) put(a, inner.z, true, s);
+        for (const a of STAND.AISLES_END) for (const s of [-1, 1]) put(a, inner.x, false, s);
+      }
+      const stairs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x343842, roughness: 0.9 }), boxes.length);
+      stairs.name = 'standAisles';
+      const o = new THREE.Object3D();
+      boxes.forEach(([x, y, z, w, h, dep], i) => {
+        o.position.set(x, y, z);
+        o.scale.set(w, h, dep);
+        o.updateMatrix();
+        stairs.setMatrixAt(i, o.matrix);
+      });
+      stairs.instanceMatrix.needsUpdate = true;
+      stairs.frustumCulled = false;
+      grp.add(stairs);
+    }
     // Upper deck facade band in team colour.
     // Upper deck facade: a thin ring of four slabs (not a solid box, so cameras above it still see the court).
     const bandMat = new THREE.MeshStandardMaterial({ color: team.colors.primary, emissive: new THREE.Color(team.colors.primary).multiplyScalar(0.25), roughness: 0.5 });
-    const bx = inner.x + rows * 0.95 + 1.5;
-    const bz = inner.z + rows * 0.95 + 1.5;
-    const by = 0.45 + rows * 0.42 + 1.2;
+    const bx = inner.x + rows * STAND.STEP + 1.5;
+    const bz = inner.z + rows * STAND.STEP + 1.5;
+    const by = STAND.BASE + rows * STAND.RISE + 1.2;
     for (const [w, d, x, z] of [
       [bx * 2 + 1, 0.5, 0, bz],
       [bx * 2 + 1, 0.5, 0, -bz],
@@ -343,60 +383,6 @@ export class Arena {
     roof.position.y = 24;
     grp.add(roof);
     return grp;
-  }
-
-  private buildCrowd(home: TeamDef, away: TeamDef, mobile: boolean): THREE.InstancedMesh {
-    const rows = mobile ? 9 : 14;
-    const inner = { x: HALF_L + 4.5, z: HALF_W + 4.5 };
-    const positions: { x: number; z: number; y: number }[] = [];
-    const spacing = mobile ? 0.9 : 0.62;
-    for (let r = 0; r < rows; r++) {
-      const d = r * 0.95 + 0.45;
-      const y = 0.45 + r * 0.42;
-      const lx = inner.x + d - 0.3;
-      const lz = inner.z + d - 0.3;
-      for (let x = -lx; x <= lx; x += spacing) {
-        if (Math.random() < 0.08) continue;
-        positions.push({ x: x + (Math.random() - 0.5) * 0.2, z: inner.z + d, y });
-        positions.push({ x: x + (Math.random() - 0.5) * 0.2, z: -(inner.z + d), y });
-      }
-      for (let z = -lz + 2; z <= lz - 2; z += spacing) {
-        if (Math.random() < 0.08) continue;
-        positions.push({ x: inner.x + d, z: z + (Math.random() - 0.5) * 0.2, y });
-        positions.push({ x: -(inner.x + d), z: z + (Math.random() - 0.5) * 0.2, y });
-      }
-    }
-    const geo = new THREE.CapsuleGeometry(0.17, 0.42, 3, 6);
-    geo.translate(0, 0.5, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const uniform = this.crowdUniform;
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = uniform;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
-        .replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\n float bob = sin(uTime * 2.6 + float(gl_InstanceID) * 0.71) * 0.5 + 0.5;\n transformed.y += bob * bob * 0.08 * step(0.7, fract(float(gl_InstanceID) * 0.137));',
-        );
-    };
-    const mesh = new THREE.InstancedMesh(geo, mat, positions.length);
-    mesh.name = 'crowd';
-    const dummy = new THREE.Object3D();
-    const palette = [home.colors.primary, home.colors.primary, home.colors.secondary, away.colors.primary, '#222222', '#dddddd', '#4a4a52', '#8a2a2a', '#2a4a8a'];
-    const color = new THREE.Color();
-    positions.forEach((p, i) => {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.y = Math.atan2(-p.x, -p.z) + (Math.random() - 0.5) * 0.4;
-      const s = 0.85 + Math.random() * 0.3;
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      color.set(palette[Math.floor(Math.random() * palette.length)]).multiplyScalar(0.7 + Math.random() * 0.4);
-      mesh.setColorAt(i, color);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    return mesh;
   }
 
   private buildJumbotron() {
