@@ -234,6 +234,12 @@ export class Booth {
     this.silence();
   }
 
+  /** Whether anybody is talking right now (the crowd makes room): 0 or 1. */
+  get speaking(): number {
+    const now = this.playing.length ? (audio.voiceBus()?.ctx.currentTime ?? 0) : 0;
+    return this.playing.some((p) => p.end > now) ? 1 : 0;
+  }
+
   update(dt: number, events: MatchEvent[]) {
     if (!this.enabled || this.dead) return;
     this.t += dt;

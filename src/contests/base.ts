@@ -7,6 +7,7 @@ import { Ball, type BallStyle } from '../engine/ball.ts';
 import { Character } from '../engine/character.ts';
 import { RIM_H } from '../engine/constants.ts';
 import { audio } from '../engine/audio.ts';
+import { CrowdNoise } from '../engine/crowdNoise.ts';
 import { Rng, clamp } from '../core/rng.ts';
 import { store } from '../app/store.ts';
 import type { Id } from './plan.ts';
@@ -93,6 +94,10 @@ interface TrackedBall {
 export class ContestScene {
   readonly group = new THREE.Group();
   readonly arena: Arena;
+  /** The crowd: everybody's, tonight. */
+  readonly noise = new CrowdNoise(store.data.settings.crowd);
+  private heat = 0.22;
+  private lastGroan = -9;
   readonly hud: HTMLElement;
   readonly big: HTMLElement;
   readonly prompt: HTMLElement;
@@ -223,6 +228,7 @@ export class ContestScene {
         else if (!s.scored && ((b.pos.y < 1.25 && b.vel.y < 0) || this.time - t.releasedAt > 4)) made = false;
         if (made !== null) {
           if (made && !s.touchedRim) audio.swish();
+          if (!made) this.groan();
           const cb = t.onResolve;
           t.onResolve = null;
           b.shot = null;
@@ -233,6 +239,19 @@ export class ContestScene {
       }
       if (!t.onResolve && this.time > t.expire) this.removeBall(b);
     }
+  }
+
+  /** Something good: `how` 0 (a point) to 1 (the best thing anybody has seen all night). */
+  cheer(how: number) {
+    this.noise.react(how >= 0.88 ? 'cheer-big' : how >= 0.55 ? 'cheer' : 'cheer-small', 0.35 + 0.55 * how);
+    this.heat = Math.max(this.heat, 0.25 + 0.65 * how);
+  }
+
+  /** Something missed (not every one of a rack of balls). */
+  groan(how = 0.4) {
+    if (this.time - this.lastGroan < 3.5) return;
+    this.lastGroan = this.time;
+    this.noise.react('aww', how);
   }
 
   /** Instantly finish every shot in the air with the real physics (for skipping). */
@@ -365,11 +384,14 @@ export class ContestScene {
   update(dt: number) {
     this.time += dt;
     this.arena.update(this.time);
+    this.heat += (0.22 - this.heat) * (1 - Math.exp(-dt * 0.45));
+    this.noise.update(dt, this.heat);
     this.app.camera.update(dt, this.app.camera.manualLook, this.time);
   }
 
   destroy() {
     this.closePicker();
+    this.noise.stop();
     this.hud.remove();
     this.app.touch.setVisible(false);
     this.clearBalls();

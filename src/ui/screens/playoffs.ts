@@ -10,6 +10,7 @@ import { gameScreen } from './game.ts';
 import { resultsScreen, type ResultRound } from './results.ts';
 import { menuScreen } from './menu.ts';
 import { audio } from '../../engine/audio.ts';
+import { crowdCheer, preloadCrowdNoise } from '../../engine/crowdNoise.ts';
 import { platform, type Round } from '../../platform/rollerz.ts';
 import { matchupChance } from '../../platform/lines.ts';
 import { liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
@@ -228,6 +229,7 @@ function drawScreen(app: App, save: PlayoffSave): Screen {
     audio.click();
     if (line) fx.burstAt(line, [teamAccent(team), '#ffffff'], id === save.teamId ? 40 : 14);
   };
+  if (store.data.settings.crowd) preloadCrowdNoise();
   const finish = () => {
     if (done) return;
     done = true;
@@ -241,7 +243,7 @@ function drawScreen(app: App, save: PlayoffSave): Screen {
     go.innerHTML = '';
     go.append(h('span', {}, 'TO THE BRACKET'), arrow());
     fx.confetti([teamAccent(mine), '#ffffff', mine.colors.secondary], 90);
-    audio.cheer(0.6);
+    if (store.data.settings.crowd) crowdCheer(0.6);
   };
   go.onclick = () => {
     audio.click();

@@ -46,6 +46,8 @@ export interface Settings {
   coopSwap: boolean;
   /** The broadcast booth (two commentators) during games. */
   commentary: boolean;
+  /** The crowd's noise: its murmur, its reactions, its chants. */
+  crowd: boolean;
 }
 
 export interface CareerGameLog {
@@ -131,7 +133,7 @@ const VERSION = 2;
 function defaults(): SaveData {
   return {
     version: VERSION,
-    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true },
+    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true, crowd: true },
     career: null,
     playoffs: null,
     rounds: [],

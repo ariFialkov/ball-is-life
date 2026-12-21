@@ -108,6 +108,32 @@ series and to rosters that keep getting updated.
     lines are recorded; a full recording takes a few hours on four CPU cores. The clips are packed
     per voice and per team into `public/commentary` and cached by the service worker.
 
+- **Crowd noise.** The building is the home team's, and it follows the game (it can be turned off in Settings).
+  - What you hear (`src/match/fans.ts`): the noise rises as the ball gets nearer the basket, with room to
+    shoot, on the break, as the shot clock runs down and at the end of a close game, and settles slowly.
+    A home basket is a roar (bigger for a three, the roof comes off for a dunk or a late one), a home miss
+    is an "awww", a crossover that drops somebody or a visitors' dunk an "oooh"; a foul on the home team is
+    booed, and so is standing around with the ball. The crowd goes quiet for its own free throws and howls
+    at the visitors'. It plays under the commentary, and makes room while somebody is talking.
+  - The chants: **DE-FENSE** (stamp, stamp) when the visitors are set up, stopping dead when the shot goes
+    up; **LET'S GO** and the team's name, with the claps, after a run or between quarters; **M-V-P** for the
+    home team's own star (its top scorer, or a man on fire) at the free-throw line or after he scores;
+    **AIR-BALL** for a visitor who misses everything. The people in the stands clap along.
+  - The sounds (`tools/crowdnoise/bake.py`) are real crowds: 39 field recordings from freesound.org (a
+    college basketball game, hockey arenas, football grounds, boxing halls), every one put in the public
+    domain (CC0) by whoever recorded it. `tools/crowdnoise/sources.json` lists them with their authors and
+    pages; none needs a credit or a licence. They are cut into three background loops and 14 reactions.
+  - There is no recording of the right chants that a game may use, so those are made
+    (`tools/crowdnoise/chant.py`): 54 stock synthetic voices (Kokoro, Apache licence) say each syllable,
+    each stands in for a couple of people, and every syllable is stretched to the beat, raised to a shout
+    and placed somewhere in the arena. DE-FENSE runs at the pace of a real one (2.04 seconds a round).
+    That alone sounds like machines, so it mostly gives the words: real yelling and roaring crowds are then
+    shaped to its mouths, and those are most of what is heard. The claps and stamps are real.
+  - `public/crowd-noise` holds one file for every game (`crowd.mp3`), one small one per home team and an
+    index; `src/engine/crowdNoise.ts` plays them. To make them again: `pip install numpy scipy pyworld
+    kokoro-onnx pyarrow requests`, `python tools/crowdnoise/fetch.py` (the recordings), then
+    `python tools/crowdnoise/bake.py <folder with kokoro-v1.0.onnx and voices-v1.0.bin>`.
+
 ## Asset catalog (for artists)
 
 `asset-catalog/` is a second page, deployed with the game at **`<pages-url>/asset-catalog/`** (e.g. `https://arifialkov.github.io/ball-is-life/asset-catalog/`; locally `npm run dev` then `/asset-catalog/`). It lists every 3D asset in the game: the arena (court, hoops, stands, crowd, jumbotron, ad boards, lights), the player body and skeleton, all 24 team kits, the balls, the All-Star contest props and the team crests.
@@ -291,7 +317,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 - Ball physics: ballistic flight with rim (torus), backboard and floor collisions; scripted makes get a soft rim, scripted misses a realistic rattle-out.
 - 2K-style camera behind the offense (flips with possession) plus a broadcast camera and a cinematic multi-shot reel that plays an all-bot game behind the main menu with a red-and-blue/film-grain/scanline overlay.
 - PWA: `public/manifest.json` + `public/sw.js` (app-shell precache, stale-while-revalidate runtime cache, installable on iOS/Android/desktop). Fullscreen, safe-area aware, portrait and landscape.
-- Procedural WebAudio SFX (bounces, swish, rim, buzzer, crowd reactions on big plays; no constant background bed) with no audio files.
+- Procedural WebAudio SFX (bounces, swish, rim, buzzer, whistle) with no audio files. The commentary and the crowd are recordings (see Presentation).
 
 ### Debug / test hooks
 

@@ -7,6 +7,7 @@ import { ReplayRecorder, type Clip } from '../../match/replay.ts';
 import * as THREE from 'three';
 import { coopDevices } from '../coop.ts';
 import { Booth } from '../../commentary/booth.ts';
+import { Fans } from '../../match/fans.ts';
 
 export interface GameResult {
   scores: [number, number];
@@ -47,6 +48,9 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   const booth = new Booth(match, store.data.settings.commentary && app.timeScale === 1);
   booth.intro();
   (window as any).__booth = booth;
+  // The crowd's noise (likewise).
+  const fans = new Fans(match, store.data.settings.crowd && app.timeScale === 1);
+  (window as any).__fans = fans;
   (window as any).__hud = hud;
   const touchSetting = store.data.settings.touch;
   const showTouch = touchSetting === 'on' || (touchSetting === 'auto' && app.mobile);
@@ -186,7 +190,6 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     handedOff = true;
     opts.onTick?.(match);
     const result: GameResult = { scores: [match.scores[0], match.scores[1]], userWon: match.scores[0] > match.scores[1], match };
-    audio.cheer(0.5);
     destroy();
     // While the round settles with the platform, the final stays up (not an empty court).
     el.appendChild(h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, 'FINAL'), h('div', { class: 'scoreline' }, `${result.scores[0]} – ${result.scores[1]}`), h('div', { class: 'muted' }, 'SETTLING THE ROUND...')));
@@ -197,6 +200,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     app.input.coop = null;
     hud.destroy();
     booth.destroy();
+    fans.destroy();
     app.touch.setVisible(false);
     dialog?.remove();
     simOverlay?.remove();
@@ -221,6 +225,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.camera.update(dt, app.camera.manualLook, t);
         for (const x of match.athletes) if (x.onCourt) x.char.update(dt, 0);
         booth.update(dt, []);
+        fans.update(dt, [], booth.speaking);
         if (stageT > 4.6 || (stageT > 0.4 && anyPress())) beginPlay();
         return;
       }
@@ -242,6 +247,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.camera.manualLook.set(replay.focus.x, THREE.MathUtils.clamp(replay.focus.y, 1.1, 3.2), replay.focus.z);
         app.camera.update(dt, app.camera.manualLook, t);
         booth.update(dt, []);
+        fans.update(dt, [], booth.speaking);
         if (at >= c.times[c.times.length - 1] || (replay.t > 0.3 && anyPress())) endReplay();
         return;
       }
@@ -284,6 +290,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
       const events = match.takeEvents();
       hud.update(dt, match, events);
       booth.update(dt, events);
+      fans.update(dt, events, booth.speaking);
       if (broadcast) {
         rec.capture(dt);
         // Highlights: made dunks, threes and blocks (clutch time and our team count for more).

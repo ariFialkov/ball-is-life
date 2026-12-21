@@ -1,0 +1,197 @@
+{
+ "pieces": {
+  "bed-murmur": {
+   "file": "crowd.mp3",
+   "at": 0.25,
+   "dur": 15.0,
+   "loop": true
+  },
+  "bed-buzz": {
+   "file": "crowd.mp3",
+   "at": 15.87,
+   "dur": 13.0,
+   "loop": true
+  },
+  "bed-roar": {
+   "file": "crowd.mp3",
+   "at": 29.49,
+   "dur": 11.0,
+   "loop": true
+  },
+  "cheer-1": {
+   "file": "crowd.mp3",
+   "at": 40.86,
+   "dur": 7.3
+  },
+  "cheer-2": {
+   "file": "crowd.mp3",
+   "at": 48.28,
+   "dur": 7.5
+  },
+  "cheer-3": {
+   "file": "crowd.mp3",
+   "at": 55.9,
+   "dur": 7.3
+  },
+  "cheer-big": {
+   "file": "crowd.mp3",
+   "at": 63.32,
+   "dur": 9.3
+  },
+  "cheer-small": {
+   "file": "crowd.mp3",
+   "at": 72.74,
+   "dur": 5.1
+  },
+  "applause": {
+   "file": "crowd.mp3",
+   "at": 77.96,
+   "dur": 6.0
+  },
+  "win": {
+   "file": "crowd.mp3",
+   "at": 84.08,
+   "dur": 15.3
+  },
+  "aww-1": {
+   "file": "crowd.mp3",
+   "at": 99.5,
+   "dur": 5.4492
+  },
+  "aww-2": {
+   "file": "crowd.mp3",
+   "at": 105.0692,
+   "dur": 4.5615
+  },
+  "aww-3": {
+   "file": "crowd.mp3",
+   "at": 109.7507,
+   "dur": 5.6868
+  },
+  "ooh-1": {
+   "file": "crowd.mp3",
+   "at": 115.5575,
+   "dur": 5.7
+  },
+  "ooh-2": {
+   "file": "crowd.mp3",
+   "at": 121.3775,
+   "dur": 4.4809
+  },
+  "boo-1": {
+   "file": "crowd.mp3",
+   "at": 125.9784,
+   "dur": 6.9
+  },
+  "boo-2": {
+   "file": "crowd.mp3",
+   "at": 132.9984,
+   "dur": 5.9
+  },
+  "defense": {
+   "file": "crowd.mp3",
+   "at": 139.2684,
+   "dur": 4.08,
+   "loop": true,
+   "period": 2.04
+  },
+  "mvp": {
+   "file": "crowd.mp3",
+   "at": 143.9684,
+   "dur": 4.4,
+   "loop": true,
+   "period": 2.2
+  },
+  "airball": {
+   "file": "crowd.mp3",
+   "at": 148.9884,
+   "dur": 4.8,
+   "loop": true,
+   "period": 2.4
+  },
+  "go-ncv": {
+   "file": "go-ncv.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-hpk": {
+   "file": "go-hpk.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-rms": {
+   "file": "go-rms.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-ngf": {
+   "file": "go-ngf.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-cap": {
+   "file": "go-cap.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-bay": {
+   "file": "go-bay.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-stl": {
+   "file": "go-stl.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-pac": {
+   "file": "go-pac.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-mtv": {
+   "file": "go-mtv.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-hls": {
+   "file": "go-hls.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-svp": {
+   "file": "go-svp.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  },
+  "go-atl": {
+   "file": "go-atl.mp3",
+   "at": 0.25,
+   "dur": 8.0,
+   "loop": true,
+   "period": 4.0
+  }
+ }
+}

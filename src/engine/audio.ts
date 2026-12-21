@@ -1,4 +1,4 @@
-/** Tiny procedural sound engine (no audio assets required). */
+/** The sound engine: the game's own small sounds (ball, rim, whistle, buttons), and the buses the commentary and the crowd play through. */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -59,46 +59,22 @@ export class AudioEngine {
     if (this.master) this.master.gain.value = v ? 0.6 : 0;
   }
 
-  /** The crowd has no constant background bed (it read as cabin hum); it only reacts to plays. */
-  crowd(_level: number) {}
-
-  /**
-   * A crowd reaction: a short swell of voices (several detuned band-passed
-   * noise layers with a fast rise and a natural decay), only when something happens.
-   */
-  cheer(intensity = 1) {
+  private crowdIn: AudioNode | null = null;
+  /** Where the crowd (crowdNoise.ts) goes in: a gentle limiter, so a roar over a chant never overloads. */
+  crowdBus(): { ctx: AudioContext; input: AudioNode } | null {
     const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
-    const now = ctx.currentTime;
-    const dur = 1.1 + intensity * 0.9;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    const out = ctx.createGain();
-    out.gain.setValueAtTime(0.0001, now);
-    out.gain.exponentialRampToValueAtTime(0.09 + 0.16 * intensity, now + 0.12);
-    out.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    out.connect(this.master!);
-    // Voices: a few formant-like bands, slightly detuned, so it reads as people rather than wind.
-    for (const [f, q, g] of [
-      [520, 3.5, 0.7],
-      [1150, 4, 0.55],
-      [2300, 5, 0.3],
-    ]) {
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.playbackRate.value = 0.94 + Math.random() * 0.12;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = f * (0.95 + Math.random() * 0.1);
-      bp.Q.value = q;
-      const gn = ctx.createGain();
-      gn.gain.value = g;
-      src.connect(bp).connect(gn).connect(out);
-      src.start(now);
-      src.stop(now + dur);
+    if (!ctx || !this.master) return null;
+    if (!this.crowdIn) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 10;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.01;
+      comp.release.value = 0.3;
+      comp.connect(this.master);
+      this.crowdIn = comp;
     }
+    return { ctx, input: this.crowdIn };
   }
 
   private noiseBurst(duration: number, freq: number, q: number, gain: number, type: BiquadFilterType = 'bandpass') {

@@ -35,6 +35,7 @@ export function settingsScreen(app: App, tab = 0): Screen {
     toggle('Camera', [{ v: '2k', l: '2K CAM' }, { v: 'broadcast', l: 'BROADCAST' }], () => s.camera, (v) => (s.camera = v)),
     toggle('Sound', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.sound ? 1 : 0), (v) => { s.sound = v === 1; audio.setEnabled(s.sound && !platform.platformMuted); }),
     toggle('Commentary', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.commentary ? 1 : 0), (v) => (s.commentary = v === 1)),
+    toggle('Crowd noise', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.crowd ? 1 : 0), (v) => (s.crowd = v === 1)),
     toggle('Touch controls', [{ v: 'auto', l: 'AUTO' }, { v: 'on', l: 'ON' }, { v: 'off', l: 'OFF' }], () => s.touch, (v) => (s.touch = v)),
   );
 

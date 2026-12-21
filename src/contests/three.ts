@@ -372,7 +372,7 @@ class ThreePointContest {
     if (made) {
       t.score += shot.value;
       this.scene.big.textContent = String(t.score);
-      audio.cheer(shot.value > 1 ? 0.8 : 0.4);
+      this.scene.cheer(shot.value > 1 ? 0.8 : 0.4);
       this.scene.arena.crowd.cheer(shot.value > 1 ? 0.8 : 0.5, 'all');
     }
     if (this.turn === t) this.markBoard(t, shot);

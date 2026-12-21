@@ -303,6 +303,8 @@ export interface MatchEvent {
   text: string;
   points?: number;
   athlete?: Athlete;
+  /** A miss that never touched the rim. */
+  air?: boolean;
   /** 'call' events (for the commentary, never shown): what happened. */
   kind?: 'shot' | 'ankles' | 'pumpfake' | 'catch' | 'move' | 'stepback' | 'screen';
   /** The defender on the wrong end of it (ankles, pump fake, step-back). */
@@ -762,7 +764,6 @@ export class Match {
   fastForwarding = false;
   lastEventText = '';
   debug = false;
-  private crowdLevel = 0.2;
   /** Gives a team's fans in the stands something to cheer (see Crowd.cheer). */
   private fans(team: number, level: number) {
     this.arena.crowd.cheer(level, team === this.opts.homeIndex ? 'home' : 'away');
@@ -1812,8 +1813,6 @@ export class Match {
     cam.update(dt, this.ball.pos, this.time);
 
     this.arena.update(this.time);
-    this.crowdLevel += (0.2 - this.crowdLevel) * dt * 0.5;
-    audio.crowd(this.crowdLevel);
     if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4)) this.drawBoard();
   }
 
@@ -3529,9 +3528,7 @@ export class Match {
           o.stats.blk++;
           this.streakPlay(o, 'block');
           this.events.push({ type: 'block', team: o.team, text: `${o.def.last.toUpperCase()} WITH THE BLOCK!`, athlete: o });
-          this.crowdLevel = 0.8;
           this.fans(o.team, 0.82);
-          audio.cheer(0.6);
           break;
         }
       }
@@ -3613,7 +3610,6 @@ export class Match {
       else this.events.push({ type: 'tip', team: a.team, text: 'OFF THE BACK IRON' });
       if (willMake) {
         this.opts.camera.shake = 0.25;
-        this.crowdLevel = 1;
         this.fans(a.team, 1);
       }
       return;
@@ -3880,7 +3876,6 @@ export class Match {
     this.giveBall(a);
     this.lastPassTime = this.time;
     this.events.push({ type: 'tip', team: a.team, text: 'ALLEY-OOP!' });
-    this.crowdLevel = Math.max(this.crowdLevel, 0.7);
     this.fans(a.team, 0.6);
     this.pickControlled();
   }
@@ -3980,9 +3975,7 @@ export class Match {
       a.char.setState('catch');
       this.shotClock = 24;
       this.defenseTouch(a);
-      this.crowdLevel = 0.7;
       this.fans(a.team, 0.72);
-      audio.cheer(0.5);
       this.pickControlled();
       a.reachHeat = 0;
       return;
@@ -4293,7 +4286,6 @@ export class Match {
     this.ball.pass = null;
     this.defenseTouch(d);
     this.events.push({ type: 'tip', team: d.team, text: `${d.def.last.toUpperCase()} POKES IT LOOSE` });
-    this.crowdLevel = 0.6;
     this.fans(d.team, 0.5);
   }
 
@@ -5138,9 +5130,7 @@ export class Match {
           this.events.push({ type: 'steal', team: o.team, text: `${o.def.last.toUpperCase()} JUMPS THE LANE!`, athlete: o });
           this.catchBall(o);
           this.shotClock = 24;
-          this.crowdLevel = 0.7;
           this.fans(o.team, 0.74);
-          audio.cheer(0.5);
           return;
         }
       }
@@ -5275,7 +5265,7 @@ export class Match {
       return;
     }
     this.lastShotMissedAt = this.time;
-    this.events.push({ type: 'miss', team: s.shooterTeam as 0 | 1, text: '' });
+    this.events.push({ type: 'miss', team: s.shooterTeam as 0 | 1, text: '', air: !s.touchedRim && !s.dunk });
     const shooter = this.athletes[this.athleteIndex(s.shooterTeam as 0 | 1, s.shooterIndex)];
     if (shooter) this.streakShot(shooter, false, !!s.bad);
     if (s.zone) noteShot(this.shotBooks[s.shooterTeam as 0 | 1], s.zone, 0);
@@ -5293,7 +5283,6 @@ export class Match {
         shooter.stats.ftm++;
       }
       this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} HITS THE FREE THROW`, points: 1, athlete: shooter });
-      this.crowdLevel = team === this.opts.homeIndex ? 0.6 : 0.35;
       this.fans(team, 0.45);
       if (!s.touchedRim) audio.swish();
       this.ball.shot = null;
@@ -5322,10 +5311,8 @@ export class Match {
     }
     const tag = s.oop ? 'ALLEY-OOP SLAM!' : s.dunk ? 'SLAMS IT HOME' : s.value === 3 ? 'FROM DOWNTOWN!' : s.touchedRim ? 'GETS THE ROLL' : 'SWISH';
     this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} ${tag}`, points: s.value, athlete: shooter });
-    this.crowdLevel = team === this.opts.homeIndex ? 0.9 : 0.5;
     // A dunk or an alley-oop lifts the whole section, a three most of it; a plain basket is applause.
     this.fans(team, s.oop || s.dunk ? 1 : s.value === 3 ? 0.9 : 0.72);
-    audio.cheer(team === this.opts.homeIndex ? 0.9 : 0.4);
     if (!s.touchedRim) audio.swish();
     this.ball.shot = null;
     this.ball.mode = 'loose';

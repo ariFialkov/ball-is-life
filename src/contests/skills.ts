@@ -610,7 +610,7 @@ class SkillsChallenge {
   private passResult(r: Run, hit: boolean) {
     const s = this.scene;
     if (hit) {
-      audio.cheer(0.4);
+      s.cheer(0.4);
       r.stage = 'layup';
       r.busy = false;
       r.regain = 0.15;
@@ -647,7 +647,7 @@ class SkillsChallenge {
     r.busy = true;
     s.track(r.ball, (made) => {
       if (made) {
-        audio.cheer(kind === 'three' ? 0.8 : 0.4);
+        s.cheer(kind === 'three' ? 0.8 : 0.4);
         s.arena.crowd.cheer(kind === 'three' ? 0.8 : 0.5, 'all');
         if (kind === 'layup') {
           r.stage = 'three';
@@ -714,7 +714,7 @@ class SkillsChallenge {
       k.done = true;
       const s = this.scene;
       if (k.hit) {
-        audio.cheer(0.4);
+        s.cheer(0.4);
         r.stage = 'dunk';
         if (r.id === USER) s.prompt.textContent = 'THROUGH IT! · NOW GO DUNK';
       } else {
@@ -777,7 +777,7 @@ class SkillsChallenge {
         r.ball.shot = { side: 1, willMake: true, shooterTeam: 0, shooterIndex: 0, value: 2, releasedAt: s.time, scored: false, touchedRim: false, dunk: true };
         this.app.camera.shake = 0.2;
         s.track(r.ball, () => {
-          audio.cheer(0.7);
+          s.cheer(0.7);
           s.arena.crowd.cheer(0.85, 'all');
           if (r.id === USER) s.prompt.textContent = 'SLAM! · OUT TO THE LOGO';
         });

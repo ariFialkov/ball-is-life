@@ -10,6 +10,7 @@ import { gameScreen } from './game.ts';
 import { resultsScreen } from './results.ts';
 import { menuScreen } from './menu.ts';
 import { audio } from '../../engine/audio.ts';
+import { crowdCheer, preloadCrowdNoise } from '../../engine/crowdNoise.ts';
 import { Rng } from '../../core/rng.ts';
 import { scriptForResult } from '../../core/script.ts';
 import { GRADES, gradeGame, nextMinutes } from '../../career/progress.ts';
@@ -297,7 +298,7 @@ function draftScreen(app: App, b: Build): Screen {
     );
     f.el.classList.add('called');
     fx.confetti([teamAccent(team), '#ffffff', team.colors.secondary]);
-    audio.cheer(1);
+    if (store.data.settings.crowd) crowdCheer(0.9);
   };
 
   // The show: each pick is put on the clock, then called. The player's own pick takes its time.
@@ -305,6 +306,7 @@ function draftScreen(app: App, b: Build): Screen {
   let phase: 'intro' | 'clock' | 'call' | 'rest' | 'done' = 'intro';
   let t = 0;
   const tick = stopwatch();
+  if (store.data.settings.crowd) preloadCrowdNoise();
   const finish = () => {
     if (phase === 'done') return;
     const wasCalled = phase === 'rest';

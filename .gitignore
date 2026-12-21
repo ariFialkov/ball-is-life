@@ -8,3 +8,4 @@ __pycache__/
 tools/menu-video/.cache/
 public/_dev/
 tools/crowd/.cache/
+tools/crowdnoise/.cache/
