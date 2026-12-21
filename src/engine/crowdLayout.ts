@@ -12,6 +12,11 @@
 export const CROWD = {
   /** How many different fans there are. */
   LOOKS: 16,
+  /**
+   * The looks that pump a fist in their seat where the others clap (frames 1 and 2 of the seated
+   * ones): they only do it for a better play than a clap takes.
+   */
+  KEEN_LOOKS: [1, 2, 5, 6, 10, 14],
   SIT_FRAMES: 3,
   STAND_FRAMES: 3,
   /** Sides a seated fan is drawn from (every 30 degrees) and a standing one (every 45). */

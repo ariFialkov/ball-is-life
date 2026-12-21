@@ -113,7 +113,7 @@ function makeSeat(mobile: boolean): THREE.BufferGeometry {
 
 const VERT = /* glsl */ `
 attribute vec4 aSeat;   // the middle of the seat on its tread, and the way it faces
-attribute vec4 aFan;    // which look, size, a number of its own (0..1), the side it is on (0 home, 1 away)
+attribute vec4 aFan;    // which look, size, a number of its own (0..1), the side it is on (0 home, 1 away) plus 0.25 for a fan that pumps a fist in its seat
 attribute vec3 aTop;
 attribute vec3 aAccent;
 attribute float aTone;
@@ -132,9 +132,11 @@ void main() {
 	float rnd2 = fract( rnd * 57.31 + 0.137 );
 	float rnd3 = fract( rnd * 191.7 + 0.61 );
 	float mood = aFan.w < 0.5 ? uMood.x : uMood.y;
+	float keen = step( 0.125, fract( aFan.w ) );
 	// The more a moment means to its side, the more of the crowd claps, then stands.
 	float standing = step( 0.7 + 0.3 * rnd2, mood );
-	float clapping = step( 0.28 + 0.4 * rnd, mood ) * ( 1.0 - standing );
+	// (A clap comes easily; a fist in the air takes a better play.)
+	float clapping = step( mix( 0.28 + 0.4 * rnd, 0.5 + 0.28 * rnd, keen ), mood ) * ( 1.0 - standing );
 	// Each fan goes round its frames at its own pace: the cheer on its feet, or the clap in its seat.
 	float turn = fract( uTime * ( 1.3 + rnd3 * 0.65 ) + rnd * 7.0 );
 	float frame = standing > 0.5
@@ -285,7 +287,8 @@ export class Crowd {
       const fade = 0.9 + rng.next() * 0.2;
       put(aTop, i, top, fade);
       put(aAccent, i, accent, fade);
-      aFan.set([rng.int(0, CROWD.LOOKS - 1), 0.94 + rng.next() * 0.1, rng.next(), visitor ? 1 : 0], i * 4);
+      const look = rng.int(0, CROWD.LOOKS - 1);
+      aFan.set([look, 0.94 + rng.next() * 0.1, rng.next(), (visitor ? 1 : 0) + ((CROWD.KEEN_LOOKS as readonly number[]).includes(look) ? 0.25 : 0)], i * 4);
       // The arena's light falls off up the stands.
       aTone[i] = (0.84 + rng.next() * 0.16) * (1 - 0.3 * (s.row / (STAND.ROWS - 1)));
     });

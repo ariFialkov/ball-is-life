@@ -12,7 +12,7 @@ import { CROWD, CROWD_M_PER_PX, crowdCell } from '../../src/engine/crowdLayout.t
 import { preloadPlayerModels } from '../../src/engine/models/playerModels.ts';
 import { buildFan, fanLights, setPass } from './fan.ts';
 import { FAN_LOOKS } from './looks.ts';
-import { CHEERS, type Pose } from './poses.ts';
+import { CHEERS, EXCITED, type Pose } from './poses.ts';
 
 const SS = 4;
 
@@ -90,11 +90,12 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
     scene.add(fan.root);
     const cheer = CHEERS[look.cheer];
     if (!cheer || cheer.length !== CROWD.STAND_FRAMES) throw new Error(`crowd: ${look.name} cheers "${look.cheer}", which is not a cheer of ${CROWD.STAND_FRAMES} frames`);
-    const claps: string[] = ['clapA', 'clapB'];
-    if (claps.length !== CROWD.SIT_FRAMES - 1) throw new Error('crowd: the seated frames are the resting pose and the clapping ones');
+    const excited = EXCITED[look.seated];
+    if (!excited || excited.length !== CROWD.SIT_FRAMES - 1) throw new Error(`crowd: ${look.name}: the seated frames are the resting pose and ${CROWD.SIT_FRAMES - 1} of "${look.seated}"`);
+    if ((look.seated === 'pump') !== (CROWD.KEEN_LOOKS as readonly number[]).includes(li)) throw new Error(`crowd: ${look.name} (look ${li}) ${look.seated}s in its seat, but CROWD.KEEN_LOOKS says otherwise`);
     const frames: { pose: string | Pose; name: string; standing: boolean; frame: number }[] = [
       { pose: look.idle, name: look.idle, standing: false, frame: 0 },
-      ...claps.map((c, i) => ({ pose: c, name: c, standing: false, frame: 1 + i })),
+      ...excited.map((c, i) => ({ pose: c, name: `${look.seated} ${i}`, standing: false, frame: 1 + i })),
       ...cheer.map((c, i) => ({ pose: c, name: `${look.cheer} ${i}`, standing: true, frame: i })),
     ];
     for (const f of frames) {

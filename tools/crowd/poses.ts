@@ -36,6 +36,8 @@ export interface Pose {
    * seated one stays on its seat.
    */
   clip?: { name: string; t: number };
+  /** With a clip: its hands moved from where it has them (units of the fan's height: across, up, forward); the arms are bent again to reach. */
+  clipHands?: [number, number, number];
   /** Each hand's goal: the arm is bent to reach it. Without one the arm is turned by `rot`. */
   hands?: { l?: HandGoal; r?: HandGoal };
   rot: Partial<Record<SkeletonBone, [number, number, number]>>;
@@ -95,14 +97,24 @@ export const POSES: Record<string, Pose> = {
   phone: sit({ ...UPRIGHT, chest: [8, 0, 0], neck: [12, 0, 0], head: [16, 0, 0] }, both({ at: [0.022, -0.075, 0.13], roll: 30, bend: 10, pole: [1, -0.8, -0.2] })),
   /** Pointing at the court. */
   point: sit({ ...KEEN, chest: [5, 10, 0], head: [-4, -6, 0] }, { r: { at: [0.05, 0.03, 0.26], roll: -70, pole: [1, -1, 0] }, l: THIGHS && { ...THIGHS, at: [-0.075, 0.03, 0.13] } }),
-
-  // --- seated, clapping: hands apart, hands together
-  clapA: sit(KEEN, both({ at: [0.1, 0.03, 0.15], pole: [0.6, -1, -0.3], bend: -6 })),
-  clapB: sit(KEEN, both({ at: [0.036, 0.05, 0.175], pole: [0.6, -1, -0.3], bend: -6 })),
 };
 
 /** A moment of a clip, on the feet in front of the seat. */
 const moment = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ stand: [0, 0, 0], rot: {}, clip: { name, t }, ...more });
+
+/** A moment of a clip, in the seat: the pelvis stays put and the feet on the floor. */
+const seated = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ sit: [0, 0, 0], feet: FEET_SIT, rot: {}, clip: { name, t }, ...more });
+
+/**
+ * What a fan does in its seat when the game gets going: two moments of a Mixamo clip, turn about.
+ *   clap  hands apart, hands together (the clip claps in front of the face on these big-headed
+ *         figures, so the hands are brought down to the chest)
+ *   pump  one fist pumped up: beside the head, then high over it
+ */
+export const EXCITED: Record<string, Pose[]> = {
+  clap: [2.3, 2.47].map((t) => seated('sitclap', t, { clipHands: [0, -0.115, 0.02] })),
+  pump: [0.5, 1.05].map((t) => seated('sitcheer', t)),
+};
 
 /**
  * The ways of cheering on the feet: three moments each from a Mixamo clip (clips.json), played
@@ -111,10 +123,12 @@ const moment = (name: string, t: number, more: Partial<Pose> = {}): Pose => ({ s
  *   jump     a crouch, then both arms thrown straight up
  *   ovation  clapping at the chest: apart, closing, together
  *   fist     one fist pumping by the head
+ *   pump     a fist punched high over the head (the middle of a stand-up-and-cheer clip)
  */
 export const CHEERS: Record<string, Pose[]> = {
   up: [0, 0.35, 1.0].map((t) => moment('cheer', t)),
   jump: [0.4, 0.52, 0.78].map((t) => moment('victory', t)),
   ovation: [2.07, 2.25, 2.35].map((t) => moment('clap', t)),
   fist: [0.05, 0.2, 0.4].map((t) => moment('rally', t)),
+  pump: [0.85, 1.0, 1.35].map((t) => moment('standcheer', t)),
 };

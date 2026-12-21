@@ -57,6 +57,8 @@ export interface FanLook {
   print?: string;
   /** The seated pose it rests in. */
   idle: string;
+  /** What it does in its seat when the game gets going: claps, or pumps a fist (the keener ones). */
+  seated: 'clap' | 'pump';
   /** How it celebrates on its feet. */
   cheer: string;
 }
@@ -396,10 +398,11 @@ export function buildFan(look: FanLook, withSeat = false): Fan {
         c.hips.position.set(s[0] / sc.x, 0.535 * h + rise + s[1] / sc.y, (0.2 + s[2]) / sc.z);
       }
       legs(p);
+      const moved = clipReach(p);
       // The arms reach for their hands twice: the shoulder moves a little as the arm lifts.
       for (let n = 0; n < 2; n++) {
         c.syncHelpers();
-        arms(p);
+        arms(p, moved);
       }
       c.syncHelpers();
       root.updateMatrixWorld(true);
@@ -445,41 +448,63 @@ export function buildFan(look: FanLook, withSeat = false): Fan {
     }
   }
 
+  /** Bends one arm so its wrist is at `T` (the model's own space), the elbow toward `pole`. */
+  function reach(side: 'l' | 'r', T: THREE.Vector3, pole: THREE.Vector3) {
+    const sh = c.bones[`${side}Shoulder`];
+    const el = c.bones[`${side}Elbow`];
+    const wr = c.bones[`${side}Wrist`];
+    const S = at(sh, new THREE.Vector3());
+    const L1 = el.position.length();
+    const L2 = wr.position.length();
+    const d = T.clone().sub(S);
+    const dist = Math.max(Math.abs(L1 - L2) * 1.02, Math.min(d.length(), (L1 + L2) * 0.995));
+    const dir = d.clone().normalize();
+    const A = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist))));
+    const axis = new THREE.Vector3().crossVectors(dir, pole).normalize();
+    const u = dir.clone().applyAxisAngle(axis, A);
+    const f = dir.clone().multiplyScalar(dist).addScaledVector(u, -L1).normalize();
+    // The upper arm's own frame: -y along it, +z the way the forearm folds.
+    const yL = u.clone().negate();
+    let zL = f.clone().addScaledVector(u, -f.dot(u));
+    if (zL.lengthSq() < 1e-6) zL = pole.clone().addScaledVector(u, -pole.dot(u)).negate();
+    zL.normalize();
+    const xL = new THREE.Vector3().crossVectors(yL, zL);
+    const world = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xL, yL, zL));
+    const parent = turnOf(sh.parent!, new THREE.Quaternion());
+    sh.quaternion.copy(parent.invert()).multiply(world);
+    el.quaternion.setFromAxisAngle(X, -Math.acos(Math.max(-1, Math.min(1, u.dot(f)))));
+  }
+
+  /** Where a clip has each wrist and which way its elbow points, before the hands are moved (see Pose.clipHands). */
+  function clipReach(p: Pose): { l: [THREE.Vector3, THREE.Vector3]; r: [THREE.Vector3, THREE.Vector3] } | null {
+    if (!p.clip || !p.clipHands) return null;
+    c.syncHelpers();
+    c.root.updateMatrixWorld(true);
+    const one = (side: 'l' | 'r'): [THREE.Vector3, THREE.Vector3] => {
+      const S = at(c.bones[`${side}Shoulder`], new THREE.Vector3());
+      const E = at(c.bones[`${side}Elbow`], new THREE.Vector3());
+      const W = at(c.bones[`${side}Wrist`], new THREE.Vector3());
+      const pole = E.clone().sub(S.clone().add(W).multiplyScalar(0.5));
+      if (pole.lengthSq() < 1e-6) pole.set(side === 'l' ? -1 : 1, -0.6, -0.5);
+      const g = p.clipHands!;
+      return [W.add(new THREE.Vector3((g[0] * look.height * (side === 'l' ? -1 : 1)) / sc.x, (g[1] * look.height) / sc.y, (g[2] * look.height) / sc.z)), pole.normalize()];
+    };
+    return { l: one('l'), r: one('r') };
+  }
+
   /** Puts each hand where the pose wants it: the upper arm and forearm are turned to reach, the elbow toward `pole`. */
-  function arms(p: Pose) {
+  function arms(p: Pose, moved: ReturnType<typeof clipReach>) {
     for (const side of ['l', 'r'] as const) {
+      c.root.updateMatrixWorld(true);
+      if (moved) reach(side, moved[side][0], moved[side][1]);
       const g = p.hands?.[side];
       if (!g) continue;
-      const sh = c.bones[`${side}Shoulder`];
-      const el = c.bones[`${side}Elbow`];
-      const wr = c.bones[`${side}Wrist`];
-      c.root.updateMatrixWorld(true);
-      const S = at(sh, new THREE.Vector3());
       const from = at(g.from === 'hips' ? c.bones.hips : g.from === 'head' ? c.bones.head : c.bones.chest, new THREE.Vector3());
       // The goal is in units of the fan's own height (in the seat's space), from that bone.
       const T = new THREE.Vector3((g.at[0] * look.height) / sc.x, (g.at[1] * look.height) / sc.y, (g.at[2] * look.height) / sc.z).add(from);
-      const L1 = el.position.length();
-      const L2 = wr.position.length();
-      const d = T.clone().sub(S);
-      const dist = Math.max(Math.abs(L1 - L2) * 1.02, Math.min(d.length(), (L1 + L2) * 0.995));
-      const dir = d.clone().normalize();
-      const A = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist))));
-      const pole = new THREE.Vector3(...(g.pole ?? [side === 'l' ? -1 : 1, -0.6, -0.5]));
-      const axis = new THREE.Vector3().crossVectors(dir, pole).normalize();
-      const u = dir.clone().applyAxisAngle(axis, A);
-      const f = dir.clone().multiplyScalar(dist).addScaledVector(u, -L1).normalize();
-      // The upper arm's own frame: -y along it, +z the way the forearm folds.
-      const yL = u.clone().negate();
-      let zL = f.clone().addScaledVector(u, -f.dot(u));
-      if (zL.lengthSq() < 1e-6) zL = pole.clone().addScaledVector(u, -pole.dot(u)).negate();
-      zL.normalize();
-      const xL = new THREE.Vector3().crossVectors(yL, zL);
-      const world = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xL, yL, zL));
-      const parent = turnOf(sh.parent!, new THREE.Quaternion());
-      sh.quaternion.copy(parent.invert()).multiply(world);
-      el.quaternion.setFromAxisAngle(X, -Math.acos(Math.max(-1, Math.min(1, u.dot(f)))));
+      reach(side, T, new THREE.Vector3(...(g.pole ?? [side === 'l' ? -1 : 1, -0.6, -0.5])));
       // The hand: rolled about the forearm, then bent at the wrist.
-      wr.quaternion.setFromEuler(e.set((g.bend ?? 0) * D, (side === 'l' ? -1 : 1) * (g.roll ?? 0) * D, (side === 'l' ? -1 : 1) * (g.tilt ?? 0) * D, 'YXZ'));
+      c.bones[`${side}Wrist`].quaternion.setFromEuler(e.set((g.bend ?? 0) * D, (side === 'l' ? -1 : 1) * (g.roll ?? 0) * D, (side === 'l' ? -1 : 1) * (g.tilt ?? 0) * D, 'YXZ'));
     }
   }
   fan.pose(look.idle);
