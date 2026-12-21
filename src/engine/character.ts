@@ -441,6 +441,12 @@ export class Character {
   turn = 0;
   /** Floater (0..1): a one-handed push off one foot, carrying on toward the rim. */
   floater = 0;
+  /**
+   * A layup that started as a dunk and met a defender (0 or 1): he goes up with the ball high for
+   * the slam, pulls it back down to his chest in the air (a double clutch), then reloads and lays it
+   * up one-handed. Timed over LAYUP_CLUTCH_DUR.
+   */
+  clutch = 0;
   /** A free throw for the 'shoot' state: up on the toes, no jump. */
   ft = false;
   /** Freestyle dunk pose (dunk contest). */
@@ -2731,6 +2737,31 @@ export class Character {
         break;
       }
       case 'layup': {
+        if (this.clutch) {
+          // Double clutch: up for the dunk with both hands, the ball pulled back to the chest as the
+          // defender gets there, then reloaded and laid up off one hand (release at LAYUP_CLUTCH_REL).
+          const u = Math.min(1, t / LAYUP_CLUTCH_DUR);
+          const jumpT = clamp01((u - 0.04) / 0.9);
+          p.jump = Math.sin(jumpT * Math.PI) * 0.68;
+          const up = smooth(clamp01((u - 0.05) / 0.2));
+          const pull = smooth(clamp01((u - 0.27) / 0.13));
+          const reload = smooth(clamp01((u - 0.44) / 0.13));
+          const mix = (a0: number, a1: number, a2: number, a3: number) => lerpN(lerpN(lerpN(a0, a1, up), a2, pull), a3, reload);
+          b[R] = [mix(-0.6, -3.1, -1.05, -2.35), 0, -hand * mix(0.1, 0.05, 0.25, 0.1)];
+          b[RE] = [mix(-1.4, -0.12, -1.95, -0.2), 0, 0];
+          b[RW] = [-0.3 * up * (1 - pull) + 0.65 * smooth(clamp01((u - 0.53) / 0.12)), 0, 0];
+          b[L] = [mix(-0.6, -2.9, -1.05, -0.85), 0, -hand * mix(0.25, 0.05, 0.3, 0.3)];
+          b[LE] = [mix(-1.4, -0.15, -1.95, -1.3), 0, 0];
+          const k = smooth(clamp01((u - 0.1) / 0.3));
+          b.rHip = [-1.2 * k - 0.1, 0, 0.1];
+          b.rKnee = [1.4 * k + 0.2, 0, 0];
+          b.lHip = [0.35 * k - 0.1, 0, -0.1];
+          b.lKnee = [0.35 + 0.3 * pull * (1 - reload), 0, 0];
+          // He hunches round the ball as he pulls it in, then opens up to lay it in.
+          b.spine = [0.15 + 0.28 * pull * (1 - reload), 0, -hand * 0.1 * k];
+          b.head = [-0.35 * up * (1 - pull) - 0.25 * reload, 0, 0];
+          break;
+        }
         const dur = 1.0;
         const u = Math.min(1, t / dur);
         const jumpT = clamp01((u - 0.05) / 0.85);
@@ -3248,3 +3279,8 @@ function ringGlowTexture(): THREE.Texture {
   ringGlowTex.colorSpace = THREE.SRGBColorSpace;
   return ringGlowTex;
 }
+
+/** The double-clutch layup (Character.clutch): how long it lasts, and when the ball leaves his hand. */
+export const LAYUP_CLUTCH_DUR = 1.2;
+export const LAYUP_CLUTCH_REL = 0.7;
+const lerpN = (a: number, b: number, k: number) => a + (b - a) * k;

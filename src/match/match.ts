@@ -7,7 +7,7 @@ import type { PlayerDef, TeamDef } from '../data/teams.ts';
 import { Arena } from '../engine/arena.ts';
 import { Ball } from '../engine/ball.ts';
 import { CameraRig } from '../engine/camera.ts';
-import { Character } from '../engine/character.ts';
+import { Character, LAYUP_CLUTCH_DUR, LAYUP_CLUTCH_REL } from '../engine/character.ts';
 import { APRON, BALL_R, FT_LINE_DIST, GRAVITY, HALF_L, HALF_W, KEY_W, PLAYER_RADIUS, RIM_H, RIM_R, RIM_X, SPRINT_SPEED, THREE_CORNER_Z, THREE_R, WALK_SPEED } from '../engine/constants.ts';
 import type { Input, InputState } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
@@ -501,6 +501,9 @@ export function dunkMeeting(m: {
   const poster = clamp(m.timing * 1.2 - 0.25 - 0.7 * wall, 0, 0.75);
   return { wall, poster };
 }
+/** The endgame takeover's clock: seconds for one trip down and back, and a margin on top. */
+export const TAKEOVER_TRIP = 24;
+export const TAKEOVER_SPARE = 6;
 /** Below this a defender in the way is no wall: the dunk goes on (over him, or round him). */
 export const WALL_MIN = 0.45;
 
@@ -760,6 +763,13 @@ export class Match {
   /** Test hook: pin the next dunks' variation. */
   dunkForce: DunkContext['force'] = null;
   directorMisses = 0;
+  /**
+   * The endgame takeover: the team that must win by the platform's result (0 or 1), once it is not
+   * ahead with only just enough time left to get there (see checkTakeover). From then on the bots
+   * play the user's team as well, and the result is locked in: the favoured team's shots all go in,
+   * nothing of the other team's does, and the other team can't steal, block or rebound from it.
+   */
+  takeover: 0 | 1 | null = null;
   /** The last contested take-off's wall and poster chance (tests and tuning). */
   lastMeeting: { wall: number; poster: number } | null = null;
   /**
@@ -1678,6 +1688,7 @@ export class Match {
       this.clock -= dt;
       this.elapsed = this.gameTime;
       this.shotClock -= dt;
+      this.checkTakeover();
       // Streaks wear off with play unless fed (see streak.ts).
       for (const a of this.athletes) if (a.streak.state) this.streakNews(a, streakTick(a.streak, dt, a.onCourt));
       if (this.shotClock <= 0 && this.holder && !this.ball.shot) {
@@ -2369,6 +2380,23 @@ export class Match {
       return;
     }
     const timeHeld = this.time - a.lastCatch;
+    // The endgame takeover: no clock-killing. The side that must win attacks at once (from three
+    // when it needs three or more, else going to the rim or a jumper in range); the other side
+    // gets its shot up quickly.
+    if (this.takeover !== null && timeHeld > 0.6) {
+      if (this.takeover === a.team) {
+        const need = this.scores[a.team] - this.scores[a.team === 0 ? 1 : 0] <= -2;
+        if (need && three) this.startAction(a, 'shoot');
+        else if (!need && d < 6.5) this.startAction(a, 'shoot');
+        else if (timeHeld > 1.6 && d < 8.5) this.startAction(a, 'shoot');
+        else a.driving = true;
+        return;
+      }
+      if (timeHeld > 1.2) {
+        this.startAction(a, 'shoot');
+        return;
+      }
+    }
     // 3. Open shot.
     const shotRating = three ? r.three : d < 4.5 ? r.inside : r.mid;
     const openFactor = clamp((openness - 0.7) / 1.5, 0, 1) + (needScore ? 0.35 : 0);
@@ -2700,7 +2728,11 @@ export class Match {
         const len = Math.hypot(dx, dz) || 1;
         let reach = Math.max(0.2, len - 0.9);
         a.action.adjusted = adjusted;
+        // (Adjusting in the air is a double clutch: it takes longer, and the ball goes up later.)
+        a.char.clutch = adjusted ? 1 : 0;
         if (adjusted) {
+          a.action.dur = LAYUP_CLUTCH_DUR;
+          a.action.releaseAt = LAYUP_CLUTCH_REL;
           for (const o of this.opponents(a)) {
             const ox = o.pos.x - a.pos.x;
             const oz = o.pos.z - a.pos.z;
@@ -2729,8 +2761,10 @@ export class Match {
       a.char.offBalance = 0;
       a.char.turn = 0;
       a.char.floater = 0;
-      // Faking the shot picks up the dribble: from here it is pivot, shoot or pass.
-      if (this.holder === a) this.pickedUp = a;
+      // Faking the shot after he has dribbled ends his dribble: from here it is pivot, shoot or pass.
+      // Faking it straight off the catch (still holding it, triple threat) keeps the dribble: he
+      // can still put it on the floor.
+      if (this.holder === a && this.gathered !== a) this.pickedUp = a;
     }
     if (type === 'steal') {
       a.cooldown = 1.1;
@@ -2816,7 +2850,41 @@ export class Match {
    * This is what makes the on-court final always land on the platform's result.
    */
   private forcedAgainst(team: 0 | 1, mods: Mods | null): boolean {
+    if (this.takeover !== null) return team !== this.takeover;
     return !!mods && mods.force > 0 && (mods.forceDir > 0 ? team === 1 : team === 0);
+  }
+
+  /** Under the endgame takeover, the team that is not to win (it can't steal, block or rebound). */
+  private lockedOut(team: 0 | 1): boolean {
+    return this.takeover !== null && team !== this.takeover;
+  }
+
+  /**
+   * The last resort that makes the final land on the platform's result whatever the user does (say
+   * he holds the ball and won't score when his team must win, or runs out the clock on a lead it
+   * must lose): when the team that must win is not ahead and the time left is only just enough for
+   * it to score its way in front, the bots take over the user's team for the rest of the game. They
+   * run their normal play (no shortcuts: the same movement, passes and shots), and the result is
+   * locked in (see takeover).
+   */
+  private checkTakeover() {
+    const sc = this.opts.script;
+    if (!sc || this.takeover !== null || !this.opts.userControlled) return;
+    const fav: 0 | 1 = sc.userWins ? 0 : 1;
+    const lead = this.scores[fav] - this.scores[fav === 0 ? 1 : 0];
+    if (lead > 0) return;
+    const left = this.period <= 4 ? this.regulation - this.gameTime : Math.max(0, this.clock);
+    // Each score is at least two points; a trip down and back takes about TAKEOVER_TRIP seconds.
+    const scores = Math.ceil((1 - lead) / 2);
+    if (left > TAKEOVER_TRIP * scores + TAKEOVER_SPARE) return;
+    this.takeover = fav;
+    this.autopilot = 'ai';
+    for (const u of this.users) {
+      u.passIcons = null;
+      u.passHold = null;
+      u.pickHold = null;
+    }
+    this.events.push({ type: 'tip', team: 0, text: 'AUTOPILOT' });
   }
 
   /** How a player's streak moves his shooting ratings: up on fire, down ice cold. */
@@ -3226,11 +3294,12 @@ export class Match {
     // (Except when the director's endgame force is on the other side: then nothing of theirs drops.)
     const against = this.forcedAgainst(a.team, mods);
     const green = type === 'shoot' && !!a.action.greened && !against;
-    let willMake = green || this.rng.chance(p);
+    let willMake = green || this.rng.chance(p) || this.takeover === a.team;
     // Blocks: a defender in the air with his hand up can swat it (see blockChance).
     let blocked = false;
     let blocker: Athlete | null = null;
     for (const o of this.opponents(a)) {
+      if (this.lockedOut(o.team)) continue;
       let pb = this.blockChance(o, a, type);
       if (pb > 0) {
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
@@ -3292,7 +3361,13 @@ export class Match {
         // could not handle misses: it pops off his hand.)
         const bp = this.ball.pos;
         if (willMake) this.ball.vel.set(clamp((basket.x - bp.x) / 0.09, -3, 3), -5.5, clamp((basket.z - bp.z) / 0.09, -3, 3));
-        else this.ball.vel.set(-side * this.rng.float(1.5, 2.5), 1.2, this.rng.float(-1.5, 1.5));
+        else {
+          // A lob he couldn't finish: slammed hard onto the back of the rim, it shoots up and out.
+          const fx = basket.x + plan.dir.x * (RIM_R - 0.02);
+          const fz = basket.z + plan.dir.z * (RIM_R - 0.02);
+          this.ball.vel.set((fx - bp.x) / 0.07, -4, (fz - bp.z) / 0.07);
+          this.ball.shot.reject = true;
+        }
         // Dunked on: the defender under it is knocked back and stays down a beat.
         if (plan.contact) {
           const { who } = this.nearestOpponent(a);
@@ -3307,7 +3382,7 @@ export class Match {
         if (!willMake) this.ball.vel.set(-side * 2.5, 1.5, this.rng.float(-2, 2));
       }
       if (willMake) this.events.push({ type: 'dunk', team: a.team, text: plan?.contact ? 'POSTERIZED!' : 'THROWS IT DOWN!', athlete: a });
-      else this.events.push({ type: 'tip', team: a.team, text: "CAN'T HANDLE THE LOB" });
+      else this.events.push({ type: 'tip', team: a.team, text: 'OFF THE BACK IRON' });
       if (willMake) {
         this.opts.camera.shake = 0.25;
         this.crowdLevel = 1;
@@ -3323,6 +3398,13 @@ export class Match {
         target.y = RIM_H + 0.45;
         target.z = (a.pos.z > 0 ? 0.25 : -0.25);
       }
+    } else if (type === 'layup' && a.action.adjusted) {
+      // A double-clutched layup that misses: off the front of the rim and away, plainly no good.
+      const toward = Math.atan2(a.pos.z - basket.z, a.pos.x - basket.x);
+      const angle = toward + this.rng.float(-0.7, 0.7);
+      target.x += Math.cos(angle) * 0.34;
+      target.z += Math.sin(angle) * 0.34;
+      target.y = RIM_H + 0.06;
     } else {
       // Misses: front rim, back rim, side rim, occasionally the glass or short.
       const kind = this.rng.next();
@@ -3337,7 +3419,8 @@ export class Match {
       }
     }
     // (A floater goes up high and drops in soft.)
-    const flight = type === 'shoot' ? (a.action.floater ? 1.05 + dist * 0.05 : clamp(0.8 + dist * 0.055, 0.85, 1.55)) : 0.55;
+    // (A double-clutched layup goes up from further out, short of the defender: it has an arc.)
+    const flight = type === 'shoot' ? (a.action.floater ? 1.05 + dist * 0.05 : clamp(0.8 + dist * 0.055, 0.85, 1.55)) : a.action.adjusted ? 0.8 + dist * 0.06 : 0.55;
     this.ball.launchTo(target, flight);
     this.ball.spin.set(0, 0, 0);
     if (this.isCtl(a) && type === 'shoot') {
@@ -3354,7 +3437,7 @@ export class Match {
     this.ball.pos.set(hand.x, Math.max(1.2, hand.y), hand.z);
     // Bad pass chance.
     const disruption = mods ? (a.team === 0 ? mods.oppSteal : mods.userSteal) : 1;
-    const pBad = clamp(0.025 * (80 / a.def.ratings.pass) * disruption, 0.005, 0.6);
+    const pBad = this.takeover === a.team ? 0 : clamp(0.025 * (80 / a.def.ratings.pass) * disruption, 0.005, 0.6);
     // A lob to a man going to the rim: an alley-oop, thrown up to where he will catch it above the iron.
     const oop = style === 'lob' ? this.planOop(a, target, this.ball.pos) : null;
     let to: THREE.Vector3;
@@ -3608,7 +3691,7 @@ export class Match {
    */
   private resolveSteal(a: Athlete, mods: Mods | null) {
     const h = this.holder;
-    if (!h || h.team === a.team) return;
+    if (!h || h.team === a.team || this.lockedOut(a.team)) return;
     if (h.action.type === 'shoot' || h.action.type === 'layup' || h.action.type === 'dunk') return;
     // Nowhere near the ball (playing the passing lane): no reach on the handler at all.
     if (hdist(a.pos, this.ball.pos) > reachLength(a.def.height) + 0.6) return;
@@ -3884,7 +3967,7 @@ export class Match {
     // (Under the director's endgame force against his team nothing goes in, a green release included.)
     const against = this.forcedAgainst(a.team, mods);
     const green = !!a.action.greened && !against;
-    const willMake = !against && (green || this.rng.chance(this.ftProbability(a, quality, mods)));
+    const willMake = this.takeover === a.team || (!against && (green || this.rng.chance(this.ftProbability(a, quality, mods))));
     const side = this.attackDir(a.team);
     const basket = this.basket(a.team, this.tmp3);
     a.stats.fta++;
@@ -4798,7 +4881,7 @@ export class Match {
         return;
       }
       for (const o of this.athletes) {
-        if (!o.onCourt || o.team === pass.fromTeam || since < 0.08) continue;
+        if (!o.onCourt || o.team === pass.fromTeam || since < 0.08 || this.lockedOut(o.team)) continue;
         // Only a pass that comes through his hands' reach (a defender in the air for it has more).
         if (!this.canCatch(o, o.action.type === 'block' ? 0.15 : 0.05)) continue;
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
@@ -4871,7 +4954,7 @@ export class Match {
       const userList = this.opts.userControlled && !this.autopilot ? this.users.map((u) => u.athlete).filter((x): x is Athlete => !!x) : [];
       const isU = (x: Athlete) => userList.includes(x);
       // (A player still in the air or hanging on the rim after a dunk can't take it.)
-      const list = this.athletes.filter((x) => x.onCourt && x.action.type !== 'dunk' && this.canCatch(x, isU(x) ? 0.22 : 0.05));
+      const list = this.athletes.filter((x) => x.onCourt && x.action.type !== 'dunk' && !this.lockedOut(x.team) && this.canCatch(x, isU(x) ? 0.22 : 0.05));
       // The user's player gets first claim when the ball is in reach; then nearest first.
       list.sort((x, y) => (isU(x) !== isU(y) ? (isU(x) ? -1 : 1) : hdist(x.pos, b.pos) - hdist(y.pos, b.pos)));
       for (const x of list) {

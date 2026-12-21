@@ -194,8 +194,8 @@ export class Ball {
         const dist = Math.hypot(ex, ey, ez);
         const minDist = BALL_R + RIM_TUBE;
         if (dist < minDist && dist > 1e-5 && this.shot?.reject && !this.shot.touchedRim) {
-          // A missed dunk: hammered onto the iron, it kicks up and out (never rattles in).
-          v.set(nx * 2.6, 3.4, nz * 2.6);
+          // A missed dunk: hammered onto the iron, it kicks hard up and out (never rattles in).
+          v.set(nx * 2.2, 5.4, nz * 2.2);
           p.set(cx + nx * (minDist + 0.01), RIM_H + 0.02, cz + nz * (minDist + 0.01));
           this.shot.touchedRim = true;
           this.events.push({ type: 'rim', side, strength: 1 });
