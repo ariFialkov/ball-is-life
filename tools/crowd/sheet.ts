@@ -8,11 +8,11 @@
  * coverage in alpha; pack.py turns them into the files the game loads.
  */
 import * as THREE from 'three';
-import { CROWD, CROWD_M_PER_PX, crowdCell } from '../../src/engine/crowdLayout.ts';
+import { CROWD, CROWD_M_PER_PX, CROWD_UP_FRAMES, crowdCell } from '../../src/engine/crowdLayout.ts';
 import { preloadPlayerModels } from '../../src/engine/models/playerModels.ts';
 import { buildFan, fanLights, setPass } from './fan.ts';
 import { FAN_LOOKS } from './looks.ts';
-import { CHEERS, EXCITED, type Pose } from './poses.ts';
+import { CHEERS, EXCITED, RISE, type Pose } from './poses.ts';
 
 const SS = 4;
 
@@ -82,7 +82,8 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
   };
 
   const looks = only ?? FAN_LOOKS.map((_, i) => i);
-  const total = looks.length * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + CROWD.STAND_FRAMES * CROWD.STAND_YAWS);
+  if (RISE.length !== CROWD.RISE_FRAMES) throw new Error(`crowd: ${RISE.length} getting-up frames, the layout has ${CROWD.RISE_FRAMES}`);
+  const total = looks.length * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + CROWD_UP_FRAMES * CROWD.STAND_YAWS);
   let done = 0;
   for (const li of looks) {
     const look = FAN_LOOKS[li];
@@ -97,6 +98,7 @@ export async function bakeSheets(progress?: (done: number, of: number) => void, 
       { pose: look.idle, name: look.idle, standing: false, frame: 0 },
       ...excited.map((c, i) => ({ pose: c, name: `${look.seated} ${i}`, standing: false, frame: 1 + i })),
       ...cheer.map((c, i) => ({ pose: c, name: `${look.cheer} ${i}`, standing: true, frame: i })),
+      ...RISE.map((c, i) => ({ pose: c, name: `rise ${i}`, standing: true, frame: CROWD.STAND_FRAMES + i })),
     ];
     for (const f of frames) {
       fan.pose(f.pose);

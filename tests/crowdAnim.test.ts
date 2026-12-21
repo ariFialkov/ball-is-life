@@ -37,7 +37,11 @@ describe('crowd animation states', () => {
     for (let i = 0; i < states.count; i++) {
       const code = states.anim[i * 3];
       if (side[i]) expect(code).toBe(0);
-      else expect(code).toBeGreaterThanOrEqual(CROWD.SIT_FRAMES);
+      else {
+        // (On its feet and cheering: not still getting up.)
+        expect(code).toBeGreaterThanOrEqual(CROWD.SIT_FRAMES);
+        expect(code).toBeLessThan(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES);
+      }
     }
   });
 
@@ -60,17 +64,18 @@ describe('crowd animation states', () => {
         const [a, b, w] = [states.anim[i * 3], states.anim[i * 3 + 1], states.anim[i * 3 + 2]];
         expect(w).toBeGreaterThanOrEqual(0);
         expect(w).toBeLessThanOrEqual(1);
-        expect(a).toBeLessThan(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES);
-        expect(b).toBeLessThan(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES);
+        expect(a).toBeLessThan(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES + CROWD.RISE_FRAMES);
+        expect(b).toBeLessThan(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES + CROWD.RISE_FRAMES);
         const [pa, pb, pw] = [prev[i * 3], prev[i * 3 + 1], prev[i * 3 + 2]];
-        // What is on show is the first picture, or a mix on its way to the second. From one step
-        // to the next either the pair stays (the mix moves on a little), or the new first picture
-        // is one the fan was already showing in full or nearly.
-        if (a !== pa || b !== pb) {
-          const wasShowing = pw > 0.9 ? pb : pw < 0.1 ? pa : -1;
-          expect(wasShowing).toBe(a);
-          expect(w).toBeLessThan(0.2);
-        } else expect(Math.abs(w - pw)).toBeLessThan(0.2);
+        // What is on show is somewhere along the way from the first picture to the second. From one
+        // step to the next it moves a little further along that way, or on into the next stretch
+        // (the old second picture is the new first), or sets off from the picture it was showing.
+        if (a === pa && b === pb) expect(Math.abs(w - pw)).toBeLessThan(0.25);
+        else if (a === pa && pw < 0.05) expect(w).toBeLessThan(0.25);
+        else {
+          expect(a).toBe(pb);
+          expect(1 - pw + w).toBeLessThan(0.3);
+        }
       }
       prev.set(states.anim);
     };
@@ -105,5 +110,24 @@ describe('crowd animation states', () => {
 
   it('exports the states the shader counts by', () => {
     expect([REST, LIVELY, STANDING]).toEqual([0, 1, 2]);
+  });
+});
+
+describe('getting up and sitting down', () => {
+  it('goes by way of the getting-up frames, forwards then backwards', () => {
+    const rnd = new Float32Array([0.37]);
+    const states = new FanStates({ rnd, keen: new Uint8Array(1), side: new Uint8Array(1) });
+    const first = CROWD.SIT_FRAMES + CROWD.STAND_FRAMES;
+    const seen: number[] = [];
+    const note = () => {
+      const b = states.anim[1];
+      if (b >= first && seen[seen.length - 1] !== b) seen.push(b);
+    };
+    run(states, 2, 1, 1, note);
+    expect(seen).toEqual(Array.from({ length: CROWD.RISE_FRAMES }, (_, i) => first + i));
+    seen.length = 0;
+    run(states, 6, 0.15, 0.15, note);
+    expect(seen).toEqual(Array.from({ length: CROWD.RISE_FRAMES }, (_, i) => first + CROWD.RISE_FRAMES - 1 - i));
+    expect(states.census()).toEqual([1, 0, 0]);
   });
 });

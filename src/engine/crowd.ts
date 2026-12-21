@@ -15,15 +15,14 @@
  *
  * A picture cannot be bent from one pose into another, so a fan changes pose by fading: it shows
  * two pictures at once, one going and one coming (crowdAnim.ts works out which two, in each fan's
- * own time), and between sitting and standing the seated one is drawn out upward while the
- * standing one starts short, so the two meet as they cross.
+ * own time), and between sitting and standing it passes through two pictures of getting up.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TeamDef } from '../data/teams.ts';
 import { Rng } from '../core/rng.ts';
 import { FanStates } from './crowdAnim.ts';
-import { CROWD, CROWD_M_PER_PX, CROWD_SIT_ROWS, SEAT, STAND, standSeats } from './crowdLayout.ts';
+import { CROWD, CROWD_M_PER_PX, CROWD_SIT_ROWS, CROWD_UP_FRAMES, SEAT, STAND, standSeats } from './crowdLayout.ts';
 
 export interface CrowdOptions {
   home: TeamDef;
@@ -148,19 +147,18 @@ void cellOf( float code, float rel, float jitter, out vec2 org, out vec2 size, o
 	float frame = code - standing * ${N(CROWD.SIT_FRAMES)};
 	float yaws = mix( ${N(CROWD.SIT_YAWS)}, ${N(CROWD.STAND_YAWS)}, standing );
 	float yaw = mod( floor( rel / 6.2831853 * yaws + 0.5 + jitter ), yaws );
-	float idx = ( aFan.x * mix( ${N(CROWD.SIT_FRAMES)}, ${N(CROWD.STAND_FRAMES)}, standing ) + frame ) * yaws + yaw;
+	float idx = ( aFan.x * mix( ${N(CROWD.SIT_FRAMES)}, ${N(CROWD_UP_FRAMES)}, standing ) + frame ) * yaws + yaw;
 	float perRow = mix( ${N(CROWD.PER_ROW)}, ${N(CROWD.STAND_PER_ROW)}, standing );
 	size = mix( vec2( ${N(CROWD.CELL_W)}, ${N(CROWD.SIT_H)} ), vec2( ${N(CROWD.STAND_W)}, ${N(CROWD.STAND_H)} ), standing );
 	org = vec2( mod( idx, perRow ) * size.x, standing * ${N(CROWD_SIT_ROWS * CROWD.SIT_H)} + floor( idx / perRow ) * size.y );
 }
 
 // Where a point of the card (metres: across from its middle, up from its foot) falls in a picture.
-// The picture may be narrower or shorter than the card, stand to one side of its middle (a standing
-// fan is in front of its seat) and be stretched upward from the floor.
-vec2 uvOf( vec2 local, vec2 org, vec2 size, float aside, float stretch, float scale, float mirror, out vec4 cell ) {
-	float fl = ${N(CROWD.FLOOR, 3)} * scale;
+// The picture may be narrower or shorter than the card, and stand to one side of its middle (a
+// standing fan is in front of its seat).
+vec2 uvOf( vec2 local, vec2 org, vec2 size, float aside, float scale, float mirror, out vec4 cell ) {
 	float u = ( local.x - aside ) / ( size.x * ${N(CROWD_M_PER_PX, 6)} * scale ) + 0.5;
-	float v = ( ( local.y - fl ) / stretch + fl ) / ( size.y * ${N(M_UP, 6)} * scale );
+	float v = local.y / ( size.y * ${N(M_UP, 6)} * scale );
 	u = mix( u, 1.0 - u, mirror );
 	// (Half a pixel in from the cell's edge, so a neighbour never shows.)
 	cell = vec4( ( org.x + 0.5 ) / SHEET.x, 1.0 - ( org.y + size.y - 0.5 ) / SHEET.y, ( org.x + size.x - 0.5 ) / SHEET.x, 1.0 - ( org.y + 0.5 ) / SHEET.y );
@@ -186,13 +184,7 @@ void main() {
 	cellOf( aAnim.x, rel, jitter, orgA, sizeA, upA );
 	cellOf( aAnim.y, rel, jitter, orgB, sizeB, upB );
 	float mixAB = aAnim.z;
-	// How far it is from sitting to standing. On the way the seated picture is drawn out upward and
-	// the standing one starts short, so the two meet as they fade one into the other.
-	float rise = mix( upA, upB, mixAB );
 	float tall = max( upA, upB );
-	float between = tall - min( upA, upB );
-	float sitStretch = 1.0 + 0.24 * rise * between;
-	float standStretch = 1.0 - 0.24 * ( 1.0 - rise ) * between;
 
 	// The card: upright, square to the camera, as big as the bigger of its two pictures.
 	vec3 right = normalize( vec3( toCam.z, 0.0, -toCam.x ) );
@@ -201,12 +193,14 @@ void main() {
 	vec2 local = vec2( position.x * card.x, position.y * card.y );
 	// (A seated picture on a standing card sits back from the card's middle, as seen from here.)
 	float back = dot( fwd, right ) * ${N(RISE, 3)};
-	vUvA = uvOf( local, orgA, sizeA, ( upA - tall ) * back, mix( sitStretch, standStretch, upA ), size, mirror, vCellA );
-	vUvB = uvOf( local, orgB, sizeB, ( upB - tall ) * back, mix( sitStretch, standStretch, upB ), size, mirror, vCellB );
+	vUvA = uvOf( local, orgA, sizeA, ( upA - tall ) * back, size, mirror, vCellA );
+	vUvB = uvOf( local, orgB, sizeB, ( upB - tall ) * back, size, mirror, vCellB );
 	vMix = mixAB;
 
 	float sway = sin( uTime * ( 0.5 + rnd2 * 0.5 ) + rnd * 40.0 ) * 0.012 * position.y;
-	float hop = upA * upB * abs( sin( uTime * ( 5.0 + rnd3 * 2.0 ) + rnd * 9.0 ) ) * 0.05;
+	// (Only a fan in its cheering frames bounces; one getting up or sitting down does not.)
+	float cheering = step( aAnim.x, ${N(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES - 0.5)} ) * step( aAnim.y, ${N(CROWD.SIT_FRAMES + CROWD.STAND_FRAMES - 0.5)} );
+	float hop = upA * upB * cheering * abs( sin( uTime * ( 5.0 + rnd3 * 2.0 ) + rnd * 9.0 ) ) * 0.05;
 	vec3 p = base + fwd * ( tall * ${N(RISE, 3)} ) + right * ( local.x + sway ) + vec3( 0.0, local.y - ${N(CROWD.FLOOR, 3)} * size + hop, 0.0 );
 	vec4 mvPosition = viewMatrix * vec4( p, 1.0 );
 	gl_Position = projectionMatrix * mvPosition;

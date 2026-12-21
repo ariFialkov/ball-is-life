@@ -5,7 +5,8 @@
  *
  * A fan is a picture of one of the 3D fans (the player models dressed as spectators) from one
  * side. Every look has, seated: its resting pose and two frames of clapping, from SIT_YAWS sides
- * all the way round; and on its feet: three frames of cheering from STAND_YAWS sides. A cell is
+ * all the way round; and on its feet: three frames of cheering and two of getting up, from
+ * STAND_YAWS sides. A cell is
  * found by counting: seated cells first, look by look, frame by frame, side by side, PER_ROW to a
  * row; the standing cells follow in rows of their own (they are taller).
  */
@@ -19,12 +20,14 @@ export const CROWD = {
   KEEN_LOOKS: [1, 2, 5, 6, 10, 14],
   SIT_FRAMES: 3,
   STAND_FRAMES: 3,
+  /** Frames of getting to the feet (and, backwards, of sitting down), kept after the cheering ones. */
+  RISE_FRAMES: 2,
   /** Sides a seated fan is drawn from (every 30 degrees) and a standing one (every 45). */
   SIT_YAWS: 12,
   STAND_YAWS: 8,
   /** The sheet and its cells, in pixels (the phone sheet is half of each). */
   SHEET_W: 4096,
-  SHEET_H: 2584,
+  SHEET_H: 3432,
   CELL_W: 70,
   SIT_H: 122,
   PER_ROW: 58,
@@ -46,12 +49,14 @@ export const CROWD = {
 /** Metres a pixel of the sheet covers. */
 export const CROWD_M_PER_PX = CROWD.WORLD_W / CROWD.CELL_W;
 export const CROWD_SIT_ROWS = Math.ceil((CROWD.LOOKS * CROWD.SIT_FRAMES * CROWD.SIT_YAWS) / CROWD.PER_ROW);
-export const CROWD_STAND_ROWS = Math.ceil((CROWD.LOOKS * CROWD.STAND_FRAMES * CROWD.STAND_YAWS) / CROWD.STAND_PER_ROW);
+/** Standing cells a look has: its cheering frames, then its getting-up ones. */
+export const CROWD_UP_FRAMES = CROWD.STAND_FRAMES + CROWD.RISE_FRAMES;
+export const CROWD_STAND_ROWS = Math.ceil((CROWD.LOOKS * CROWD_UP_FRAMES * CROWD.STAND_YAWS) / CROWD.STAND_PER_ROW);
 
-/** The pixel rectangle of a cell: `frame` counts the seated frames (0 resting, 1 and 2 clapping) or the standing ones. */
+/** The pixel rectangle of a cell: `frame` counts the seated frames (0 resting, then the lively ones) or the standing ones (cheering, then getting up). */
 export function crowdCell(look: number, standing: boolean, frame: number, yaw: number): { x: number; y: number; w: number; h: number } {
   if (standing) {
-    const i = (look * CROWD.STAND_FRAMES + frame) * CROWD.STAND_YAWS + yaw;
+    const i = (look * CROWD_UP_FRAMES + frame) * CROWD.STAND_YAWS + yaw;
     return { x: (i % CROWD.STAND_PER_ROW) * CROWD.STAND_W, y: CROWD_SIT_ROWS * CROWD.SIT_H + Math.floor(i / CROWD.STAND_PER_ROW) * CROWD.STAND_H, w: CROWD.STAND_W, h: CROWD.STAND_H };
   }
   const i = (look * CROWD.SIT_FRAMES + frame) * CROWD.SIT_YAWS + yaw;

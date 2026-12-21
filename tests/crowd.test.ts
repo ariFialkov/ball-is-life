@@ -7,7 +7,7 @@ describe('crowd sprite sheet layout', () => {
     let count = 0;
     for (let look = 0; look < CROWD.LOOKS; look++) {
       for (const standing of [false, true]) {
-        const frames = standing ? CROWD.STAND_FRAMES : CROWD.SIT_FRAMES;
+        const frames = standing ? CROWD.STAND_FRAMES + CROWD.RISE_FRAMES : CROWD.SIT_FRAMES;
         const yaws = standing ? CROWD.STAND_YAWS : CROWD.SIT_YAWS;
         for (let f = 0; f < frames; f++) {
           for (let y = 0; y < yaws; y++) {
@@ -27,7 +27,7 @@ describe('crowd sprite sheet layout', () => {
         }
       }
     }
-    expect(count).toBe(CROWD.LOOKS * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + CROWD.STAND_FRAMES * CROWD.STAND_YAWS));
+    expect(count).toBe(CROWD.LOOKS * (CROWD.SIT_FRAMES * CROWD.SIT_YAWS + (CROWD.STAND_FRAMES + CROWD.RISE_FRAMES) * CROWD.STAND_YAWS));
     expect(CROWD_SIT_ROWS * CROWD.SIT_H + CROWD_STAND_ROWS * CROWD.STAND_H).toBeLessThanOrEqual(CROWD.SHEET_H);
   });
 

@@ -117,6 +117,12 @@ export const EXCITED: Record<string, Pose[]> = {
 };
 
 /**
+ * Getting to the feet: two moments of the clip that gets up out of a chair, between sitting and
+ * standing (the pelvis comes forward off the seat as it rises). Played backwards, sitting down.
+ */
+export const RISE: Pose[] = [moment('standcheer', 0.45, { stand: [0, 0, -0.16] }), moment('standcheer', 0.57, { stand: [0, 0, -0.06] })];
+
+/**
  * The ways of cheering on the feet: three moments each from a Mixamo clip (clips.json), played
  * round and round.
  *   up       both arms up, waving

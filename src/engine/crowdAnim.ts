@@ -9,12 +9,13 @@
  *     held for a moment and then blended into the next;
  *   - when the crowd's mood crosses the fan's own threshold it waits a moment (everyone's wait is
  *     different, so a stand rises as a ripple, not as one), lets its loop reach a whole frame, and
- *     blends from that frame into the first of the new state's.
+ *     blends from that frame into the first of the new state's. Between its seat and its feet it
+ *     goes by way of the getting-up frames, one blended into the next (backwards to sit down).
  * So a fan never shows more than two pictures at once, which is what the shader can draw.
  *
  * The result is three numbers a fan (`anim`): the first picture's frame code, the second's, and
  * the blend. Frame codes count the seated frames (0 resting, then the lively ones), then the
- * standing ones.
+ * standing ones (cheering, then getting up).
  */
 import { CROWD } from './crowdLayout.ts';
 
@@ -26,6 +27,8 @@ type State = typeof REST | typeof LIVELY | typeof STANDING;
 /** The first frame code of a state, and how many frames it goes round. */
 const FIRST = [0, 1, CROWD.SIT_FRAMES];
 const COUNT = [1, CROWD.SIT_FRAMES - 1, CROWD.STAND_FRAMES];
+/** The first of the getting-up frames. */
+const RISE = CROWD.SIT_FRAMES + CROWD.STAND_FRAMES;
 const NONE = 255;
 
 const fract = (x: number) => x - Math.floor(x);
@@ -132,9 +135,22 @@ export class FanStates {
           a[o] = a[o + 1] = FIRST[this.state[i]];
           a[o + 2] = 0;
         } else {
-          a[o] = this.from[i];
-          a[o + 1] = FIRST[this.next[i]];
-          a[o + 2] = smooth(this.change[i]);
+          const to = FIRST[this.next[i]];
+          const up = this.next[i] === STANDING;
+          if (!up && this.state[i] !== STANDING) {
+            a[o] = this.from[i];
+            a[o + 1] = to;
+            a[o + 2] = smooth(this.change[i]);
+          } else {
+            // By way of the getting-up frames: eased over the whole change, even from one frame to the next.
+            const steps = CROWD.RISE_FRAMES + 1;
+            const g = Math.min(steps - 1e-4, smooth(this.change[i]) * steps);
+            const k = Math.floor(g);
+            const at = (n: number) => (n === 0 ? this.from[i] : n === steps ? to : up ? RISE + n - 1 : RISE + CROWD.RISE_FRAMES - n);
+            a[o] = at(k);
+            a[o + 1] = at(k + 1);
+            a[o + 2] = g - k;
+          }
         }
       } else {
         const s = this.state[i] as State;
@@ -177,9 +193,8 @@ export class FanStates {
           this.from[i] = frame;
           this.change[i] = 0;
           const feet = s === STANDING || to === STANDING;
-          this.span[i] = !feet ? 0.3 : to === STANDING ? 0.4 + this.random() * 0.2 : 0.6 + this.random() * 0.3;
-          a[o] = frame;
-          a[o + 1] = FIRST[to];
+          this.span[i] = !feet ? 0.3 : to === STANDING ? 0.5 + this.random() * 0.2 : 0.7 + this.random() * 0.3;
+          a[o] = a[o + 1] = frame;
           a[o + 2] = 0;
         }
       }
