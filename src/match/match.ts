@@ -1,3 +1,4 @@
+import { choose, clockUrgency, dietLean, jumperChance, newShotBook, noteShot, playerLean, rimChance, zoneLean, zoneOf, type Lean, type Option, type ShotBook, type Zone } from './brain.ts';
 import { newStreak, streakPlay, streakShot, streakTick, type Streak, type StreakPlay, type StreakState } from './streak.ts';
 export type { Streak, StreakState } from './streak.ts';
 import * as THREE from 'three';
@@ -230,10 +231,16 @@ export interface Athlete {
   decisionTimer: number;
   cutTimer: number;
   cutting: boolean;
+  /** Off the ball: posting up on the low block, asking for it. */
+  posting: boolean;
   driving: boolean;
   stats: Stats;
   /** His shooting run this game: makes in a row, misses in a row (and the bad ones), and whether he is on fire or ice cold. */
   streak: Streak;
+  /** What he leans toward on offence (see brain.ts). */
+  lean: Lean;
+  /** When he last read the help on a drive (he reads it once a drive). */
+  driveReadAt: number;
   onCourt: boolean;
   isUser: boolean;
   lastCatch: number;
@@ -770,6 +777,10 @@ export class Match {
    * nothing of the other team's does, and the other team can't steal, block or rebound from it.
    */
   takeover: 0 | 1 | null = null;
+  /** How often the bots chose what (tuning and tests). */
+  readonly aiTally: Record<string, number> = {};
+  /** Each team's shots this game by zone: what is working for it, and what is being taken away (brain.ts). */
+  readonly shotBooks: [ShotBook, ShotBook] = [newShotBook(), newShotBook()];
   /** The last contested take-off's wall and poster chance (tests and tuning). */
   lastMeeting: { wall: number; poster: number } | null = null;
   /**
@@ -846,11 +857,14 @@ export class Match {
       target: new THREE.Vector3(),
       action: { type: 'none', t: 0, dur: 0, releaseAt: 0, released: false, quality: 0 },
       streak: newStreak(),
+      lean: playerLean(def.ratings, def.pos, def.height, this.opts.teams[team].style),
+      driveReadAt: -10,
       cooldown: 0,
       stunned: 0,
       decisionTimer: 0,
       cutTimer: this.rng.float(2, 5),
       cutting: false,
+      posting: false,
       driving: false,
       stats: emptyStats(),
       onCourt: true,
@@ -974,6 +988,7 @@ export class Match {
     a.action.type = 'none';
     a.driving = false;
     a.cutting = false;
+    a.posting = false;
     a.move = null;
     a.breakout = false;
     a.oobPush = 0;
@@ -1045,7 +1060,10 @@ export class Match {
     a.catchFrom = { x: this.ball.pos.x - a.pos.x, y: this.ball.pos.y, z: this.ball.pos.z - a.pos.z };
     this.gathered = a.action.type === 'dunk' ? null : a;
     this.pickedUp = null;
-    a.decisionTimer = this.rng.float(0.3, 0.8);
+    // (Open on the catch, in range: he decides at once, before his man gets back to him.)
+    const bk = this.basket(a.team, this.tmp3);
+    const openCatch = this.nearestOpponent(a).dist > 1.7 && Math.hypot(bk.x - a.pos.x, bk.z - a.pos.z) < 9.2;
+    a.decisionTimer = openCatch ? this.rng.float(0.08, 0.2) : this.rng.float(0.3, 0.8);
     this.opts.camera.attackDir = this.attackDir(a.team);
     if (this.opts.userControlled && a.team === 0) {
       if (this.coop) this.takeOver(a);
@@ -1244,6 +1262,7 @@ export class Match {
       a.screen = null;
       a.driving = false;
       a.cutting = false;
+      a.posting = false;
       a.move = null;
       a.breakout = false;
       a.oobPush = 0;
@@ -2248,6 +2267,7 @@ export class Match {
       if (dirA * ref.x < 1.5) {
         // Ball still in the backcourt: run the floor in lanes.
         a.cutting = false;
+        a.posting = false;
         this.transitionTarget(a, ref, a.target);
         a.sprint = dirA * (a.target.x - a.pos.x) > 3 && hdist(a.pos, a.target) > 5;
         return;
@@ -2256,9 +2276,27 @@ export class Match {
       a.cutTimer -= dt;
       if (a.cutTimer <= 0) {
         a.cutTimer = this.rng.float(2.5, 5.5);
-        a.cutting = !a.cutting && this.rng.chance(a.isUser ? 0.6 : 0.3);
+        // A big man with a post game goes down to the block and asks for it; anyone may cut.
+        const post = !a.posting && !a.cutting && !a.isUser && a.lean.post >= 1 && this.rng.chance(0.3 + 0.5 * (a.lean.post - 1));
+        a.posting = post;
+        a.cutting = !post && !a.cutting && this.rng.chance(a.isUser ? 0.6 : 0.3);
       }
       this.spotWorld(a.team, a.slot, a.target);
+      if (a.posting) {
+        // The low block on the ball's side, sealing his man behind him.
+        const side = (this.holder ? this.holder.pos.z : a.pos.z) >= 0 ? 1 : -1;
+        a.target.set(basket.x - dirA * 2.7, 0, side * 2.5);
+        a.sprint = hdist(a.pos, a.target) > 3;
+        return;
+      }
+      // A teammate driving: a big man off the ball slides to the dunker's spot (low on the weak
+      // side of the rim) for the dump-off when the help steps up.
+      const drv = this.holder;
+      if (drv && drv !== a && drv.driving && (a.def.pos === 'C' || a.def.pos === 'PF') && !a.isUser && Math.hypot(basket.x - drv.pos.x, basket.z - drv.pos.z) < 7.5) {
+        a.target.set(basket.x - dirA * 0.4, 0, drv.pos.z > 0 ? -1.9 : 1.9);
+        a.sprint = hdist(a.pos, a.target) > 1.5;
+        return;
+      }
       if (a.cutting) {
         a.target.x = basket.x - dirA * this.rng.float(1.5, 2.5);
         a.target.z = a.target.z * 0.3;
@@ -2280,7 +2318,10 @@ export class Match {
       a.decisionTimer = this.rng.float(0.15, 0.35);
       const dd = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
       const open = this.nearestOpponent(a).dist;
-      if (dd < 8.5 && (open > 1.3 || this.shotClock < 4 || this.rng.chance(0.35))) this.startAction(a, 'shoot');
+      if (dd < 8.5 && (open > 1.3 || this.shotClock < 4 || this.rng.chance(0.35))) {
+        this.aiTally['dead:shoot'] = (this.aiTally['dead:shoot'] ?? 0) + 1;
+        this.startAction(a, 'shoot');
+      }
       else {
         const t = this.pickPassTarget(a, null, mods);
         if (t) this.startPass(a, t, 'chest');
@@ -2332,9 +2373,39 @@ export class Match {
         const dunk = d < range.dunk && a.def.ratings.dunk >= 70 && this.rng.chance(0.65 + (needScore ? 0.3 : 0));
         this.startAction(a, dunk ? 'dunk' : 'layup');
         a.driving = false;
-      } else if (guard && d < FLOATER_MAX - 0.6 && toRim > 2.2 && a.cooldown <= 0 && this.rng.chance(dt * 4.5 * ((a.def.ratings.inside + a.def.ratings.mid) / 160))) {
-        this.startAction(a, 'shoot');
-        a.driving = false;
+      } else if (d < FLOATER_MAX - 0.4 && d > Math.max(range.layup, range.dunk) && this.time - a.driveReadAt > 1.5 && (guard || (this.defenderAhead(a, basket)?.dist ?? 9) < 1.7)) {
+        // Help is waiting: he reads it once. Take the big man on (when he has the size or the lift
+        // for it), float it over him, pull up in front of him, or find the man the help left.
+        a.driveReadAt = this.time;
+        const r = a.def.ratings;
+        const hot = a.streak.state === 'hot' ? 1.15 : a.streak.state === 'cold' ? 0.82 : 1;
+        const front = this.defenderAhead(a, basket);
+        const big = guard ?? front?.who ?? null;
+        const edge = big ? clamp(1 + 1.5 * (a.def.height - big.def.height) + (r.dunk - big.def.ratings.block) / 110, 0.6, 1.3) : 1;
+        const touch = ((r.inside + r.mid) / 2) * this.streakK(a);
+        const pullContest = front ? clamp(1 - front.dist / 2.2, 0, 1) * 0.8 : 0.2;
+        const kick = this.bestLook(a, basket, mods);
+        const read = choose<'rim' | 'float' | 'pullup' | 'kick'>(
+          [
+            // (Going at a shot-blocker risks getting it sent back: the better he is at it, the more.)
+            { what: 'rim', value: 2 * rimChance({ inside: r.inside * this.streakK(a), contest: guard ? 0.85 : 0.6, canDunk: r.dunk >= 70 }) * edge * (1 - (guard ? 0.38 : 0.15) * ((big?.def.ratings.block ?? 60) / 80)) * a.lean.rim * this.zoneK(a.team, 'rim') * hot },
+            { what: 'float', value: toRim > 2.2 ? 2 * 0.5 * Math.pow(touch / 78, 1.3) * 0.72 * a.lean.float * this.zoneK(a.team, 'float') * hot : 0 },
+            { what: 'pullup', value: d > 3.2 ? 2 * jumperChance({ three: false, dist: d, rating: (d < 4.5 ? r.inside : r.mid) * this.streakK(a), contest: pullContest }) * 0.9 * a.lean.mid * this.zoneK(a.team, 'mid') * hot : 0 },
+            { what: 'kick', value: kick ? kick.value * a.lean.pass * 0.85 * (needScore ? 0.8 : 1) : 0 },
+          ],
+          () => this.rng.next(),
+        );
+        if (read) this.aiTally[`read:${read.what}`] = (this.aiTally[`read:${read.what}`] ?? 0) + 1;
+        if (read?.what === 'float') {
+          this.startAction(a, 'shoot', undefined, { floater: true });
+          a.driving = false;
+        } else if (read?.what === 'pullup') {
+          this.startAction(a, 'shoot');
+          a.driving = false;
+        } else if (read?.what === 'kick' && kick) {
+          this.startPass(a, kick.to);
+          a.driving = false;
+        }
       } else {
         // Only a defender still in front of him counts: one he has blown by (beside or behind him)
         // is no reason to stop and dance or to kick it out; he keeps going at the rim.
@@ -2342,11 +2413,23 @@ export class Match {
         if (front && front.dist < 1.5 && front.dist > 0.9 && a.cooldown <= 0 && this.rng.chance(dt * 1.1)) {
           this.startDribbleMove(a, this.rng.pick(['cross', 'spin', 'behind'] as MoveKind[]), mods);
         } else if (front && front.dist < 0.9 && this.rng.chance(dt * 1.5)) {
-          // Blocked off: kick it out.
-          const t = this.pickPassTarget(a, null, mods);
-          if (t) {
-            this.startPass(a, t);
+          // Blocked off: kick it out to the best look, or (a scorer with the touch for it) rise up
+          // over him with a fadeaway.
+          const r = a.def.ratings;
+          const kick = this.bestLook(a, basket, mods);
+          const rating = (d < 4.5 ? r.inside : r.mid) * this.streakK(a);
+          const fadeV = d > 2.6 && d < 7 ? 2 * jumperChance({ three: false, dist: d, rating, contest: 0.45 }) * 0.8 * Math.max(a.lean.mid, a.lean.post) * this.zoneK(a.team, 'mid') : 0;
+          const out = choose<'kick' | 'fade'>([{ what: 'kick', value: kick ? kick.value * a.lean.pass : 0.01 }, { what: 'fade', value: fadeV }], () => this.rng.next());
+          if (out?.what === 'fade') {
+            this.aiTally['blocked:fade'] = (this.aiTally['blocked:fade'] ?? 0) + 1;
+            this.startAction(a, 'shoot', undefined, { fade: this.rng.float(0.5, 0.9) });
             a.driving = false;
+          } else {
+            const t = kick?.to ?? this.pickPassTarget(a, null, mods);
+            if (t) {
+              this.startPass(a, t);
+              a.driving = false;
+            }
           }
         }
       }
@@ -2370,6 +2453,7 @@ export class Match {
     }
     // 2. Shot clock.
     if (shotClockPressure && inFrontcourt) {
+      this.aiTally[`clock:${three ? 'three' : 'two'}`] = (this.aiTally[`clock:${three ? 'three' : 'two'}`] ?? 0) + 1;
       this.startAction(a, 'shoot');
       return;
     }
@@ -2397,54 +2481,175 @@ export class Match {
         return;
       }
     }
-    // 3. Open shot.
-    const shotRating = three ? r.three : d < 4.5 ? r.inside : r.mid;
-    const openFactor = clamp((openness - 0.7) / 1.5, 0, 1) + (needScore ? 0.35 : 0);
-    const catchAndShoot = timeHeld < 1.0 && openness > 1.5 && d < 8.5;
-    let shotDesire = (three ? 0.4 : 0.5) * (shotRating / 80) * openFactor + (this.opts.teams[a.team].style === 'threes' && three ? 0.15 : 0) + (catchAndShoot ? 0.3 : 0) + (this.shotClock < 10 ? 0.2 : 0) - (this.shotClock > 18 ? 0.12 : 0);
-    if (three && shotRating < 60) shotDesire *= 0.3;
-    if (timeHeld > 0.3 && d < 9.5 && this.rng.chance(clamp(shotDesire, 0, 0.9))) {
-      this.startAction(a, 'shoot');
-      return;
+    // 3. Read the floor. Every choice is weighed by what it is worth in points, leaned by what he is
+    // good at, his team's style, the hot hand, and what has been working this game (see brain.ts);
+    // then the best is taken (with a little noise, so the same look is not always answered alike).
+    const lean = a.lean;
+    const hot = a.streak.state === 'hot' ? 1.15 : a.streak.state === 'cold' ? 0.82 : 1;
+    const urgency = clockUrgency(this.shotClock) * (needScore ? 1.25 : 1);
+    const contest = this.contestOn(a);
+    const shotRating = (three ? r.three : d < 4.5 ? r.inside : r.mid) * this.streakK(a);
+    const options: Option<'shoot' | 'post' | 'drive' | 'pass' | 'fake' | 'screen' | 'probe'>[] = [];
+    // Shoot it from here: an open look in rhythm is worth most; a hand in his face, or a defender
+    // close enough to get to it, much less.
+    let openLook = 0;
+    if (timeHeld > 0.12 && d < 9.5) {
+      const z: Zone = three ? 'three' : 'mid';
+      const k = (three ? 3 : 2) * (three ? lean.three : lean.mid) * this.zoneK(a.team, z) * hot * urgency;
+      const rhythm = timeHeld < 1.0 && contest < 0.3 ? 1.15 : 1;
+      // (With his man within reach it is a bad shot whatever the numbers say: he works for a better one.)
+      // (The best shooters can make it over a defender, and know it.)
+      const g = clamp((openness - 0.75) / 0.95, 0.45 + clamp((shotRating - 78) / 40, 0, 0.3), 1);
+      const guarded = three ? g * g : g;
+      options.push({ what: 'shoot', value: jumperChance({ three, dist: d, rating: shotRating, contest, deep: deepFactor(d) }) * k * rhythm * guarded });
+      openLook = jumperChance({ three, dist: d, rating: shotRating, contest: 0.1, deep: deepFactor(d) }) * k;
+      // Crowded in the mid-range or the post: back him down or fade away from him (a big man with
+      // the touch for it, a scorer with a size edge).
+      if (timeHeld > 0.5 && d > 2.6 && d < 6.6 && openness < 1.3) {
+        const fade = 0.7;
+        const edge = defender ? clamp(1 + 1.6 * (a.def.height - defender.def.height), 0.85, 1.25) : 1;
+        const p = jumperChance({ three: false, dist: d, rating: shotRating, contest: contest * (1 - 0.5 * fade) }) * (1 - 0.3 * fade);
+        options.push({ what: 'post', value: p * 2 * lean.post * edge * this.zoneK(a.team, 'mid') * hot * urgency });
+      }
+      // A defender right up on a shooter: get him in the air first.
+      if (timeHeld > 0.5 && d > 3 && d < 8.5 && openness < 1.15 && shotRating >= 66) options.push({ what: 'fake', value: 0.5 * openLook });
     }
-    // 3a. Closely guarded in range: pump fake to get the defender off his feet (a bite turns into a shot).
-    if (timeHeld > 0.5 && d > 3 && d < 8.5 && openness < 1.1 && shotRating >= 66 && this.rng.chance(0.12)) {
-      this.startAction(a, 'fake');
-      return;
-    }
-    // 3b. Crowded in the mid-range or the post: a skilled scorer creates space with a fadeaway.
-    if (timeHeld > 0.6 && d > 2.8 && d < 7 && openness < 0.9 && shotRating >= 72 && this.rng.chance(0.1 + (this.shotClock < 8 ? 0.15 : 0))) {
-      this.startAction(a, 'shoot', undefined, { fade: this.rng.float(0.5, 0.95) });
-      return;
-    }
-    // 4. Pick and roll: a pressured handler (or the start of a set) calls a big up for a ball screen.
-    const screenOn = this.teammates(a).some((m) => m.screen);
-    if (!screenOn && this.shotClock > 8 && timeHeld > 0.6 && d > 5.5 && (openness < 1.7 || this.shotClock > 18) && this.rng.chance(0.3)) {
-      this.callScreen(a);
-      return;
-    }
-    // 5. Drive.
+    // Take him off the dribble: worth it with a lane, a step on his man (handle and speed against
+    // the defender's), and somebody who can finish; less with a big man waiting at the rim.
     const lane = this.laneOpen(a, basket);
-    if ((lane || openness > 1.1) && this.rng.chance((lane ? 0.35 : 0.12) + r.handle / 300 + (needScore ? 0.3 : 0)) && timeHeld > 0.25) {
-      a.driving = true;
-      return;
+    if (timeHeld > 0.1 && d > 2.4 && d < 10.5) {
+      const front = this.defenderAhead(a, basket);
+      let beat = 1;
+      if (front && front.dist < 2.2) {
+        const o = front.who.def.ratings;
+        beat = clamp(0.66 + (r.handle + r.speed - o.def - o.speed) / 90, 0.35, 1);
+      }
+      const waiting = this.rimGuard(a) ? 0.7 : lane ? 0.15 : 0.4;
+      // (A defender flying out at him is a defender to go by: attack the closeout.)
+      if (defender && openness < 2.6 && timeHeld < 1.2) {
+        const cx = (a.pos.x - defender.pos.x) / Math.max(0.01, openness);
+        const cz = (a.pos.z - defender.pos.z) / Math.max(0.01, openness);
+        if (defender.vel.x * cx + defender.vel.z * cz > 2.6) beat = Math.max(beat, 1.25);
+      }
+      const p = rimChance({ inside: r.inside * this.streakK(a), contest: waiting, canDunk: r.dunk >= 70 });
+      // (A drive is worth more than its finish: it bends the defence, and ends in a floater, a
+      // pull-up or a kick-out as often as at the rim.)
+      options.push({ what: 'drive', value: (2 * p * beat + 0.32) * lean.rim * this.zoneK(a.team, 'rim') * hot * urgency * (r.handle < 62 ? 0.6 : 1) });
     }
-    // 5. Pass.
-    const target = this.pickPassTarget(a, null, mods);
-    if (target && this.rng.chance(0.55 + (openness < 1.2 ? 0.3 : 0))) {
-      this.startPass(a, target);
-      return;
+    // Move it to the man with the best look (see lookValue): good passers see more of it.
+    const pass = this.bestLook(a, basket, mods);
+    if (pass) options.push({ what: 'pass', value: pass.value * lean.pass });
+    // Start a set: call a big up for a ball screen.
+    const screenOn = this.teammates(a).some((m) => m.screen);
+    if (!screenOn && this.shotClock > 8 && timeHeld > 0.6 && d > 5.5 && (openness < 1.7 || this.shotClock > 18)) options.push({ what: 'screen', value: 0.9 + (r.handle - 75) / 120 });
+    // Or keep it moving and look again (less and less as the clock runs down).
+    options.push({ what: 'probe', value: this.shotClock > 14 ? 0.84 : this.shotClock > 8 ? 0.7 : 0.4 });
+    const pick = choose(options, () => this.rng.next());
+    if (pick) {
+      const key = pick.what === 'shoot' ? `shoot:${three ? 'three' : 'two'}` : pick.what;
+      this.aiTally[key] = (this.aiTally[key] ?? 0) + 1;
     }
-    // 7. Probe: dribble to a new spot.
+    switch (pick?.what) {
+      case 'shoot':
+        this.startAction(a, 'shoot');
+        return;
+      case 'post':
+        this.startAction(a, 'shoot', undefined, { fade: this.rng.float(0.5, 0.95) });
+        return;
+      case 'fake':
+        this.startAction(a, 'fake');
+        return;
+      case 'drive':
+        a.driving = true;
+        return;
+      case 'pass':
+        this.startPass(a, pass!.to);
+        return;
+      case 'screen':
+        this.callScreen(a);
+        return;
+    }
+    // Probe: dribble to a new spot.
     const dir = this.attackDir(a.team);
     const spot = this.spotWorld(a.team, a.slot, this.tmp);
     a.target.set(spot.x + dir * this.rng.float(-1.5, 2.5), 0, spot.z + this.rng.float(-2.5, 2.5));
+    // (A mid-range scorer works his way to the elbow, where his shot is.)
+    if (this.rng.chance(clamp(0.25 + 1.2 * (lean.mid - 1) + 0.5 * (this.zoneK(a.team, 'mid') - 1), 0.05, 0.7))) a.target.set(basket.x - dir * this.rng.float(4.2, 5.4), 0, (a.pos.z >= 0 ? 1 : -1) * this.rng.float(1.6, 3.0));
     if (openness < 1.0 && defender) {
       // Get away from the defender.
       const away = this.tmp2.copy(a.pos).sub(defender.pos).setY(0).normalize();
       a.target.copy(a.pos).addScaledVector(away, 2.5);
       if (a.cooldown <= 0 && this.rng.chance(0.45)) this.startDribbleMove(a, this.aiMoveKind(), mods);
     }
+  }
+
+  /**
+   * What a teammate's look is worth if he gets the ball now: his shot from where he is (a finish
+   * for a man at the rim or cutting to it), by his rating and how open he is, leaned by what he is
+   * good at, what has been working for the team, the hot hand and how much of the offence he is;
+   * less for a pass a defender is sitting on.
+   */
+  private lookValue(a: Athlete, m: Athlete, basket: THREE.Vector3, mods: Mods | null): number {
+    const d = hdist(a.pos, m.pos);
+    if (d < 1.0 || d > 20) return 0;
+    // Never to a teammate standing out of bounds, or back over half court once across it.
+    if (this.frontcourt && this.phase === 'live' && this.attackDir(a.team) * m.pos.x < 0.4) return 0;
+    if (Math.abs(m.pos.x) > HALF_L - 0.3 || Math.abs(m.pos.z) > HALF_W - 0.3) return 0;
+    const r = m.def.ratings;
+    // (How open he will be when it gets there: his man closes out while the pass is in the air.)
+    const open = Math.max(0.5, this.nearestOpponent(m).dist - 0.3 - d * 0.07);
+    const contest = clamp(1 - open / 2.2, 0, 1) * 0.8;
+    const dm = Math.hypot(basket.x - m.pos.x, basket.z - m.pos.z);
+    const k = this.streakK(m);
+    let v: number;
+    const rolling = m.screen?.phase === 'read' && m.screen.read === 'roll';
+    if (dm < 2.8 || ((m.cutting || rolling) && dm < 6)) v = 2 * rimChance({ inside: r.inside * k, contest, canDunk: r.dunk >= 70 }) * m.lean.rim * this.zoneK(a.team, 'rim') * (dm < 2.8 ? 1 : 0.8);
+    else if (dm > 9.6) v = 0.55;
+    else if (m.posting && dm < 5) {
+      // On the block with his man on his back: a hook or a short fade, whatever the defender does.
+      const def = this.nearestOpponent(m).who;
+      const edge = def ? clamp(1 + 1.6 * (m.def.height - def.def.height), 0.85, 1.25) : 1;
+      v = 2 * jumperChance({ three: false, dist: dm, rating: r.inside * k, contest: 0.4 }) * 0.82 * m.lean.post * edge * this.zoneK(a.team, 'mid');
+    } else {
+      const three = this.isThree(m.team, m.pos);
+      v = jumperChance({ three, dist: dm, rating: (three ? r.three : dm < 4.5 ? r.inside : r.mid) * k, contest, deep: deepFactor(dm) }) * (three ? 3 * m.lean.three * this.zoneK(a.team, 'three') : 2 * m.lean.mid * this.zoneK(a.team, 'mid'));
+      if (m.screen?.phase === 'read' && m.screen.read === 'pop') v *= 1.1;
+    }
+    // The hot hand gets fed; so does the team's best player.
+    v *= m.streak.state === 'hot' ? 1.25 : m.streak.state === 'cold' ? 0.8 : 1;
+    v *= clamp(1 + (r.ovr - a.def.ratings.ovr) / 60, 0.85, 1.2);
+    if (m.isUser && mods) v += (mods.feedUser - 0.5) * 1.6;
+    // A defender in the passing lane.
+    for (const o of this.opponents(a)) {
+      const t = ((o.pos.x - a.pos.x) * (m.pos.x - a.pos.x) + (o.pos.z - a.pos.z) * (m.pos.z - a.pos.z)) / (d * d);
+      if (t > 0.1 && t < 0.9) {
+        const cx = a.pos.x + (m.pos.x - a.pos.x) * t;
+        const cz = a.pos.z + (m.pos.z - a.pos.z) * t;
+        if (Math.hypot(o.pos.x - cx, o.pos.z - cz) < 0.9) v *= 0.4;
+      }
+    }
+    // Not straight back to the man who just gave it up.
+    if (this.lastPasser === m && this.time - this.lastPassTime < 2.2) v *= 0.7;
+    // (The pass itself costs something: time, and the chance of losing it; more as the clock runs down.)
+    return v * (d > 12 ? 0.75 : 0.88) * (this.shotClock > 16 ? 1 : this.shotClock > 9 ? 0.92 : 0.8);
+  }
+
+  /**
+   * How much a team leans on a zone right now: what has been working there this game (zoneLean),
+   * and keeping to its style's mix of shots (dietLean).
+   */
+  private zoneK(team: 0 | 1, zone: Zone): number {
+    return clamp(zoneLean(this.shotBooks[team], zone) * dietLean(this.shotBooks[team], zone, this.opts.teams[team].style), 0.55, 1.7);
+  }
+
+  /** The teammate with the best look right now (see lookValue), or null. */
+  private bestLook(a: Athlete, basket: THREE.Vector3, mods: Mods | null): { to: Athlete; value: number } | null {
+    let best: { to: Athlete; value: number } | null = null;
+    for (const m of this.teammates(a)) {
+      const value = this.lookValue(a, m, basket, mods);
+      if (value > 0 && (!best || value > best.value)) best = { to: m, value };
+    }
+    return best;
   }
 
   /** The nearest defender between a player and the rim he is going at (ahead of him, near his line), or null. */
@@ -2627,7 +2832,7 @@ export class Match {
   // ---------------------------------------------------------------------------
   // Actions
 
-  startAction(a: Athlete, type: ActionType, target?: Athlete, opts: { fade?: number } = {}) {
+  startAction(a: Athlete, type: ActionType, target?: Athlete, opts: { fade?: number; floater?: boolean } = {}) {
     // A dunk is decided as he takes off: with a defender in the way he goes over him (a posterizer)
     // or has to adjust into a layup; and whatever gets off goes down (only a block stops it).
     let meeting: { who: Athlete; poster: boolean } | null = null;
@@ -2665,7 +2870,9 @@ export class Match {
         const { fade, offBalance, turn } = person || opts.fade ? style : { ...style, offBalance: 0, turn: 0 };
         // Going at the rim, just short of a layup: a floater (anyone's).
         const range = finishRange({ toward, height: a.def.height, dunk: a.def.ratings.dunk });
-        const floater = opts.fade || turn || offBalance || facingDot < 0.3 ? 0 : floaterAmount({ toward, dist: len, layupRange: range.layup });
+        // (A person's floater comes from how he is moving. A bot floats only when it means to:
+        // otherwise it gathers and pulls up for a jumper.)
+        const floater = opts.fade || turn || offBalance || facingDot < 0.3 ? 0 : person ? floaterAmount({ toward, dist: len, layupRange: range.layup }) : opts.floater ? Math.max(0.6, floaterAmount({ toward, dist: len, layupRange: range.layup })) : 0;
         a.action.floater = floater;
         a.char.floater = floater;
         if (floater > 0) {
@@ -3003,7 +3210,10 @@ export class Match {
     const act = a.action;
     // (A floater goes up over him: that is what it is for.)
     const space = (1 - 0.55 * (act.fade ?? 0)) * (1 - 0.35 * Math.abs(act.offBalance ?? 0)) * (1 - 0.3 * (act.turn ?? 0)) * (act.floater ? 0.3 : 1);
-    return 0.6 * (o.def.ratings.block / 80) * close * timing * space * BLOCK_EDGE[bp.kind] * (type === 'dunk' ? 0.45 : type === 'layup' ? 0.8 : 1);
+    // (A jumper is let go high and going away from him: the further out, the harder it is to get to.)
+    const out = type === 'shoot' && !act.floater ? Math.hypot(this.attackDir(a.team) * RIM_X - a.pos.x, a.pos.z) : 0;
+    const jumper = out > 6.4 ? 0.3 : out > 4.5 ? 0.4 : out > 0 ? 0.65 : 1;
+    return 0.6 * (o.def.ratings.block / 80) * close * timing * space * jumper * BLOCK_EDGE[bp.kind] * (type === 'dunk' ? 0.45 : type === 'layup' ? 0.52 : 1);
   }
 
   private startPass(a: Athlete, target: Athlete, style: PassStyle = 'chest') {
@@ -3333,7 +3543,9 @@ export class Match {
     this.frontcourt = false;
     this.backcourtTime = 0;
     if (blocked && blocker) this.defenseTouch(blocker);
+    const zone: Zone = zoneOf({ dunk: type === 'dunk', layup: type === 'layup', floater: !!a.action.floater, three });
     if (blocked) {
+      noteShot(this.shotBooks[a.team], zone, 0, true);
       // (Blocked: a miss, but not one that says he has lost his touch.)
       this.streakShot(a, false, false);
       if (a.action.dunk) {
@@ -3350,7 +3562,7 @@ export class Match {
     this.events.push({ type: 'call', kind: 'shot', team: a.team, text: '', athlete: a, shot: { value: three ? 3 : 2, dist, dunk: type === 'dunk', layup: type === 'layup', oop: !!a.action.oop, contest, fade: a.action.fade ?? 0, floater: !!a.action.floater } });
     // (A bad shot: badly timed, heavily contested, or from far too deep.)
     const bad = quality < 0.45 || contest > 0.75 || (type === 'shoot' && deepFactor(dist) < 0.6);
-    this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false, bad };
+    this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: three ? 3 : 2, releasedAt: this.time, scored: false, touchedRim: false, bad, zone };
     const target = this.tmp2.set(basket.x, RIM_H + 0.02, 0);
     if (type === 'dunk') {
       const plan = a.action.dunk;
@@ -3360,8 +3572,16 @@ export class Match {
         // Slam: thrown straight down from the hand, through the middle of the rim. (Only a lob he
         // could not handle misses: it pops off his hand.)
         const bp = this.ball.pos;
-        if (willMake) this.ball.vel.set(clamp((basket.x - bp.x) / 0.09, -3, 3), -5.5, clamp((basket.z - bp.z) / 0.09, -3, 3));
-        else {
+        if (willMake) {
+          this.ball.vel.set(clamp((basket.x - bp.x) / 0.09, -3, 3), -5.5, clamp((basket.z - bp.z) / 0.09, -3, 3));
+          // His hand takes it down through the hoop: by the time he lets go it can already be under
+          // the rim, where the ball's own check (coming down through the rim plane) would never
+          // see it. A slam let go in the hoop has gone in.
+          if (Math.hypot(bp.x - basket.x, bp.z - basket.z) < RIM_R + 0.1 && bp.y < RIM_H + 0.12) {
+            this.ball.shot.scored = true;
+            this.ball.events.push({ type: 'score', side, strength: 1 });
+          }
+        } else {
           // A lob he couldn't finish: slammed hard onto the back of the rim, it shoots up and out.
           const fx = basket.x + plan.dir.x * (RIM_R - 0.02);
           const fz = basket.z + plan.dir.z * (RIM_R - 0.02);
@@ -3815,6 +4035,7 @@ export class Match {
       a.screen = null;
       a.driving = false;
       a.cutting = false;
+      a.posting = false;
       a.move = null;
       a.breakout = false;
       a.oobPush = 0;
@@ -4366,6 +4587,7 @@ export class Match {
     }
     if (hdist(a.pos, a.target) < 0.6 && this.time > sc.until) {
       a.cutting = false;
+      a.posting = false;
       a.screen = null;
     }
     void dt;
@@ -5043,6 +5265,7 @@ export class Match {
     this.events.push({ type: 'miss', team: s.shooterTeam as 0 | 1, text: '' });
     const shooter = this.athletes[this.athleteIndex(s.shooterTeam as 0 | 1, s.shooterIndex)];
     if (shooter) this.streakShot(shooter, false, !!s.bad);
+    if (s.zone) noteShot(this.shotBooks[s.shooterTeam as 0 | 1], s.zone, 0);
     if (this.clock <= 0) this.endPeriod();
   }
 
@@ -5076,6 +5299,7 @@ export class Match {
       if (s.value === 3) shooter.stats.tpm++;
       this.streakShot(shooter, true, false);
     }
+    if (s.zone) noteShot(this.shotBooks[team], s.zone, s.value);
     // Assist if a pass led directly to the bucket.
     if (this.lastPasser && this.lastPasser.team === team && this.lastPasser !== shooter && s.releasedAt - this.lastPassTime < 2.5) {
       this.lastPasser.stats.ast++;

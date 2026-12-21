@@ -43,6 +43,8 @@ export class Ball {
     mustMiss?: boolean;
     /** Finished off an alley-oop. */
     oop?: boolean;
+    /** Where it was taken from, for the bots' book of what is working (match/brain.ts). */
+    zone?: 'rim' | 'float' | 'mid' | 'three';
   } | null = null;
   /**
    * A pass in the air. It flies a plain ballistic arc to `to` (where the receiver is meant to meet it)
@@ -176,6 +178,22 @@ export class Ball {
           v.z *= 0.25;
           v.y *= 0.45;
         }
+      }
+    }
+    // A decided make that has caught the rim is always drawn in: while it is up round the hoop it is
+    // pulled toward the middle and its sideways speed bled off, so it rattles down and never out.
+    if (this.shot && this.shot.willMake && !this.shot.scored && this.shot.touchedRim) {
+      const rx = this.shot.side * RIM_X;
+      const ox = p.x - rx;
+      const d = Math.hypot(ox, p.z);
+      if (d < 0.75 && p.y > RIM_H - 0.12 && p.y < RIM_H + 0.9) {
+        const pull = 34 * h;
+        v.x -= ox * pull;
+        v.z -= p.z * pull;
+        const keep = Math.exp(-5 * h);
+        v.x *= keep;
+        v.z *= keep;
+        if (v.y > 1.2) v.y = 1.2;
       }
     }
     // Rim collision (torus).

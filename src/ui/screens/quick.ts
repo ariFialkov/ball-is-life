@@ -139,7 +139,6 @@ export function quickGameScreen(app: App): Screen {
   const go = (s: Step) => {
     step = s;
     fresh = true;
-    fx.wipe();
     f.el.classList.toggle('bet', s === 'bet');
     f.setSteps(['MATCHUP', 'TIP OFF'], s === 'pick' ? 0 : 1);
     // While picking, the screen reads the keys itself (left and right change the team); the stake screen uses the menus' own focus.
