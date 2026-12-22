@@ -10,7 +10,3 @@ public/_dev/
 tools/crowd/.cache/
 tools/crowdnoise/.cache/
 tools/sfx/.cache/
-
-# Highlights submitted to a local highlights server (highlights/server.mjs)
-highlights/data/
-.env.local

@@ -157,8 +157,9 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   let pending: Highlight | null = null;
   let bestPending: Highlight | null = null;
   let best: { clip: Clip; value: number; caption: string; play: PlayInfo | null } | null = null;
-  // Highlights: a replay can be submitted (not MyCareer's: a clip names players by team and roster
-  // place, and a made-up player has neither). How many are left today is asked once, at the start.
+  // Highlights: a replay can be kept as one of the player's top three of the day (not MyCareer's: a
+  // clip names players by team and roster place, and a made-up player has neither). How many are
+  // left today is asked once, at the start.
   const canSubmit = !opts.matchOptions.career;
   let quota: Quota | null = null;
   if (canSubmit && broadcast) void highlights.quota().then((q) => (quota = q), () => undefined);

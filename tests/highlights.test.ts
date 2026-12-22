@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LIMITS, RIM_X, checkMeta, clipFeatures, packClip, pickTop, scoreClip, unpackClip, type ClipMeta } from '../highlights/core.mjs';
 import { frames, meta } from './highlights.fixtures.ts';
+import { KEEP, prune } from '../src/highlights/store.ts';
 import { RIM_X as ENGINE_RIM_X } from '../src/engine/constants.ts';
 
 describe('a highlight clip', () => {
@@ -74,5 +75,29 @@ describe('the picker', () => {
     expect(pickTop(day, ['d']).top.map((x) => x.id)).toEqual(['d', 'b', 'a']);
     // A pick that is gone is passed over.
     expect(pickTop(day, ['zzz']).mode).toBe('auto');
+  });
+});
+
+describe('what the browser keeps', () => {
+  const e = (id: string, day: string, score: number) => ({ id, day, score, at: score });
+  it('is the top three of one day: the newest day only, and of it the three best', () => {
+    expect(KEEP).toBe(3);
+    const all = [e('old1', '2026-12-21', 90), e('old2', '2026-12-21', 80), e('a', '2026-12-22', 40), e('b', '2026-12-22', 70), e('c', '2026-12-22', 10), e('d', '2026-12-22', 55)];
+    const p = prune(all);
+    expect(p.keep.map((x) => x.id)).toEqual(['b', 'd', 'a']);
+    expect(p.drop.map((x) => x.id).sort()).toEqual(['c', 'old1', 'old2']);
+  });
+  it('keeps yesterday\'s until today has one, and never more than three whatever comes in', () => {
+    const y = [e('y1', '2026-12-21', 30), e('y2', '2026-12-21', 20)];
+    expect(prune(y).keep.map((x) => x.id)).toEqual(['y1', 'y2']);
+    expect(prune(y).drop).toEqual([]);
+    expect(prune([...y, e('t', '2026-12-22', 1)]).keep.map((x) => x.id)).toEqual(['t']);
+    const many = Array.from({ length: 40 }, (_, i) => e(`m${i}`, '2026-12-22', i));
+    expect(prune(many).keep).toHaveLength(3);
+    expect(prune(many).keep[0].id).toBe('m39');
+    expect(prune([]).keep).toEqual([]);
+  });
+  it('a player may submit three a day', () => {
+    expect(LIMITS.perDay).toBe(3);
   });
 });

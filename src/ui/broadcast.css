@@ -330,7 +330,6 @@
 .tp-bug b { padding: 0.5em 0.9em 0.36em 0.7em; background: var(--hot); font-weight: 400; letter-spacing: 0.08em; clip-path: polygon(0 0, 100% 0, calc(100% - 0.5em) 100%, 0 100%); }
 .tp-bug span { margin-left: -0.5em; padding: 0.5em 0.9em 0.36em 1.1em; background: rgba(6, 7, 13, 0.9); font-family: var(--bcs); font-weight: 800; letter-spacing: 0.16em; clip-path: polygon(0.5em 0, 100% 0, 100% 100%, 0 100%); }
 .tp-bug i { padding: 0.5em 0.9em 0.36em 0.7em; background: #fff; color: var(--ink); font-family: var(--bcs); font-style: normal; font-weight: 800; letter-spacing: 0.14em; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 0.5em), calc(100% - 0.5em) 100%, 0 100%); }
-.tp-tag { position: absolute; top: calc(12px + clamp(13px, 2.4vh, 19px) * 1.9 + 6px + var(--safe-top)); left: calc(16px + var(--safe-left)); font-family: var(--bcs); font-weight: 700; font-size: 11px; letter-spacing: 0.18em; color: #dfe3f2; text-shadow: 0 1px 4px #000; }
 /* (Above the radio, which keeps playing under the reel.) */
 .tp-third { left: calc(18px + var(--safe-left)); bottom: calc(78px + var(--safe-bottom)); top: auto; transform: none; --chh: clamp(54px, 10vh, 84px); }
 /* The number card: the scoring team's colour across the whole screen, its number as big as the screen allows. */
@@ -363,7 +362,6 @@
 .tp-review { display: none; }
 .reviewing .tp-review { position: absolute; z-index: 2; top: calc(10px + var(--safe-top)); right: calc(10px + var(--safe-right)); bottom: calc(62px + var(--safe-bottom)); width: min(46vw, 470px); display: flex; flex-direction: column; gap: 8px; padding: 12px; background: rgba(6, 7, 13, 0.9); box-shadow: inset 0 3px 0 var(--gold); pointer-events: auto; }
 .tp-review h3 { margin: 0; font-size: 18px; }
-.tp-days { display: flex; flex-wrap: wrap; gap: 4px; }
 .tp-note { font-size: 12px; line-height: 1.35; color: var(--muted); }
 .tp-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .tp-item { display: flex; align-items: stretch; gap: 4px; }

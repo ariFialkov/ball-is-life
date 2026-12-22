@@ -1,9 +1,9 @@
 /**
  * Highlights: the clip file, its checks, and the picker of the day's top three.
  *
- * Plain JavaScript with no dependencies, because three things run it as it is: the game in the
- * browser (it packs a clip to submit, and ranks its own when no server is set up), the highlights
- * server (server.mjs) and the tests. Types are in core.d.mts.
+ * Plain JavaScript with no dependencies and no idea of where clips are kept. Today the game keeps
+ * them in the player's own browser (src/highlights/store.ts); a shared reel from a server (a
+ * Cloudflare Worker, say) can run this same file to check, score and pick. Types are in core.d.mts.
  *
  * A clip is the motion of one replay: where every player on the floor and the ball were, 30 times a
  * second, as whole numbers. It holds no picture, no sound and no free text: only team ids, roster
@@ -33,17 +33,10 @@ export const RIM_X = 12.75;
 
 export const KINDS = ['dunk', 'poster', 'oop', 'three', 'block'];
 
-/** The limits. A person may submit LIMITS.perDevice clips a day (days are UTC). */
+/** The limits. A player may submit LIMITS.perDay clips a day (days are UTC). */
 export const LIMITS = {
-  perDevice: 3,
-  /** One address (a household, an office) a day. */
-  perAddress: 12,
-  /** The whole folder for one day. */
-  perDay: 400,
-  /** Days kept before a day's folder is deleted. */
-  keepDays: 14,
-  /** A clip as sent (compressed), and unpacked. */
-  maxBytes: 700_000,
+  perDay: 3,
+  /** A clip file, unpacked. */
   maxRawBytes: 4_000_000,
   minFrames: 20,
   maxFrames: 240,

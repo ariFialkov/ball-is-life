@@ -244,31 +244,16 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 
 **Safety.** One round at a time. A play is never resent blindly: when the platform cannot confirm one (`RECOVER_REQUIRED`, a timed-out play), the game asks for a reload, and on the next launch the platform resumes the open round and the game collects it, applies it to its mode and tells the player. Leaving mid-game (closing the tab, or **SIM TO FINAL** in the pause menu) never loses a round. Session-ending errors (expired, signed out, blocked territory, opened elsewhere) show a gate with the lobby link the launch provided. Test outcomes are sent only when the server lists them, never against production, never in a real session. The docs token used to install the SDK skill lives in `~/.rollerz` and never in this repository.
 
-## Highlights: submit a replay, watch the day's top three
+## Highlights: keep a replay, watch your top three of the day
 
-Every replay shown in a game (a dunk, a block or a three in the next dead ball, and the play of the game at the end) has a **SUBMIT HIGHLIGHT** button with what is left of your day's allowance: `SUBMIT HIGHLIGHT · 3 LEFT TODAY`. **H**, **Create / View** on a controller or a tap submits it; the replay keeps playing. The menu's **TOP PLAYS** button opens the reel: the day's top three counted down from three, each on a number card, once at full speed from the broadcast side, once slowed down from a low camera round the ball, under a lower third with who did what, the score and the clock; then the three again on one card.
+Every replay shown in a game (a dunk, a block or a three in the next dead ball, and the play of the game at the end) has a **SUBMIT HIGHLIGHT** button with what is left of your day's allowance: `SUBMIT HIGHLIGHT · 3 LEFT TODAY`. **H**, **Create / View** on a controller or a tap submits it; the replay keeps playing. The menu's **TOP PLAYS** button opens the reel: your top three of the day counted down from three, each on a number card, once at full speed from the broadcast side, once slowed down from a low camera round the ball, under a lower third with who did what, the score and the clock; then the three again on one card.
 
-- **What a highlight is** (`highlights/core.mjs`, `src/highlights/clip.ts`). Not a video: the motion of the replay, where every player on the floor and the ball were, 30 times a second, as whole numbers (about 80 KB compressed). It names players only by team and roster place and carries the score and the clock; it holds no free text, so nothing a person typed can reach another person's screen. The reel rebuilds the arena, the kits and the players and poses them from it. (MyCareer games are not offered: a made-up player has no roster place.)
-- **The limit.** Three a person a day (days are UTC), the same play once. The server also limits one address to twelve and a day to 400 clips, refuses anything over 700 KB or that is not a well-formed clip, and deletes days older than two weeks: the folder cannot fill up.
-- **The picker** (`clipFeatures`, `scoreClip`, `pickTop`). It scores each clip on what kind of play it was, on what the motion itself shows (how high he got, how many defenders were on him, how far out a three was; it does not take the sender's word for those) and on what it meant in its game (late, close, for the lead). The top three are the three best scores, one a person and one a play unless there are not enough others. It is one function: an AI judge could take its place later.
-- **Manual mode.** The top three of a day can be chosen by hand, best first; places left open are filled by the picker:
-
-  ```
-  node highlights/server.mjs list today                 # the day's clips with scores and ids
-  node highlights/server.mjs pick today <id> <id> <id>  # these are the top three
-  node highlights/server.mjs auto today                 # back to the picker's own
-  node highlights/server.mjs remove today <id>          # delete a clip
-  ```
-
-  Or on screen: open the game with `?review=KEY` in the address and press TOP PLAYS: every clip of the day, best first with its score, to watch, tick (up to three), save, go back to the picker's, or remove. `KEY` is the server's `HIGHLIGHTS_ADMIN_KEY`; without one set, the review calls are off.
-- **Where clips go.** With `VITE_HIGHLIGHTS_URL` set at build time (see `.env`), to the highlights server, and the reel is everybody's top three:
-
-  ```
-  HIGHLIGHTS_ADMIN_KEY=choose-a-key node highlights/server.mjs     # or: npm run highlights
-  ```
-
-  One file, no dependencies, Node 18 or newer; port 8787 (or `PORT`); clips in `highlights/data/` (or `HIGHLIGHTS_DIR`), one folder a day. Put it behind https for a game served over https. Without `VITE_HIGHLIGHTS_URL` the game keeps your own clips in the browser and the reel is the top three of yours: everything works, for one device (the reel says so).
-- **Privacy.** The sender is a random id the browser made up, and their address; the server stores both only as a one-way hash salted with the day, enough to count that day's submissions. The reel never says who sent a clip.
+- **No server.** Highlights are kept in the player's own browser and nowhere else (`src/highlights/store.ts`, IndexedDB); nothing is sent anywhere. What is kept is small on purpose: **the top three of one day** (days are UTC). The first submission of a new day clears the day before (until then the reel still shows the last day's), and a day never holds more than three clips. So the most it ever stores is three clips, about half a megabyte.
+- **What a highlight is** (`highlights/core.mjs`, `src/highlights/clip.ts`). Not a video: the motion of the replay, where every player on the floor and the ball were, 30 times a second, as whole numbers (about 180 KB). It names players only by team and roster place and carries the score and the clock; it holds no free text. The reel rebuilds the arena, the kits and the players and poses them from it. (MyCareer games are not offered: a made-up player has no roster place.)
+- **The limit.** Three a day (`LIMITS.perDay`), the same play once.
+- **The picker** (`clipFeatures`, `scoreClip`, `pickTop`). It scores each clip on what kind of play it was, on what the motion itself shows (how high he got, how many defenders were on him, how far out a three was) and on what it meant in its game (late, close, for the lead), and orders the three by score: number one is the best.
+- **Manual mode.** Open the game with `?review` in the address and press TOP PLAYS: the kept clips with their scores, to watch, to put in order by hand (tick them best first, SAVE PICKS), to go back to the picker's order, or to remove one.
+- **Later: a shared reel.** `highlights/core.mjs` (the clip file, its checks, the scoring and the picking) knows nothing of where clips are kept, so a server (a Cloudflare Worker, say) can run the same file for everybody's top three, and only `src/highlights/store.ts` changes in the game. An earlier Node version of such a server is in the git history (commit `61fcd07`, `highlights/server.mjs`).
 
 ## Controls (2K layout)
 

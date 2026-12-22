@@ -1,4 +1,4 @@
-/** Types for core.mjs (plain JavaScript shared by the game, the highlights server and the tests). */
+/** Types for core.mjs (plain JavaScript: the clip file, its checks, the scoring and the picking). */
 export type PlayKind = 'dunk' | 'poster' | 'oop' | 'three' | 'block';
 
 export interface ClipMeta {
@@ -39,12 +39,12 @@ export interface ClipFeatures {
   still: number;
 }
 
-/** A submitted clip, as the day's index lists it. */
+/** A submitted clip, with what the picker made of it. */
 export interface Entry {
   id: string;
   /** When it was submitted (ms). */
   at: number;
-  /** Who submitted it: a one-way hash, never the id itself. */
+  /** Whose it is, for the picker's one-a-person rule (in the browser's own store they are all the player's). */
   device: string;
   meta: ClipMeta;
   features: ClipFeatures;
@@ -59,7 +59,7 @@ export const HIP_Q: number;
 export const ANG_Q: number;
 export const RIM_X: number;
 export const KINDS: PlayKind[];
-export const LIMITS: { perDevice: number; perAddress: number; perDay: number; keepDays: number; maxBytes: number; maxRawBytes: number; minFrames: number; maxFrames: number; maxPlayers: number; maxBones: number };
+export const LIMITS: { perDay: number; maxRawBytes: number; minFrames: number; maxFrames: number; maxPlayers: number; maxBones: number };
 export function stride(players: number, bones: number): number;
 export function dayKey(ms?: number): string;
 export function checkMeta(m: unknown): ClipMeta;

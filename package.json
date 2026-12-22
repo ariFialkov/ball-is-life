@@ -10,7 +10,6 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "highlights": "node highlights/server.mjs",
     "commentary": "tools/commentary/record.sh"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 /**
  * A highlight in the game: turning a replay into a clip to submit, and a clip back into a scene.
- * The file itself, its checks and the ranking are in highlights/core.mjs (shared with the server).
+ * The file itself, its checks and the ranking are in highlights/core.mjs.
  */
 import * as THREE from 'three';
 import { ANG_Q, FPS, HIP_Q, POS_Q, packClip, stride, unpackClip, type ClipMeta, type PlayKind } from '../../highlights/core.mjs';

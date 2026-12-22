@@ -1,11 +1,11 @@
 /**
- * TOP PLAYS: the day's top three highlights, counted down the way a sports show does it. Each play
+ * TOP PLAYS: the player's top three highlights of the day, counted down the way a sports show does it. Each play
  * gets a number card, runs once at full speed from the broadcast side, then again slowed down from
  * a low camera round the ball, under a lower third with who did what, the score and the clock.
  *
- * With ?review in the address (and the server's key: ?review=KEY) it is the review screen instead:
- * every clip of a day, best first with the picker's scores, to watch, and to choose the top three
- * by hand (manual mode), go back to the picker's own, or remove one.
+ * With ?review in the address it is the review screen instead: the kept clips, best first with the
+ * picker's scores, to watch, to put in order by hand (manual mode), go back to the picker's own
+ * order, or remove one.
  */
 import * as THREE from 'three';
 import { App, h, type Screen } from '../../app/app.ts';
@@ -26,19 +26,18 @@ const gameLine = (m: ClipMeta) => `${teamOf(m, 0).abbr} ${m.scores[0]} · ${team
 
 export function topPlaysScreen(app: App): Screen {
   app.takeScene();
-  const reviewKey = new URLSearchParams(location.search).get('review');
+  const reviewing = new URLSearchParams(location.search).has('review');
   const el = h('div', { class: 'screen topplays' });
   const bug = h('div', { class: 'tp-bug' });
   const third = h('div', { class: 'tp-third hud-chyron' });
   const bumper = h('div', { class: 'tp-bumper' });
   const msg = h('div', { class: 'tp-msg' });
   const endCard = h('div', { class: 'tp-end' });
-  const tag = h('div', { class: 'tp-tag' });
   const skip = h('button', { class: 'btn small', 'data-nav-default': '' }, 'NEXT PLAY ›');
   const back = h('button', { class: 'btn small ghost', 'data-nav-back': '' }, 'BACK');
   const foot = h('div', { class: 'tp-foot' }, skip, back);
   const panel = h('div', { class: 'tp-review' });
-  const hud = h('div', { class: 'hud tp' }, bug, tag, third, bumper, msg, endCard);
+  const hud = h('div', { class: 'hud tp' }, bug, third, bumper, msg, endCard);
   el.append(hud, foot, panel);
   back.onclick = () => app.show(menuScreen(app));
 
@@ -79,7 +78,7 @@ export function topPlaysScreen(app: App): Screen {
   };
 
   /** Loads a clip and puts it on the floor. */
-  const build = async (c: { id: string; day: string }): Promise<ClipStage> => {
+  const build = async (c: { id: string }): Promise<ClipStage> => {
     const bytes = await highlights.clip(c);
     // (A frame for the card to be drawn before the arena is built: that takes a moment.)
     await new Promise((r) => setTimeout(r, 60));
@@ -166,7 +165,7 @@ export function topPlaysScreen(app: App): Screen {
     phase = 'end';
     lowerThird(null);
     bumper.classList.remove('show');
-    endCard.innerHTML = `<div class="tp-end-head">TODAY'S TOP ${order.length}</div>`;
+    endCard.innerHTML = `<div class="tp-end-head">YOUR TOP ${order.length}</div>`;
     for (const c of [...order].reverse()) {
       const team = teamOf(c.meta, c.meta.players[c.meta.who].t);
       const row = h('div', { class: 'tp-row', style: teamStyle(team) }, h('b', {}, String(c.rank)), h('div', {}, h('div', { class: 'tp-row-cap' }, playCaption(c.meta)), h('div', { class: 'tp-row-game' }, gameLine(c.meta))));
@@ -185,13 +184,12 @@ export function topPlaysScreen(app: App): Screen {
 
   const showReel = (reel: Reel) => {
     const clips = reel.clips.filter((c) => clipPlayable(c.meta));
-    bug.innerHTML = `<b>TOP 3</b><span>PLAYS OF THE DAY</span><i>${dayText(reel.day)}</i>`;
-    tag.textContent = highlights.shared ? '' : 'YOUR OWN SUBMISSIONS · THIS DEVICE';
+    bug.innerHTML = `<b>YOUR TOP 3</b><span>PLAYS OF THE DAY</span><i>${dayText(reel.day)}</i>`;
     if (!clips.length) {
       phase = 'idle';
       foot.classList.add('end');
       skip.style.display = 'none';
-      say('No highlights yet today. Submit one from a replay during a game, then come back.');
+      say('No highlights yet. Submit one from a replay during a game, then come back.');
       return;
     }
     say('');
@@ -227,14 +225,8 @@ export function topPlaysScreen(app: App): Screen {
     if (!rev) return;
     const r = rev;
     panel.innerHTML = '';
-    const days = h('div', { class: 'tp-days' });
-    for (const d of r.days.slice(-7)) {
-      const b = h('button', { class: `btn small${d === r.day ? ' primary' : ' ghost'}` }, dayText(d));
-      b.onclick = () => loadReview(d);
-      days.append(b);
-    }
     const manual = !!r.picks?.length;
-    panel.append(h('h3', {}, `REVIEW · ${dayText(r.day)}`), days, h('div', { class: 'tp-note' }, `${r.clips.length} clip${r.clips.length === 1 ? '' : 's'}. The top three are ${manual ? 'chosen by hand' : 'the picker\'s'}. Tick up to three, best first, and save.`));
+    panel.append(h('h3', {}, `REVIEW · ${dayText(r.day)}`), h('div', { class: 'tp-note' }, `${r.clips.length} clip${r.clips.length === 1 ? '' : 's'} kept. The order is ${manual ? 'chosen by hand' : 'the picker\'s'}. Tick them best first and save.`));
     const list = h('div', { class: 'tp-list scroll-y' });
     for (const c of r.clips) {
       const n = picks.indexOf(c.id);
@@ -249,24 +241,24 @@ export function topPlaysScreen(app: App): Screen {
       const del = h('button', { class: 'btn small ghost' }, 'REMOVE');
       del.onclick = () => {
         if (!confirm(`Remove this clip for good?\n${playCaption(c.meta)}`)) return;
-        void highlights.remove(reviewKey ?? '', c).then(() => loadReview(r.day), (e) => say(e.message));
+        void highlights.remove(c).then(() => loadReview(), (e) => say(e.message));
       };
       row.append(play, pick, del);
       list.append(row);
     }
     const save = h('button', { class: 'btn small primary' }, 'SAVE PICKS');
-    save.onclick = () => void highlights.setPicks(reviewKey ?? '', r.day, picks).then(() => loadReview(r.day), (e) => say(e.message));
+    save.onclick = () => void highlights.setPicks(r.day, picks).then(() => loadReview(), (e) => say(e.message));
     const auto = h('button', { class: 'btn small' }, "USE THE PICKER'S");
-    auto.onclick = () => void highlights.setPicks(reviewKey ?? '', r.day, null).then(() => loadReview(r.day), (e) => say(e.message));
+    auto.onclick = () => void highlights.setPicks(r.day, null).then(() => loadReview(), (e) => say(e.message));
     panel.append(list, h('div', { class: 'tp-actions' }, save, auto));
   };
-  const loadReview = (day?: string) => {
-    highlights.review(reviewKey ?? '', day).then(
+  const loadReview = () => {
+    highlights.review().then(
       (r) => {
         if (gone) return;
         rev = r;
         picks = [...(r.picks ?? [])];
-        say(r.clips.length ? '' : 'Nothing was submitted on this day.');
+        say(r.clips.length ? '' : 'No highlights are kept yet.');
         renderReview();
         if (r.clips.length && !r.clips.some((c) => c.id === chosen)) watch(r.clips[0]);
       },
@@ -277,11 +269,11 @@ export function topPlaysScreen(app: App): Screen {
   // ---------------------------------------------------------------------------
 
   say('LOADING THE TOP PLAYS…');
-  if (reviewKey !== null) {
+  if (reviewing) {
     loop = true;
     el.classList.add('reviewing');
     skip.style.display = 'none';
-    bug.innerHTML = '<b>REVIEW</b><span>EVERY CLIP OF THE DAY</span>';
+    bug.innerHTML = '<b>REVIEW</b><span>THE KEPT CLIPS</span>';
     loadReview();
   } else
     highlights.reel().then(
