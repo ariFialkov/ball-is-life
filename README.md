@@ -389,10 +389,12 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 
 ### Player models
 
-Every player is a sculpted body and a sculpted head on the game's skeleton, in `public/models` (about 8 MB; fetched in the background when the game starts and kept by the service worker):
+Every player is a sculpted body and a sculpted head on the game's skeleton, in `public/models` (about 10 MB; fetched in the background when the game starts and kept by the service worker):
 
-- `bodies/p0 p2 p3 p4 p5 .glb`: five builds, from a slight guard to a heavy centre, each also as `-lo` (a third of the triangles, used on phones). `bodyTypeFor` in `src/engine/models/playerModels.ts` picks one by position and height.
-- `heads/c d e f g .glb`: five heads, picked by the player's hair style (brothers share one).
+- `bodies/p0 p2 p3 p4 p5`: five builds, from a slight guard to a heavy centre, each also as `-lo` (a third of the triangles, used on phones). `bodyTypeFor` in `src/engine/models/playerModels.ts` picks one by position and height.
+- `heads/c d e f g`: five heads, picked by the player's hair style (brothers share one).
+
+Each is a `.json` (glTF in its text form, the geometry in base64) and a `.jpg` (its texture), because the platform's uploader refuses `.glb`. The `.glb` originals are in `tools/models/glb/`; after changing one, run `node tools/models/convert.mjs`, which copies the geometry's and the texture's bytes as they are. The build stops if it holds a file type that is not on the list in `vite.config.ts`, so a refused type shows up before the upload.
 
 Each body is one mesh with one painted texture, a white kit on a dark-skinned athlete. The shader repaints it per player: the white becomes the team's jersey and shorts colours, the grey trim its trim, the skin the player's own tone, and the team name, number and surname are painted on a canvas (`paintKitDecal` in `src/engine/jersey.ts`) and projected onto the chest and back. The head's skin is tinted the same way and gets eyes that look where the player looks. The mesh is skinned to the game's 17 bones plus 12 helper bones (collarbones, a half-turn bone at each shoulder, elbow and knee, two forearm twist bones) that follow the pose so joints do not pinch. Each body's rest pose, bind matrices and kit measurements are in `src/engine/models/data.json`.
 

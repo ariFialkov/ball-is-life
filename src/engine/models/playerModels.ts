@@ -92,6 +92,33 @@ export function modelsReady(): boolean {
 const BASE = `${import.meta.env.BASE_URL}models/`;
 
 /**
+ * Reads a model file: glTF in its text form (the platform's uploader takes no .glb), its geometry in
+ * base64 and its texture a .jpg beside it (tools/models/convert.mjs writes both). It is put
+ * together as a .glb in memory, so the loader never has to fetch a data: address.
+ */
+async function readModel(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const gltf = await res.json();
+  const text = atob(gltf.buffers[0].uri.split(',')[1]);
+  delete gltf.buffers[0].uri;
+  const head = new TextEncoder().encode(JSON.stringify(gltf));
+  const pad = (n: number) => (4 - (n % 4)) % 4;
+  const jsonLen = head.length + pad(head.length);
+  const binLen = text.length + pad(text.length);
+  const out = new Uint8Array(28 + jsonLen + binLen);
+  const view = new DataView(out.buffer);
+  // The file's magic, version and length; then each chunk's length and kind ("JSON", "BIN").
+  [0x46546c67, 2, out.length, jsonLen, 0x4e4f534a].forEach((v, i) => view.setUint32(i * 4, v, true));
+  out.fill(0x20, 20, 20 + jsonLen);
+  out.set(head, 20);
+  view.setUint32(20 + jsonLen, binLen, true);
+  view.setUint32(24 + jsonLen, 0x004e4942, true);
+  for (let i = 0; i < text.length; i++) out[28 + jsonLen + i] = text.charCodeAt(i);
+  return out.buffer;
+}
+
+/**
  * Fetches every body and head once. `low` takes the lighter bodies (phones). Resolves to whether
  * the models can be used.
  */
@@ -99,7 +126,7 @@ export function preloadPlayerModels(low: boolean): Promise<boolean> {
   loading ??= (async () => {
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const mesh = async (url: string) => {
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.parseAsync(await readModel(url), url.slice(0, url.lastIndexOf('/') + 1));
       gltf.scene.updateMatrixWorld(true);
       let found: THREE.Mesh | null = null;
       gltf.scene.traverse((o) => {
@@ -117,7 +144,7 @@ export function preloadPlayerModels(low: boolean): Promise<boolean> {
     };
     await Promise.all([
       ...Object.keys(TYPES).map(async (type) => {
-        const m = await mesh(`${BASE}bodies/${type}${low ? '-lo' : ''}.glb`);
+        const m = await mesh(`${BASE}bodies/${type}${low ? '-lo' : ''}.json`);
         // The file stores small integers and a transform: bake them into plain numbers, in units of height.
         const g = m.geometry.clone();
         g.applyMatrix4(m.matrixWorld);
@@ -134,7 +161,7 @@ export function preloadPlayerModels(low: boolean): Promise<boolean> {
         bodies.set(type, { geometry: g, map: texture(m), torso });
       }),
       ...HEADS.map(async (def, i) => {
-        const m = await mesh(`${BASE}heads/${def.name}.glb`);
+        const m = await mesh(`${BASE}heads/${def.name}.json`);
         const eyes = def.eyes.map((e): Eye => ({ c: new THREE.Vector3(...e.c).add(new THREE.Vector3(0, 4e-4, 0)), a: e.a * 0.95, turn: e.turn, ball: new THREE.Vector3(), r: e.a * 0.95 * 1.3, iris: new THREE.Color(e.iris) }));
         heads[i] = { def, geometry: withEyeballs(m.geometry, eyes), map: texture(m), eyes };
       }),
