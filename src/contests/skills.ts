@@ -500,7 +500,7 @@ class SkillsChallenge {
     // The hand dribbles it (character dribble physics); standing still, it's held.
     if (c.dribbleWeight > 0) {
       r.ball.place(c.dribbleBall.x, c.dribbleBall.y, c.dribbleBall.z);
-      if (c.dribbleBounce) audio.bounce(0.4);
+      if (c.dribbleBounce) audio.court('bounce', c.root.position, 0.75);
     } else {
       const hand = c.handWorld(new THREE.Vector3());
       r.ball.place(hand.x, Math.max(BALL_R, hand.y), hand.z);
@@ -544,7 +544,7 @@ class SkillsChallenge {
         if (!ok) {
           r.penalties += 1;
           if (r.id === USER) this.scene.prompt.textContent = 'WRONG SIDE · +1s';
-        } else audio.click();
+        } else audio.ui('toggle');
         r.gate++;
         if (r.gate >= CONES.length) r.stage = 'bounce';
       }
@@ -559,7 +559,7 @@ class SkillsChallenge {
       if (!ok) {
         r.penalties += 1;
         if (r.id === USER) this.scene.prompt.textContent = 'WRONG SIDE · +1s';
-      } else audio.click();
+      } else audio.ui('toggle');
       r.gate++;
       if (r.gate >= CHAIRS.length) r.stage = 'pass';
     }
@@ -581,6 +581,7 @@ class SkillsChallenge {
     ball.launchTo(aim, 0.5);
     r.busy = true;
     r.char.setState('pass');
+    audio.court('pass', r.char.root.position);
     const normal = toT.clone().normalize();
     let prevSide = 0;
     let done = false;
@@ -643,6 +644,7 @@ class SkillsChallenge {
     }
     c.setState(kind === 'layup' ? 'layup' : 'shoot');
     launchJumper(r.ball, from, side as 1 | -1, err, s.time, kind === 'layup' ? 2 : 3);
+    audio.court('shoot', p, kind === 'layup' ? 0.7 : 1);
     if (kind === 'logo') r.facing = Math.atan2(RIM_X - p.x, -p.z);
     r.busy = true;
     s.track(r.ball, (made) => {
@@ -697,6 +699,7 @@ class SkillsChallenge {
     r.ball.mode = 'held';
     r.busy = true;
     r.char.setState('pass');
+    audio.court('pass', r.char.root.position);
   }
 
   private stepKin(r: Run, dt: number) {
@@ -705,7 +708,7 @@ class SkillsChallenge {
     const g = k.t < k.segs[1].t0 ? k.segs[0] : k.segs[1];
     if (g === k.segs[1] && !k.bounced) {
       k.bounced = true;
-      audio.bounce(0.7);
+      audio.court('bounce', { x: k.segs[1].from.x, z: k.segs[1].from.z }, 0.85);
     }
     const tau = k.t - g.t0;
     r.ball.place(g.from.x + g.v0.x * tau, Math.max(BALL_R, g.from.y + g.v0.y * tau - 4.905 * tau * tau), g.from.z + g.v0.z * tau);
@@ -774,6 +777,7 @@ class SkillsChallenge {
         const bp = r.ball.pos;
         r.ball.vel.set(clamp((RIM_X - bp.x) / 0.09, -3, 3), -5.5, clamp(-bp.z / 0.09, -3, 3));
         r.ball.mode = 'shot';
+        audio.court('dunk', c.root.position);
         r.ball.shot = { side: 1, willMake: true, shooterTeam: 0, shooterIndex: 0, value: 2, releasedAt: s.time, scored: false, touchedRim: false, dunk: true };
         this.app.camera.shake = 0.2;
         s.track(r.ball, () => {

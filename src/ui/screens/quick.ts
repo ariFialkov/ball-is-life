@@ -69,13 +69,11 @@ export function quickGameScreen(app: App): Screen {
     }
   };
   coopBtn.onclick = () => {
-    audio.click();
     store.data.settings.coop = !store.data.settings.coop;
     store.save();
     renderCoop();
   };
   swapBtn.onclick = () => {
-    audio.click();
     store.data.settings.coopSwap = !store.data.settings.coopSwap;
     store.save();
     renderCoop();
@@ -150,7 +148,6 @@ export function quickGameScreen(app: App): Screen {
     refreshOdds();
   };
   next.onclick = () => {
-    audio.click();
     go('bet');
   };
   random.onclick = () => {
@@ -193,9 +190,12 @@ export function quickGameScreen(app: App): Screen {
       if (d) change(focus, focus === 'a' ? stepTeam(mine, d, opp) : stepTeam(opp, d, mine), d);
       else if (n.up || n.down) {
         focus = focus === 'a' ? 'b' : 'a';
-        audio.click();
+        audio.ui('move');
       } else if (n.confirm) next.click();
-      else if (n.back) back();
+      else if (n.back) {
+        audio.ui('back');
+        back();
+      }
     },
   };
 }

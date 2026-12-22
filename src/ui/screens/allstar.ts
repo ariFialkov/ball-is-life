@@ -65,7 +65,6 @@ function contestStep(app: App): Screen {
       if ((e as PointerEvent).pointerType !== 'touch') setActive(i);
     });
     tile.onclick = () => {
-      audio.click();
       fx.burstAt(tile);
       app.show(playerStep(app, c.id));
     };
@@ -257,6 +256,7 @@ export function contestResults(app: App, o: { r: ContestResult; info: string; ro
     h('div', { class: 'frame-foot' }, fineRound(o.round.id), menu, back),
   );
   el.append(card);
-  if (won) audio.cash();
+  if (won) audio.ui('win');
+  else if (o.round.paid != null) audio.ui('lose');
   return { el, keepReel: true };
 }

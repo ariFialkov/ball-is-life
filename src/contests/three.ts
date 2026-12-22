@@ -7,6 +7,7 @@ import type { Ball, BallStyle } from '../engine/ball.ts';
 import type { Character } from '../engine/character.ts';
 import type { PlayerDef, TeamDef } from '../data/teams.ts';
 import { audio } from '../engine/audio.ts';
+import { Countdown } from '../match/courtSounds.ts';
 import { clamp, lerp } from '../core/rng.ts';
 import { ContestScene, ReleaseMeter, type ContestOptions, type StandingRow } from './base.ts';
 import { launchJumper, plannedMiss, releaseError } from './shotPhysics.ts';
@@ -352,6 +353,8 @@ class ThreePointContest {
     return new THREE.Vector3(c.root.position.x + Math.sin(yaw) * 0.28, clamp(1.18 * t.def.height, 2.2, 2.55), c.root.position.z + Math.cos(yaw) * 0.28);
   }
 
+  private countdown = new Countdown();
+
   private release(t: Turn, q: number | null) {
     const s = this.scene;
     const shot = t.current!;
@@ -360,6 +363,7 @@ class ThreePointContest {
     if (t.isUser) err = releaseError(q ?? 0, t.def.ratings.three, () => s.rng.next());
     else err = shot.plan ? { long: 0, side: 0 } : plannedMiss(s.rng.int(0, 3));
     launchJumper(shot.ball, this.releasePoint(t), SIDE, err, s.time, shot.value);
+    audio.court('shoot', t.char.root.position);
     s.track(shot.ball, (made) => this.resolve(t, shot, made));
     if (t.isUser && q !== null) {
       s.prompt.textContent = q > 0.9 ? 'GREEN!' : q > 0.65 ? 'GOOD RELEASE' : q > 0.35 ? 'SLIGHTLY OFF' : 'WAY OFF';
@@ -417,9 +421,12 @@ class ThreePointContest {
     const st = shot ? this.stations[shot.station] : this.stations[this.stations.length - 1];
     if (t.state !== 'wait' && t.state !== 'done') {
       t.timer -= dt;
+      // (A bot's round plays at more than double speed: only the player's own clock counts down aloud.)
+      const beep = this.countdown.tick(t.timer, Infinity, t.isUser, false);
+      if (beep) audio.countdown(beep.clock, beep.left);
       if (t.timer <= 0) {
         t.timer = 0;
-        audio.buzzer();
+        audio.court('shotclock');
         // A ball still in the hands at the horn does not count.
         if (shot && !shot.released) shot.ball.mesh.visible = false;
         t.state = 'wait';
@@ -455,6 +462,7 @@ class ThreePointContest {
         shot!.ball.syncVisual();
         if (u >= 1) {
           t.state = 'ready';
+          audio.court('catch', c.root.position, 0.5);
           t.t = 0;
         }
         break;

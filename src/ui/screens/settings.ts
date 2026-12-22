@@ -16,7 +16,6 @@ export function settingsScreen(app: App, tab = 0): Screen {
       for (const o of options) {
         const b = h('button', { class: `btn small${get() === o.v ? ' active' : ''}` }, o.l);
         b.onclick = () => {
-          audio.click();
           set(o.v);
           store.save();
           render();
@@ -120,7 +119,6 @@ export function settingsScreen(app: App, tab = 0): Screen {
     names.forEach((n, k) => {
       const b = h('button', { class: `btn small${k === i ? ' active' : ''}`, 'data-nav-pick': '' }, n);
       b.onclick = () => {
-        audio.click();
         show(k);
       };
       tabs.append(b);

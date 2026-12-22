@@ -22,7 +22,7 @@ export async function placeRound(btn: HTMLElement, req: { mode: ModeId; label: s
   b.textContent = 'PLACING…';
   try {
     const round = await platform.play({ ...req, line: req.line });
-    audio.click();
+    audio.ui('pick');
     return round;
   } catch (e) {
     notify(e instanceof PlatformError ? e.message : 'The play did not go through. Try again.');

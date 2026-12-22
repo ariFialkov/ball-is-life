@@ -73,6 +73,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     if (paused || finished) return;
     paused = true;
     match.paused = true;
+    audio.ui('slide');
     booth.silence();
     const resume = h('button', { class: 'btn primary', 'data-nav-back': '', 'data-nav-default': '' }, 'RESUME');
     resume.onclick = () => closeDialog();

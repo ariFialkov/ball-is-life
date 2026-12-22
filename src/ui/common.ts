@@ -5,7 +5,6 @@ import { store } from '../app/store.ts';
 import { isLight, teamAccent, type PlayerDef, type TeamDef } from '../data/teams.ts';
 import { fx } from './fx.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
-import { audio } from '../engine/audio.ts';
 
 /** The BALL IS LIFE 27 wordmark. */
 export function brand(kind: 'hero' | 'mini' = 'mini'): HTMLElement {
@@ -44,7 +43,6 @@ export function topbar(title: string, onBack: (() => void) | null, extra?: HTMLE
   if (onBack) {
     const b = h('button', { class: 'btn back', 'data-nav-back': '' }, arrow('left'), h('span', {}, 'BACK'));
     b.onclick = () => {
-      audio.click();
       onBack();
     };
     head.append(b);
@@ -222,7 +220,6 @@ export function stakePanel(opts: StakePanelOptions): StakePanel {
       const b = h('button', { class: `btn small${v === stake ? ' active' : ''}` }, platform.format(v));
       b.onclick = () => {
         if (v === stake) return;
-        audio.click();
         stake = v;
         render(true);
         // A few sparks off the prize as it changes.

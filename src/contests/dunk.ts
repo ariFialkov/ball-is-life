@@ -521,7 +521,7 @@ class DunkContest {
     c.dribbling = false;
     c.setState('run');
     this.combo(a, `${SETUP_NAME[kind].toUpperCase()}`);
-    audio.sneaker();
+    audio.court('pass', c.root.position);
   }
 
   /** Advance a toss; returns the ball position. */
@@ -539,8 +539,8 @@ class DunkContest {
       return this.segAt(prev ?? g, tau, this.tmp2);
     }
     if (i !== ts.seg) {
-      if (ts.kind === 'backboard') audio.backboard();
-      else if (ts.kind === 'bounce') audio.bounce(0.9);
+      if (ts.kind === 'backboard') audio.court('board', this.rim, 0.8);
+      else if (ts.kind === 'bounce') audio.court('bounce', { x: g.from.x, z: g.from.z }, 0.95);
       else if (a.passer) a.passer.char.setState('pass');
       ts.seg = i;
     }
@@ -652,7 +652,7 @@ class DunkContest {
     }
     if (t.id === USER) s.sub.textContent = d >= FAR_MARK ? 'FROM THE FREE-THROW LINE!' : d < 1.3 ? 'TOO CLOSE' : 'UP!';
     if (d >= FAR_MARK) this.combo(a, 'FROM THE LINE');
-    audio.sneaker();
+    audio.court('squeak', t.char.root.position, 0.7);
   }
 
   /** The hurdled teammate dives out of the way. */
@@ -711,6 +711,8 @@ class DunkContest {
       a.exec = t.execs[t.dunkNo] ?? 0.9;
     }
     a.ballWith = 'free';
+    // Both hands on the iron, if he got there.
+    if (over > 0 && off < 0.45) audio.court('dunk', this.rim, 0.95);
     ball.mode = 'shot';
     ball.shot = { side: SIDE, willMake: false, shooterTeam: 0, shooterIndex: 0, value: 2, releasedAt: s.time, scored: false, touchedRim: false };
     s.track(ball, (made) => {
@@ -720,7 +722,6 @@ class DunkContest {
         s.arena.crowd.cheer(0.8, 'all');
         this.app.camera.shake = 0.25;
       } else {
-        audio.rim();
         if (!a.fail) a.fail = isUser && over < 0 ? 'NOT HIGH ENOUGH' : 'OFF THE RIM';
       }
     });
@@ -895,7 +896,7 @@ class DunkContest {
           const p = this.ballHome(t, a, this.tmp);
           a.ball.place(p.x, p.y, p.z);
           a.ball.syncVisual();
-          if (c.dribbleBounce) audio.bounce(0.5);
+          if (c.dribbleBounce) audio.court('bounce', c.root.position, 0.75);
         }
         // Setups.
         let setup: Setup | null = null;
@@ -1028,7 +1029,7 @@ class DunkContest {
             a.ballWith = 'dunker';
             a.hold = c.handedness;
             fs.catchReach = 0;
-            audio.bounce(0.25);
+            audio.court('catch', c.root.position, 0.9);
           }
         } else fs.catchReach = Math.max(0, fs.catchReach - dt * 6);
         // Moves and the slam.

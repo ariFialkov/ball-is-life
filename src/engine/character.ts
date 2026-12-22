@@ -547,6 +547,10 @@ export class Character {
   readonly dribbleBall = new THREE.Vector3();
   /** True on the frame the dribble hits the floor. */
   dribbleBounce = false;
+  /** True on the frame a foot comes down in stride. */
+  footfall = false;
+  /** How hard the shoes bit the floor this frame (a hard cut, a sudden stop), 0 when they did not. */
+  skid = 0;
   /** 0..1 how fully the hand is driving the ball (ramps in when a dribble starts). */
   dribbleWeight = 0;
   private dribTop = 0;
@@ -691,12 +695,16 @@ export class Character {
     this.dtNow = dt;
     this.tick++;
     this.stateTime += dt;
+    this.footfall = false;
+    this.skid = 0;
     if (this.clip) {
       this.stepClip(dt);
       return;
     }
     this.moveBlend += (moveSpeed01 - this.moveBlend) * Math.min(1, dt * 10);
+    const stride = Math.floor(this.phase / Math.PI - 0.5);
     this.phase += dt * (6.5 + this.moveBlend * 6) * (this.moveBlend > 0.03 ? 1 : 0) * this.strideDir;
+    this.footfall = Math.floor(this.phase / Math.PI - 0.5) !== stride;
     this.dribblePhase += dt * 10.5;
     this.sense(dt);
     this.locoNow = false;
@@ -1455,12 +1463,14 @@ export class Character {
     // A hard change of direction at speed: plant the outside foot and push off it.
     if (kin > 0.5 && speed > 2.2 && turn > 10 && Math.abs(al) > 3 && this.plant < 0.25) {
       this.plant = 1;
+      this.skid = Math.min(1, 0.45 + speed * 0.08);
       this.plantSide = Math.sign(al);
       this.shiftV += this.plantSide * 0.45;
     }
     // Arriving from a run and stopping (spotting up, squaring to the ball): hop-stop and sink.
     if (kin > 0.5 && this.recentSpeed > 2.8 && speed < 0.8 && this.settle < 0.15) {
       this.settle = 1;
+      this.skid = 0.6;
       this.recentSpeed = 0;
       this.pitchV -= 0.8;
     }

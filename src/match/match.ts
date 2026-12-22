@@ -12,6 +12,7 @@ import { Character, LAYUP_CLUTCH_DUR, LAYUP_CLUTCH_REL } from '../engine/charact
 import { APRON, BALL_R, FT_LINE_DIST, GRAVITY, HALF_L, HALF_W, KEY_W, PLAYER_RADIUS, RIM_H, RIM_R, RIM_X, SPRINT_SPEED, THREE_CORNER_Z, THREE_R, WALK_SPEED } from '../engine/constants.ts';
 import type { Input, InputState } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
+import { ballSound, Countdown, Feet } from './courtSounds.ts';
 import { Director } from './director.ts';
 import { cancelHang, dunkBallPos, evalDunk, newDunkFrame, planDunk, type DunkContext, type DunkFrame, type DunkPlan } from './dunk.ts';
 
@@ -1447,8 +1448,32 @@ export class Match {
     return out;
   }
 
+  /** The horn sounds as the clock hits zero, a shot in the air or not. */
+  private soundHorn() {
+    if (this.horned) return;
+    this.horned = true;
+    audio.court('horn');
+  }
+
+  private horned = false;
+  private countdown = new Countdown();
+  private feet = new Map<Athlete, Feet>();
+
+  /** Shoes on the floor, and the last seconds of a clock. */
+  private courtSounds(dt: number) {
+    if (this.clock > 0) this.horned = false;
+    const beep = this.countdown.tick(this.clock, this.shotClock, this.phase === 'live' && !this.clockHeld, !!this.ball.shot);
+    if (beep) audio.countdown(beep.clock, beep.left);
+    for (const a of this.athletes) {
+      if (!a.onCourt) continue;
+      let f = this.feet.get(a);
+      if (!f) this.feet.set(a, (f = new Feet()));
+      f.update(a.char, a.pos, a.vel.length(), dt);
+    }
+  }
+
   private endPeriod() {
-    audio.buzzer();
+    this.soundHorn();
     this.inbound = null;
     this.ft = null;
     this.clockHeld = true;
@@ -1724,6 +1749,7 @@ export class Match {
     }
     if (this.phase === 'live' && this.clock <= 0) {
       this.clock = 0;
+      this.soundHorn();
       // Let a shot in the air finish.
       if (!this.ball.shot) this.endPeriod();
     }
@@ -1790,6 +1816,8 @@ export class Match {
       if (!a.onCourt) continue;
       this.animate(a, dt);
     }
+
+    this.courtSounds(dt);
 
     // Ball. (A picked-up dribble ends the moment the ball leaves his hands.)
     if (this.pickedUp && this.pickedUp !== this.holder) this.pickedUp = null;
@@ -3279,7 +3307,7 @@ export class Match {
     a.cooldown = dur * 0.8;
     a.handSwitchCd = dur + 0.8;
     a.char.setState('dribble');
-    audio.sneaker();
+    if (kind !== 'hesi' || Math.random() < 0.3) audio.court('squeak', a.pos, kind === 'stepback' || kind === 'spin' ? 0.9 : 0.6);
     // The move can freeze the defender (better with good handles and when chained).
     const { who, dist } = this.nearestOpponent(a);
     if (who && dist < 2.0 && who.stunned <= 0) {
@@ -3549,6 +3577,8 @@ export class Match {
     this.backcourtTime = 0;
     if (blocked && blocker) this.defenseTouch(blocker);
     const zone: Zone = zoneOf({ dunk: type === 'dunk', layup: type === 'layup', floater: !!a.action.floater, three });
+    if (blocked) audio.court('block', a.pos);
+    else audio.court(type === 'dunk' && willMake ? 'dunk' : 'shoot', a.pos, type === 'layup' ? 0.7 : 1);
     if (blocked) {
       noteShot(this.shotBooks[a.team], zone, 0, true);
       // (Blocked: a miss, but not one that says he has lost his touch.)
@@ -3595,6 +3625,7 @@ export class Match {
         }
         // Dunked on: the defender under it is knocked back and stays down a beat.
         if (plan.contact) {
+          audio.court('bump', a.pos, 1);
           const { who } = this.nearestOpponent(a);
           if (who && hdist(who.pos, a.pos) < 1.6) {
             who.stunned = Math.max(who.stunned, 0.8);
@@ -3711,6 +3742,7 @@ export class Match {
       } else this.ball.launchTo(to, flight);
     }
     this.ball.mode = 'pass';
+    audio.court('pass', a.pos, style === 'chest' ? 1 : style === 'bounce' ? 0.9 : 0.7);
     this.touch(a);
     this.ball.pass = { fromTeam: a.team, fromIndex: a.slot, toIndex: target.slot, launchedAt: this.time, style, flight, to, arrive: this.time + flight, oop: !!oop, oopQ: oop?.q, oopErr };
     this.lastPasser = a;
@@ -3859,6 +3891,7 @@ export class Match {
     const act = a.action;
     if (this.rng.chance(oopFumble(err))) {
       const b = this.ball;
+      audio.court('slap', a.pos, 0.8);
       b.vel.set(b.vel.x * 0.35 + this.rng.float(-1.8, 1.8), Math.abs(b.vel.y) * 0.3 + 1.4, b.vel.z * 0.35 + this.rng.float(-1.8, 1.8));
       b.mode = 'loose';
       b.pass = null;
@@ -3871,6 +3904,7 @@ export class Match {
       this.events.push({ type: 'tip', team: a.team, text: 'OFF HIS HANDS' });
       return;
     }
+    audio.court('catch', a.pos, 0.9);
     act.oopQ = clamp(q * (1 - 1.6 * Math.max(0, err - 0.1)), 0.05, 1);
     act.quality = act.oopQ;
     this.giveBall(a);
@@ -3964,6 +3998,8 @@ export class Match {
       return;
     }
     if (result === 'steal') {
+      audio.court('slap', h.pos, 0.9);
+      audio.court('catch', a.pos, 0.6, 0.12);
       a.stats.stl++;
       h.stats.to++;
       this.streakPlay(a, 'steal');
@@ -4197,6 +4233,7 @@ export class Match {
     const basket = this.basket(a.team, this.tmp3);
     a.stats.fta++;
     this.holder = null;
+    audio.court('shoot', a.pos);
     this.touch(a);
     this.ball.mode = 'shot';
     this.ball.shot = { side, willMake, mustMiss: !willMake, shooterTeam: a.team, shooterIndex: a.slot, value: 1, releasedAt: this.time, scored: false, touchedRim: false, ft: true };
@@ -4254,7 +4291,9 @@ export class Match {
 
   /** Whistle: a reach-in on the ball handler. In the bonus he goes to the line; otherwise side out. */
   private callFoul(d: Athlete, h: Athlete) {
-    audio.whistle();
+    audio.court('slap', h.pos, 1);
+    audio.court('bump', h.pos, 0.7);
+    audio.court('whistle', undefined, 1, 0.24);
     d.stats.pf++;
     this.teamFouls[d.team]++;
     const bonus = this.teamFouls[d.team] >= this.bonusAt;
@@ -4274,6 +4313,7 @@ export class Match {
 
   /** A defender knocks the ball away from the handler: loose ball, last touched by the defense. */
   private pokeLoose(d: Athlete, h: Athlete) {
+    audio.court('slap', h.pos, 1);
     this.holder = null;
     h.move = null;
     h.char.setState('idle');
@@ -4293,7 +4333,7 @@ export class Match {
     const h = this.holder!;
     h.stats.to++;
     this.streakPlay(h, 'turnover');
-    audio.whistle();
+    audio.shotClock();
     this.events.push({ type: 'shotclock', team: h.team, text: 'SHOT CLOCK VIOLATION' });
     const other: 0 | 1 = h.team === 0 ? 1 : 0;
     this.prepareInbound(other, h.pos.x, h.pos.z, 'violation', 1.2);
@@ -4465,7 +4505,7 @@ export class Match {
   }
 
   private violation(h: Athlete, text: string) {
-    audio.whistle();
+    audio.court('whistle');
     h.stats.to++;
     this.streakPlay(h, 'turnover');
     this.events.push({ type: 'turnover', team: h.team, text });
@@ -4521,6 +4561,7 @@ export class Match {
     if (other.team === screener.team || other.stunned > 0) return;
     // A defender chasing through it gets hung up on the screen.
     if (other.vel.length() > 0.8) {
+      audio.court('bump', other.pos, Math.min(1, 0.35 + other.vel.length() * 0.13));
       other.stunned = 0.55;
       other.vel.multiplyScalar(0.2);
       sc.used = true;
@@ -4627,7 +4668,7 @@ export class Match {
   }
 
   private holderOutOfBounds(h: Athlete) {
-    audio.whistle();
+    audio.court('whistle');
     h.stats.to++;
     this.streakPlay(h, 'turnover');
     this.events.push({ type: 'oob', team: h.team, text: `${h.def.last.toUpperCase()} STEPS OUT` });
@@ -4656,6 +4697,9 @@ export class Match {
           const bSet = b.screen?.phase === 'set' || b.action.type === 'dunk' || this.dribbleDead(b) || shotAt(b, a);
           const wa = aSet && !bSet ? 0 : bSet && !aSet ? 1 : 0.5;
           const push = minD - d;
+          // Bodies meeting with some speed between them.
+          const closing = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz;
+          if (closing > 4.8) audio.court('bump', a.pos, Math.min(0.8, closing * 0.11));
           a.pos.x -= nx * push * wa;
           a.pos.z -= nz * push * wa;
           b.pos.x += nx * push * (1 - wa);
@@ -5025,13 +5069,13 @@ export class Match {
         out.y = Math.max(BALL_R, out.y);
       }
       c.root.localToWorld(out);
-      if (live && m.t - dt < m.dur * 0.5 && m.t >= m.dur * 0.5) audio.bounce(0.6);
+      if (live && m.t - dt < m.dur * 0.5 && m.t >= m.dur * 0.5) audio.court('bounce', a.pos, 0.85);
       return true;
     }
     if (c.dribbleWeight > 0) {
       // The hand pushes and receives the ball (character dribble physics, picked up from wherever the ball was).
       out.copy(c.dribbleBall);
-      if (c.dribbleBounce && live) audio.bounce(0.5);
+      if (c.dribbleBounce && live) audio.court('bounce', a.pos, 0.75);
       return true;
     }
     const hp = c.handWorld(this.tmpA, a.ballHand > 0 ? 'r' : 'l');
@@ -5047,7 +5091,7 @@ export class Match {
     const need = a.ballHand * 0.24 - lat;
     const adj = a.ballHand > 0 ? Math.max(0, need) : Math.min(0, need);
     out.set(px + side.x * adj, top - (top - BALL_R) * bounce, pz + side.z * adj);
-    if (ph < 0.52 && ph + (dt * 10.5) / (Math.PI * 2) >= 0.5 && live) audio.bounce(0.5);
+    if (ph < 0.52 && ph + (dt * 10.5) / (Math.PI * 2) >= 0.5 && live) audio.court('bounce', a.pos, 0.75);
     return false;
   }
 
@@ -5114,6 +5158,7 @@ export class Match {
         const styleK = pass.style === 'bounce' ? 0.55 : pass.style === 'lob' ? 0.6 : 1;
         const rate = 0.55 * (o.def.ratings.steal / 80) * disruption * styleK * (o.action.type === 'steal' || o.action.type === 'block' ? 3 : 1);
         if (this.rng.chance(1 - Math.exp(-rate * 1.4 * dt))) {
+          audio.court('slap', o.pos, 0.8);
           // Tipped, not caught: the pass is deflected and now belongs to nobody.
           b.vel.set(b.vel.x * -0.25 + this.rng.float(-2.5, 2.5), Math.abs(b.vel.y) * 0.4 + 1.2, b.vel.z * -0.25 + this.rng.float(-2.5, 2.5));
           b.mode = 'loose';
@@ -5193,6 +5238,7 @@ export class Match {
         if (!(this.rng.chance(clamp(p, 0.05, 0.98)) || list.length === 1)) {
           if (hdist(x.pos, b.pos) < 0.55 && b.vel.length() > 1.5 && this.rng.chance(0.3)) {
             // Fumbled: it goes off their hands.
+            audio.court('slap', x.pos, 0.6);
             b.vel.set(b.vel.x * 0.4 + this.rng.float(-2, 2), Math.max(0.8, b.vel.y), b.vel.z * 0.4 + this.rng.float(-2, 2));
             if (x.team !== this.possession) this.defenseTouch(x);
             else this.touch(x);
@@ -5208,6 +5254,7 @@ export class Match {
             this.events.push({ type: 'rebound', team: x.team, text: `${x.def.last.toUpperCase()} REBOUND`, athlete: x });
           }
           const offensive = x.team === this.possession;
+          audio.court('catch', x.pos, Math.min(1, 0.55 + b.vel.length() * 0.05));
           this.meetHands(x);
           this.giveBall(x);
           this.shotClock = wasShot && offensive ? 14 : 24;
@@ -5248,6 +5295,7 @@ export class Match {
   private catchBall(m: Athlete) {
     const pass = this.ball.pass;
     if (pass && pass.fromTeam === m.team && !pass.oop) this.events.push({ type: 'call', kind: 'catch', team: m.team, text: '', athlete: m, from: this.lastPasser ?? undefined, inbound: !!this.inbound });
+    audio.court('catch', m.pos, Math.min(1, 0.5 + this.ball.vel.length() * 0.04));
     this.meetHands(m);
     this.giveBall(m);
     m.action = { type: 'catch', t: 0, dur: 0.3, releaseAt: 0, released: true, quality: 0 };
@@ -5284,7 +5332,6 @@ export class Match {
       }
       this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} HITS THE FREE THROW`, points: 1, athlete: shooter });
       this.fans(team, 0.45);
-      if (!s.touchedRim) audio.swish();
       this.ball.shot = null;
       this.ball.mode = 'loose';
       if (this.ft && this.phase === 'freethrow') {
@@ -5313,7 +5360,6 @@ export class Match {
     this.events.push({ type: 'score', team, text: `${shooter ? shooter.def.last.toUpperCase() : ''} ${tag}`, points: s.value, athlete: shooter });
     // A dunk or an alley-oop lifts the whole section, a three most of it; a plain basket is applause.
     this.fans(team, s.oop || s.dunk ? 1 : s.value === 3 ? 0.9 : 0.72);
-    if (!s.touchedRim) audio.swish();
     this.ball.shot = null;
     this.ball.mode = 'loose';
     if (this.clock <= 0) {
@@ -5325,7 +5371,7 @@ export class Match {
   }
 
   private outOfBounds() {
-    audio.whistle();
+    audio.court('whistle');
     const last = this.ball.lastTouchTeam;
     const team: 0 | 1 = last === 0 ? 1 : 0;
     const off = this.lastToucher && this.lastToucher.team === last ? ` OFF ${this.lastToucher.def.last.toUpperCase()}` : '';
@@ -5336,9 +5382,7 @@ export class Match {
   private processBallEvents(mods: ReturnType<Director['mods']> | null) {
     void mods;
     for (const e of this.ball.events) {
-      if (e.type === 'rim') audio.rim();
-      else if (e.type === 'backboard') audio.backboard();
-      else if (e.type === 'floor') audio.bounce(e.strength);
+      ballSound(e, this.ball);
     }
     this.ball.events.length = 0;
   }

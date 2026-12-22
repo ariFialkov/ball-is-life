@@ -84,7 +84,6 @@ function setupScreen(app: App): Screen {
     teamPop(side.el.querySelector('.mu-plate')!, t);
   };
   start.onclick = () => {
-    audio.click();
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const rng = new Rng(`bracket:${id}`);
     const others = rng.shuffle(TEAMS.filter((t) => t !== mine)).slice(0, 7);
@@ -226,7 +225,7 @@ function drawScreen(app: App, save: PlayoffSave): Screen {
     card.append(
       h('div', { class: `draw-team${id === save.teamId ? ' you' : ''}`, style: teamVars(team) }, h('div', { class: 'draw-seed' }, h('span', {}, 'SEED'), h('b', {}, String(seed))), logoImg(team, 160), h('div', { class: 'draw-id' }, h('div', { class: 'draw-city' }, team.city), h('div', { class: 'draw-name' }, team.name), h('div', { class: 'draw-ovr' }, `${team.ovr} OVR${id === save.teamId ? ' · YOUR TEAM' : ''}`))),
     );
-    audio.click();
+    audio.ui('pick', id === save.teamId ? 1 : 0.6);
     if (line) fx.burstAt(line, [teamAccent(team), '#ffffff'], id === save.teamId ? 40 : 14);
   };
   if (store.data.settings.crowd) preloadCrowdNoise();
@@ -246,7 +245,6 @@ function drawScreen(app: App, save: PlayoffSave): Screen {
     if (store.data.settings.crowd) crowdCheer(0.6);
   };
   go.onclick = () => {
-    audio.click();
     if (!done) finish();
     else app.show(bracketScreen(app, save));
   };
@@ -290,7 +288,6 @@ function bracketScreen(app: App, save: PlayoffSave): Screen {
   const leave = h('button', { class: 'btn' }, 'LEAVE THE RUN');
   leave.onclick = () => {
     if (!confirm('Leave this playoff run? Nothing is staked between games, so nothing is lost.')) return;
-    audio.click();
     save.finished = true;
     store.save();
     app.show(playoffsScreen(app));

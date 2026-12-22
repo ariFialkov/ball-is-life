@@ -11,6 +11,7 @@ import { audio } from '../engine/audio.ts';
 import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
+import { installUiSound } from '../ui/uiSound.ts';
 import { headNameFor, modelsReady, preloadPlayerModels } from '../engine/models/playerModels.ts';
 import { DRIBBLE_CLIPS, IDLE_CLIPS, getClip, preloadClips } from '../engine/anim/clips.ts';
 import { Ball } from '../engine/ball.ts';
@@ -425,6 +426,8 @@ export class App {
     this.nav = new MenuNav(this.input);
     this.showcase = new Showcase(this.renderer.scene, this.renderer.mobile);
     audio.setEnabled(store.data.settings.sound);
+    void audio.sfx.load();
+    installUiSound();
     const unlock = () => audio.unlock();
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
@@ -573,6 +576,11 @@ export class App {
       if (dist) this.camera.showcaseDist = dist;
       this.camera.update(dt, new THREE.Vector3(this.showcase.offsetX, 0, 0), t);
     }
+    // The court is heard from where the camera stands; the reel behind a menu is not heard at all.
+    audio.courtOn = this.mode !== 'reel';
+    const cam = this.renderer.camera;
+    const e = cam.matrixWorld.elements;
+    audio.sfx.hear(cam.position.x, cam.position.y, cam.position.z, e[0], e[2]);
     fx.update(dt);
     this.current?.update?.(dt, t);
   }

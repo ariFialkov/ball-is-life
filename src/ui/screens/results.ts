@@ -65,13 +65,13 @@ export function resultsScreen(app: App, o: ResultsOptions): Screen {
   for (const x of o.actions) {
     const btn = h('button', { class: `btn ${x.primary ? 'primary' : ''}`, ...(x.primary ? { 'data-nav-default': '' } : {}) }, x.label);
     btn.onclick = () => {
-      audio.click();
       x.onClick();
     };
     actions.append(btn);
   }
   el.append(h('div', { class: 'final-card' }, score, strip, details, actions));
-  if (won) audio.cash();
+  if (won) audio.ui('win');
+  else if (r?.paid != null) audio.ui('lose');
   return { el, keepReel: true };
 }
 

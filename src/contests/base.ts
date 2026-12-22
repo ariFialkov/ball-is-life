@@ -7,6 +7,7 @@ import { Ball, type BallStyle } from '../engine/ball.ts';
 import { Character } from '../engine/character.ts';
 import { RIM_H } from '../engine/constants.ts';
 import { audio } from '../engine/audio.ts';
+import { ballSound, Feet } from '../match/courtSounds.ts';
 import { CrowdNoise } from '../engine/crowdNoise.ts';
 import { Rng, clamp } from '../core/rng.ts';
 import { store } from '../app/store.ts';
@@ -216,9 +217,7 @@ export class ContestScene {
       const b = t.ball;
       b.step(dt, this.time);
       for (const e of b.events) {
-        if (e.type === 'rim') audio.rim();
-        else if (e.type === 'backboard') audio.backboard();
-        else if (e.type === 'floor') audio.bounce(e.strength * 0.7);
+        ballSound(e, b);
       }
       b.events.length = 0;
       const s = b.shot;
@@ -227,7 +226,6 @@ export class ContestScene {
         if (s.scored && b.pos.y < RIM_H - 0.45) made = true;
         else if (!s.scored && ((b.pos.y < 1.25 && b.vel.y < 0) || this.time - t.releasedAt > 4)) made = false;
         if (made !== null) {
-          if (made && !s.touchedRim) audio.swish();
           if (!made) this.groan();
           const cb = t.onResolve;
           t.onResolve = null;
@@ -344,13 +342,13 @@ export class ContestScene {
     options.forEach((label, i) => {
       const b = h('button', { class: `btn small${i === defaultIndex ? ' primary' : ''}`, ...(i === defaultIndex ? { 'data-nav-default': '' } : {}) }, label);
       b.onclick = () => {
-        audio.click();
         this.closePicker();
         onPick(i);
       };
       box.append(b);
     });
     this.hud.append(box);
+    audio.ui('slide');
     this.picker = box;
   }
 
@@ -372,17 +370,34 @@ export class ContestScene {
     box.append(table);
     const go = h('button', { class: 'btn primary', 'data-nav-default': '' }, 'CONTINUE');
     go.onclick = () => {
-      audio.click();
       this.closePicker();
       onDone();
     };
     box.append(go);
     this.hud.append(box);
+    audio.ui('slide');
     this.picker = box;
   }
 
+  /** Everyone's shoes on the floor (each man's pace from how far he moved). */
+  private shoes(dt: number) {
+    for (const c of this.chars) {
+      const p = c.root.position;
+      let f = this.feet.get(c);
+      if (!f) this.feet.set(c, (f = { feet: new Feet(), x: p.x, z: p.z }));
+      // (A man put somewhere new has not run there.)
+      const speed = dt > 0 ? Math.hypot(p.x - f.x, p.z - f.z) / dt : 0;
+      f.feet.update(c, p, speed > 12 ? 0 : speed, dt);
+      f.x = p.x;
+      f.z = p.z;
+    }
+  }
+
+  private feet = new WeakMap<Character, { feet: Feet; x: number; z: number }>();
+
   update(dt: number) {
     this.time += dt;
+    this.shoes(dt);
     this.arena.update(this.time);
     this.heat += (0.22 - this.heat) * (1 - Math.exp(-dt * 0.45));
     this.noise.update(dt, this.heat);

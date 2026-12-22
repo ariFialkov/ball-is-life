@@ -78,12 +78,10 @@ export function menuScreen(app: App): Screen {
     );
     tile.addEventListener('pointerenter', (e) => {
       if ((e as PointerEvent).pointerType === 'touch') return;
-      if (i !== active) audio.click();
       setActive(i, true);
     });
     tile.onclick = () => {
       audio.unlock();
-      audio.click();
       fx.burstAt(tile);
       m.open();
     };
@@ -93,7 +91,6 @@ export function menuScreen(app: App): Screen {
 
   const settings = h('button', { class: 'btn small menu-settings' }, h('span', {}, 'SETTINGS'));
   settings.onclick = () => {
-    audio.click();
     app.show(settingsScreen(app));
   };
   const top = h('div', { class: 'menu-top' }, brand('hero'), h('div', { class: 'menu-kicker' }, h('b', {}, 'SEASON 27'), h('span', {}, 'SELECT A GAME MODE')), h('div', { class: 'grow' }), settings, balanceEl());

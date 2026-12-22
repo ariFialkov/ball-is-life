@@ -5,17 +5,20 @@ They are people's field recordings from freesound.org, all put in the public dom
 people who made them, read out of the archive benjamin-paine/freesound-laion-640k on Hugging Face
 (only the parts of its files that hold them: sources.json says where each one is).
 
-Usage: pip install pyarrow requests; python tools/crowdnoise/fetch.py
+The game's small sounds come from the same place: give it tools/sfx to fetch those instead.
+
+Usage: pip install pyarrow requests; python tools/crowdnoise/fetch.py [tools/sfx]
 """
 import io
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pyarrow.parquet as pq
 import requests
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '.cache/src')
 BASE = 'https://huggingface.co/datasets/benjamin-paine/freesound-laion-640k/resolve/main/'
 S = requests.Session()

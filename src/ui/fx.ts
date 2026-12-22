@@ -8,6 +8,8 @@
  * Nothing here is drawn during a game, and people who ask their system for less motion get none.
  */
 
+import { audio } from '../engine/audio.ts';
+
 interface Particle {
   x: number;
   y: number;
@@ -105,7 +107,9 @@ class Fx {
 
   /** The slabs that cross the screen when the menu changes. */
   wipe() {
-    if (this.calm || typeof document === 'undefined') return;
+    if (typeof document === 'undefined') return;
+    audio.ui('wipe');
+    if (this.calm) return;
     const el = document.createElement('div');
     el.className = 'wipe';
     el.innerHTML = '<i></i><i></i>';

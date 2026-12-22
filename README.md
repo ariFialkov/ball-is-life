@@ -108,6 +108,23 @@ series and to rosters that keep getting updated.
     lines are recorded; a full recording takes a few hours on four CPU cores. The clips are packed
     per voice and per team into `public/commentary` and cached by the service worker.
 
+- **Sound effects.** The small sounds are real ones, and sit under the commentary and in among the crowd:
+  heard, not noticed.
+  - Dribbles (soft or hard), passes and shots leaving the hands, catches and boards, the rim, the glass, the
+    net, dunks, blocks, a hand on the ball for a steal or a tip, bodies on a screen or a foul, the whistle, the
+    shot-clock buzzer and the horn (which sounds at zero, a shot in the air or not). Every man's shoes are on
+    the floor in stride, squeak on a hard cut or stop, and land from a jump.
+  - The last three seconds of a clock beep: the shot clock a little higher than the game clock. Only the clock
+    that ends first is heard, and the shot clock goes quiet once a shot is up. The 3-point contest does it too.
+  - Each has several takes, never the same one twice running, a hair different every time, quieter and duller
+    from further away and to the side it happens on. `src/engine/sfx.ts` plays them and holds the mix;
+    `src/match/courtSounds.ts` has the shoes and the countdown. None of it touches the game or its dice.
+  - Menus: `src/ui/uiSound.ts` gives every control its sound by what it is (move, select, back, a switch, a
+    confirm), and screens sliding in, draws, a win and a loss have their own. They are played on a marimba, a
+    vibraphone and wood blocks.
+  - `tools/sfx/bake.py` cuts it all from 39 public-domain (CC0) recordings on freesound.org, listed in
+    `tools/sfx/sources.json`. Only the countdown beep is made, as an arena's is. To make them again:
+    `python tools/crowdnoise/fetch.py tools/sfx`, then `python tools/sfx/bake.py`.
 - **Crowd noise.** The building is the home team's, and it follows the game (it can be turned off in Settings).
   - What you hear (`src/match/fans.ts`): the noise rises as the ball gets nearer the basket, with room to
     shoot, on the break, as the shot clock runs down and at the end of a close game, and settles slowly.
@@ -318,7 +335,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 - Ball physics: ballistic flight with rim (torus), backboard and floor collisions; scripted makes get a soft rim, scripted misses a realistic rattle-out.
 - 2K-style camera behind the offense (flips with possession) plus a broadcast camera and a cinematic multi-shot reel that plays an all-bot game behind the main menu with a red-and-blue/film-grain/scanline overlay.
 - PWA: `public/manifest.json` + `public/sw.js` (app-shell precache, stale-while-revalidate runtime cache, installable on iOS/Android/desktop). Fullscreen, safe-area aware, portrait and landscape.
-- Procedural WebAudio SFX (bounces, swish, rim, buzzer, whistle) with no audio files. The commentary and the crowd are recordings (see Presentation).
+- Sound effects, the commentary and the crowd are recordings (see Presentation).
 
 ### Debug / test hooks
 

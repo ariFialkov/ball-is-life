@@ -72,6 +72,8 @@ export class MenuNav {
     }
     if (!this.current || !this.current.isConnected || !items.includes(this.current)) this.current = this.replacement(items);
     if (any) this.input.consumeAll();
+    // (The first press only brings the focus up.)
+    if (justActivated && !n.back) audio.ui('move');
     if (!justActivated || n.back) {
       const el = this.current;
       const range = el instanceof HTMLInputElement && el.type === 'range' ? el : null;
@@ -189,7 +191,7 @@ export class MenuNav {
     }
     if (best) {
       this.current = best;
-      audio.click();
+      audio.ui('move');
     }
   }
 
@@ -197,16 +199,17 @@ export class MenuNav {
     const step = Number(el.step) || 1;
     const v = Math.min(Number(el.max), Math.max(Number(el.min), Number(el.value) + sign * step));
     el.value = String(v);
+    audio.ui('move');
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
   private activate(el: HTMLElement | null) {
     if (!el) return;
-    audio.click();
     this.lastActivated = el.matches('.team-card, [data-nav-pick]') ? 'pick' : el.matches('[data-nav-advance]') ? 'advance' : 'other';
     if (el instanceof HTMLInputElement && el.type === 'range') return;
     if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) {
+      audio.ui('toggle');
       if (document.activeElement === el) el.blur();
       else el.focus();
       return;
@@ -220,10 +223,7 @@ export class MenuNav {
       return;
     }
     const b = Array.from(scope.querySelectorAll<HTMLElement>('[data-nav-back]')).find(visible);
-    if (b) {
-      audio.click();
-      b.click();
-    }
+    b?.click();
   }
 
   private paint(el: HTMLElement | null) {

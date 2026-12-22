@@ -1,4 +1,6 @@
-/** The sound engine: the game's own small sounds (ball, rim, whistle, buttons), and the buses the commentary and the crowd play through. */
+import { Sampler, type Sound } from './sfx.ts';
+
+/** The sound engine: the game's small sounds (see sfx.ts), and the buses they, the commentary and the crowd play through. */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -77,92 +79,52 @@ export class AudioEngine {
     return { ctx, input: this.crowdIn };
   }
 
-  private noiseBurst(duration: number, freq: number, q: number, gain: number, type: BiquadFilterType = 'bandpass') {
+  private sfxIn: AudioNode | null = null;
+  /** Where the small sounds go in: a limiter that only catches several landing at once. */
+  sfxBus(): { ctx: AudioContext; input: AudioNode } | null {
     const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
-    const len = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = freq;
-    f.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    src.connect(f).connect(g).connect(this.master!);
-    src.start();
+    if (!ctx || !this.master) return null;
+    if (!this.sfxIn) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -9;
+      comp.knee.value = 6;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.12;
+      comp.connect(this.master);
+      this.sfxIn = comp;
+    }
+    return { ctx, input: this.sfxIn };
   }
 
-  private tone(freq: number, duration: number, gain: number, type: OscillatorType = 'sine', decay = true) {
-    const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = freq;
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    if (decay) g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
-    o.connect(g).connect(this.master!);
-    o.start();
-    o.stop(ctx.currentTime + duration);
+  readonly sfx = new Sampler(this);
+  /** Off while a highlight reel plays behind a menu: its game is seen, not heard. */
+  courtOn = true;
+
+  /** Something on the court, at a spot on it. */
+  court(name: Sound, at?: { x: number; z: number }, force = 1, delay = 0, rate = 1) {
+    if (this.courtOn && force > 0.02) this.sfx.play(name, { at, force, delay, rate });
   }
 
-  bounce(strength = 1) {
-    this.tone(90, 0.12, 0.35 * strength);
-    this.noiseBurst(0.06, 1200, 1, 0.08 * strength, 'lowpass');
+  /** Something in the menus. */
+  ui(name: 'move' | 'select' | 'back' | 'toggle' | 'confirm' | 'pick' | 'wipe' | 'slide' | 'win' | 'lose', force = 1) {
+    this.sfx.play(`ui-${name}`, { force });
   }
 
-  swish() {
-    this.noiseBurst(0.25, 2500, 0.8, 0.22, 'highpass');
+  /** A made shot going through the net: louder clean than off the rim. */
+  net(at: { x: number; z: number }, clean: boolean) {
+    this.court('swish', at, clean ? 1 : 0.6);
   }
 
-  rim() {
-    this.tone(880, 0.35, 0.12, 'triangle');
-    this.tone(1320, 0.25, 0.06, 'sine');
-    this.noiseBurst(0.08, 3000, 2, 0.1);
+  /** The shot clock runs out: its buzzer, then the referee. */
+  shotClock() {
+    this.court('shotclock');
+    this.court('whistle', undefined, 0.85, 0.55);
   }
 
-  backboard() {
-    this.tone(220, 0.2, 0.15, 'square');
-    this.noiseBurst(0.1, 500, 1, 0.1, 'lowpass');
-  }
-
-  buzzer() {
-    this.tone(180, 0.9, 0.3, 'sawtooth', false);
-    this.tone(183, 0.9, 0.3, 'square', false);
-  }
-
-  whistle() {
-    const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(2800, ctx.currentTime);
-    o.frequency.linearRampToValueAtTime(3100, ctx.currentTime + 0.1);
-    o.frequency.linearRampToValueAtTime(2700, ctx.currentTime + 0.4);
-    const g = ctx.createGain();
-    g.gain.value = 0.12;
-    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
-    o.connect(g).connect(this.master!);
-    o.start();
-    o.stop(ctx.currentTime + 0.45);
-  }
-
-  click() {
-    this.tone(1400, 0.05, 0.08, 'square');
-  }
-
-  cash() {
-    this.tone(880, 0.15, 0.15);
-    setTimeout(() => this.tone(1174, 0.2, 0.15), 90);
-    setTimeout(() => this.tone(1568, 0.35, 0.15), 180);
-  }
-
-  sneaker() {
-    this.noiseBurst(0.07, 4000, 3, 0.05, 'highpass');
+  /** One of the last seconds of a clock (3, 2, 1). The shot clock's beep is the higher one. */
+  countdown(clock: 'game' | 'shot', left: number) {
+    this.court('beep', undefined, left === 1 ? 1 : 0.82, 0, clock === 'shot' ? 1.122 : 0.944);
   }
 }
 

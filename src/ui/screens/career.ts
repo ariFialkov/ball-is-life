@@ -128,7 +128,6 @@ function createScreen(app: App): Screen {
     for (const pos of ['PG', 'SG', 'SF', 'PF', 'C'] as Position[]) {
       const btn = h('button', { class: `btn small${pos === b.pos ? ' active' : ''}` }, pos);
       btn.onclick = () => {
-        audio.click();
         b.pos = pos;
         render();
         model(true);
@@ -156,7 +155,7 @@ function createScreen(app: App): Screen {
   const setArch = (id: ArchetypeId, dir: number) => {
     if (id === b.archetype) return;
     b.archetype = id;
-    audio.click();
+    audio.ui('toggle');
     plate(dir);
     fx.burstAt(side.plate, ['#ff2a3d', '#2f7bff', '#ffffff'], 16);
     render();
@@ -171,7 +170,6 @@ function createScreen(app: App): Screen {
   const stepNum = (d: number) => {
     const btn = h('button', { class: 'btn small' }, d > 0 ? '+' : '−');
     btn.onclick = () => {
-      audio.click();
       b.number = (b.number + d + 100) % 100;
       render();
       model();
@@ -180,7 +178,6 @@ function createScreen(app: App): Screen {
   };
   go.onclick = () => {
     if (!valid()) return;
-    audio.click();
     b.first = cap(first.value.trim());
     b.last = cap(last.value.trim());
     store.data.playerFirst = b.first;
@@ -283,6 +280,7 @@ function draftScreen(app: App, b: Build): Screen {
   };
   /** The player's own pick: the stage goes to his new colours and the numbers that follow from it. */
   const called = () => {
+    audio.ui('pick');
     plate(draft.yours - 1, true);
     teamTheme(f.el, team);
     app.showPlayer(player, team);
@@ -317,7 +315,6 @@ function draftScreen(app: App, b: Build): Screen {
     sign.append(h('span', {}, 'SIGN YOUR ROOKIE CONTRACT'), arrow());
   };
   sign.onclick = () => {
-    audio.click();
     if (phase !== 'done') finish();
     else app.show(hubScreen(app, save));
   };
@@ -338,7 +335,7 @@ function draftScreen(app: App, b: Build): Screen {
         i = 0;
         rows[0].classList.add('clock');
         plate(0, false);
-        audio.click();
+        audio.ui('slide');
       } else if (phase === 'clock' && t > (you ? 2.6 : 0.8)) {
         phase = 'call';
         t = 0;
@@ -347,7 +344,7 @@ function draftScreen(app: App, b: Build): Screen {
         else {
           plate(i, true);
           fx.burstAt(rows[i], [teamAccent(teamById(draft.picks[i].teamId)), '#ffffff'], 12);
-          audio.click();
+          audio.ui('pick', 0.6);
         }
       } else if (phase === 'call' && t > (you ? 1.6 : 0.9)) {
         t = 0;
@@ -457,7 +454,6 @@ function hubScreen(app: App, save: CareerSave): Screen {
   const retire = h('button', { class: 'btn' }, 'RETIRE');
   retire.onclick = () => {
     if (!confirm('Retire now? Your career ends here.')) return;
-    audio.click();
     retireScreen(app, save);
   };
   f.foot.append(retire, play);

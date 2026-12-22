@@ -168,9 +168,9 @@ export function ratingDuel(a: TeamDef, b: TeamDef | null): HTMLElement {
   return el;
 }
 
-/** Sparks in a team's colour from the middle of an element, and the click that goes with a change. */
+/** Sparks in a team's colour from the middle of an element, and the sound that goes with a change. */
 export function teamPop(el: Element, team: TeamDef) {
-  audio.click();
+  audio.ui('toggle');
   fx.burstAt(el, [teamAccent(team), '#ffffff'], 18);
 }
 

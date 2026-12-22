@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Athlete, IconButton, Match, MatchEvent } from './match.ts';
+import { audio } from '../engine/audio.ts';
 import { formatClock, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
@@ -146,6 +147,7 @@ export class Hud {
   }
 
   banner(text: string, seconds = 2.5) {
+    audio.ui('slide');
     this.bannerEl.innerHTML = '';
     this.bannerEl.append(slab(text));
     this.bannerEl.classList.add('show');
@@ -162,6 +164,7 @@ export class Hud {
       const row = (k: string, a: string, b: string) => `<div class="g-row"><span>${a}</span><b>${k}</b><span>${b}</span></div>`;
       html += `<div class="g-stats">${row('FG%', st[0].fg, st[1].fg)}${row('3PT%', st[0].tp, st[1].tp)}${row('REB', st[0].reb, st[1].reb)}${row('AST', st[0].ast, st[1].ast)}${row('STL', st[0].stl, st[1].stl)}</div>`;
     }
+    audio.ui('slide');
     this.bannerEl.innerHTML = `<div class="g-card">${html}</div>`;
     this.bannerEl.classList.add('show');
     this.bannerTimer = seconds;
@@ -173,6 +176,7 @@ export class Hud {
       this.chyronLater = { team, title, line, seconds };
       return;
     }
+    audio.ui('slide', 0.8);
     this.chyronEl.innerHTML = `<div class="ch" style="--c:${team.colors.primary};--c2:${team.colors.secondary}"><img src="${teamLogoDataUrl(team, 96)}" alt=""><div class="ch-txt"><div class="ch-title">${title}</div><div class="ch-line">${line}</div></div></div>`;
     this.chyronEl.classList.remove('show');
     void this.chyronEl.offsetWidth;
@@ -198,11 +202,13 @@ export class Hud {
     const team = (t: TeamDef) => `<div class="o-team" style="--c:${t.colors.primary};--c2:${t.colors.secondary}"><img src="${teamLogoDataUrl(t, 192)}" alt=""><div class="o-city">${t.city}</div><div class="o-name">${t.name}</div><div class="o-ovr">${t.ovr} OVR</div></div>`;
     this.openEl.innerHTML = `<div class="o-card"><div class="o-top"><span class="o-net">BALL IS LIFE <b>27</b></span><span class="o-kick">TONIGHT · LIVE</span></div><div class="o-teams">${team(t0)}<div class="o-vs">VS</div>${team(t1)}</div><div class="o-arena">${home.arena.name.toUpperCase()} · ${home.arena.city.toUpperCase()}</div><div class="o-skip">PRESS ANY BUTTON TO SKIP</div></div>`;
     this.openEl.classList.add('show');
+    audio.ui('wipe');
   }
 
   /** Replay presentation: letterbox and the REPLAY bug with a caption. */
   showReplay(on: boolean, caption = '') {
     const was = this.el.classList.contains('replaying');
+    if (on !== was) audio.ui('wipe');
     if (on) {
       this.bannerEl.classList.remove('show');
       this.bannerTimer = 0;
