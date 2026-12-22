@@ -80,6 +80,15 @@ function loadSheets(mobile: boolean): Sheets {
   return (sheets[key] = out);
 }
 
+/** Resolves once the fans' sheets are in memory (a film of the arena waits for it: until then the seats are empty). */
+export function crowdReady(mobile: boolean): Promise<void> {
+  const s = loadSheets(mobile);
+  return new Promise((done) => {
+    const check = () => (s.loaded >= 3 ? done() : void setTimeout(check, 50));
+    check();
+  });
+}
+
 /** The crowd's mood with nothing happening, and how fast (per second) it settles back to it. */
 const CALM = 0.15;
 const SETTLE = 0.28;
