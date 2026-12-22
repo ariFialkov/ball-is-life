@@ -123,16 +123,17 @@ series and to rosters that keep getting updated.
     college basketball game, hockey arenas, football grounds, boxing halls), every one put in the public
     domain (CC0) by whoever recorded it. `tools/crowdnoise/sources.json` lists them with their authors and
     pages; none needs a credit or a licence. They are cut into three background loops and 14 reactions.
-  - There is no recording of the right chants that a game may use, so those are made
-    (`tools/crowdnoise/chant.py`): 54 stock synthetic voices (Kokoro, Apache licence) say each syllable,
-    each stands in for a couple of people, and every syllable is stretched to the beat, raised to a shout
-    and placed somewhere in the arena. DE-FENSE runs at the pace of a real one (2.04 seconds a round).
-    That alone sounds like machines, so it mostly gives the words: real yelling and roaring crowds are then
-    shaped to its mouths, and those are most of what is heard. The claps and stamps are real.
+  - There is no recording of the right chants that a game may use, so people were made to shout them
+    (`tools/crowdnoise/shout.py`): 24 voices, twelve men and twelve women, each shouting every chant three
+    times over, with the voice model behind the commentary (Chatterbox) pushed until it really shouts.
+    `chant.py` cuts out their words and puts them on the beat (DE-FENSE at the pace of a real one, 2.04
+    seconds a round), each person somewhere else in the building. The words are nudged a little in length
+    and pitch and otherwise left alone, and no recording is heard twice at once: an earlier version took the
+    voices apart with a vocoder to fit them to the beat, and sounded like machines. The claps and stamps
+    are real.
   - `public/crowd-noise` holds one file for every game (`crowd.mp3`), one small one per home team and an
-    index; `src/engine/crowdNoise.ts` plays them. To make them again: `pip install numpy scipy pyworld
-    kokoro-onnx pyarrow requests`, `python tools/crowdnoise/fetch.py` (the recordings), then
-    `python tools/crowdnoise/bake.py <folder with kokoro-v1.0.onnx and voices-v1.0.bin>`.
+    index; `src/engine/crowdNoise.ts` plays them. To make them again: `python tools/crowdnoise/fetch.py`
+    (the recordings), `shout.py` (the people; about 35 minutes), then `bake.py` (each says what it needs).
 
 ## Asset catalog (for artists)
 

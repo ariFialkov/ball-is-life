@@ -91,105 +91,105 @@
   "defense": {
    "file": "crowd.mp3",
    "at": 139.2684,
-   "dur": 4.08,
+   "dur": 6.12,
    "loop": true,
    "period": 2.04
   },
   "mvp": {
    "file": "crowd.mp3",
-   "at": 143.9684,
-   "dur": 4.4,
+   "at": 146.0084,
+   "dur": 6.24,
    "loop": true,
-   "period": 2.2
+   "period": 2.08
   },
   "airball": {
    "file": "crowd.mp3",
-   "at": 148.9884,
-   "dur": 4.8,
+   "at": 152.8684,
+   "dur": 6.0,
    "loop": true,
-   "period": 2.4
+   "period": 2.0
   },
   "go-ncv": {
    "file": "go-ncv.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-hpk": {
    "file": "go-hpk.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-rms": {
    "file": "go-rms.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-ngf": {
    "file": "go-ngf.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-cap": {
    "file": "go-cap.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-bay": {
    "file": "go-bay.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-stl": {
    "file": "go-stl.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-pac": {
    "file": "go-pac.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-mtv": {
    "file": "go-mtv.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-hls": {
    "file": "go-hls.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-svp": {
    "file": "go-svp.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   },
   "go-atl": {
    "file": "go-atl.mp3",
    "at": 0.25,
-   "dur": 8.0,
+   "dur": 12.0,
    "loop": true,
    "period": 4.0
   }

@@ -1,122 +1,132 @@
 """
-The crowd's chants: hundreds of people shouting together, somewhere in a big arena.
+The crowd's chants: a building full of people shouting the same words together.
 
-No recording of the right words exists that a game may use, so the people are synthetic: every one
-of Kokoro's 54 stock voices (Apache licence; men and women, from nine languages) says each
-syllable, and each of them stands in for several people. For every person and every beat the
-syllable is taken apart with the WORLD vocoder and put back together the way it is shouted: its
-vowel stretched to the length the chant gives it, the pitch raised to that person's shouting pitch
-and bent the way a crowd bends it, the mouth more open and the voice brighter. Then everybody is
-placed in the arena (near or far, left or right, a little early or late; the far ones arrive later
-and duller), and the arena's echo goes over the lot.
+The people are in shout.py: 24 of them, each of whom really shouts every word (three times over).
+Here their words are cut out and put on the beat, and that is all: a word is sped up or slowed down
+a little to fit, and nudged a little toward the pitch the others are at, the way people in a crowd
+do, but never taken apart and rebuilt, so every voice in it stays a voice. Each person's three takes
+are three people, a touch higher or lower, each somewhere else in the building, a little early or
+late, and they swap takes every round: no recording is ever heard twice at once (that is what makes
+a small crowd sound like a machine).
 
 The beat is a real one: DE-FENSE at the Boston Garden runs at 2.04 seconds a round.
 """
+import glob
+import json
 import os
-import sys
+import subprocess
 
 import numpy as np
-import pyworld as pw
-from scipy.signal import butter, fftconvolve, resample_poly, sosfiltfilt
+import soundfile as sf
+from scipy.signal import butter, fftconvolve, sosfiltfilt
 
 SR = 24000
-CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
-
-# syllable -> how Kokoro is told to say it
-IPA = {
-    'dee': 'dˈiː!', 'fense': 'fˈɛns!', 'em': 'ˈɛm!', 'vee': 'vˈiː!', 'pee': 'pˈiː!', 'lets': 'lˈɛts!', 'go': 'ɡˈoʊ!', 'air': 'ˈɛɹ!', 'ball': 'bˈɔːl!',
-    'vol': 'vˈoʊl!', 'tage': 'tˈɪdʒ!', 'kra': 'kɹˈæ!', 'kens': 'kˈənz!', 'scor': 'skˈɔːɹ!', 'pi': 'pˈiː!', 'ons': 'ˈənz!', 'frost': 'fɹˈɔst!',
-    'mon': 'mˈɑː!', 'archs': 'nˈɑːɹks!', 'gay': 'ɡˈeɪ!', 'tors': 'tˈɚz!', 'forge': 'fˈɔːɹdʒ!', 'surf': 'sˈɜːf!', 'vi': 'vˈaɪ!', 'pers': 'pˈɚz!',
-    'stags': 'stˈæɡz!', 'phoe': 'fˈiː!', 'nix': 'nˈɪks!', 'ad': 'ˈæd!', 'mir': 'mˈɚ!', 'als': 'ˈəlz!',
-}
+SHOUTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache/shouts')
 B = 0.51  # the Garden's beat
 Q = 0.5
 
 
-def lets_go(*name):
+def lets_go(name):
     """LET'S - GO - NAME, then the claps everybody knows: clap, clap, clap-clap-clap."""
-    at = {1: [(2 * Q, 1.5 * Q)], 2: [(2 * Q, 0.95 * Q), (3 * Q, 0.8 * Q)], 3: [(2 * Q, 0.55 * Q), (2.6 * Q, 0.4 * Q), (3.1 * Q, 0.75 * Q)]}[len(name)]
-    st = {1: [2], 2: [2.5, 0], 3: [2.5, 1, 0]}[len(name)]
-    return dict(period=8 * Q, say=[(0, 'lets', 0.5 * Q, 0), (Q, 'go', 0.8 * Q, 0)] + [(t, n, d, s) for (t, d), n, s in zip(at, name, st)],
-                claps=[4 * Q, 5 * Q, 6 * Q, 6.5 * Q, 7 * Q])
+    return dict(period=8 * Q, say=[(0, "LET'S", 0.4, 0), (Q, 'GO', 0.42, 0), (2 * Q, name, 0.78, 0.5)], claps=[4 * Q, 5 * Q, 6 * Q, 6.5 * Q, 7 * Q])
 
 
-# (when, syllable, how long its vowel is held, how many semitones above the person's own shouting pitch)
+# (when its vowel lands, word, how long it should last, semitones it leans up or down)
 CHANTS = {
-    'defense': dict(period=4 * B, say=[(0, 'dee', 0.36, 1.5), (B, 'fense', 0.3, 0)], stomps=[2 * B, 3 * B]),
-    # (`clear`: words that are easily lost in a crowd: everybody closer together, and the voices themselves further forward.)
-    'mvp': dict(period=2.2, say=[(0, 'em', 0.37, 0), (0.56, 'vee', 0.25, 0), (1.12, 'pee', 0.34, 1)], clear=True),
-    'airball': dict(period=2.4, say=[(0, 'air', 0.66, 3), (1.05, 'ball', 0.8, 0)], sung=True, clear=True),
-    'go-ncv': lets_go('vol', 'tage'), 'go-hpk': lets_go('kra', 'kens'), 'go-rms': lets_go('scor', 'pi', 'ons'), 'go-ngf': lets_go('frost'),
-    'go-cap': lets_go('mon', 'archs'), 'go-bay': lets_go('gay', 'tors'), 'go-stl': lets_go('forge'), 'go-pac': lets_go('surf'),
-    'go-mtv': lets_go('vi', 'pers'), 'go-hls': lets_go('stags'), 'go-svp': lets_go('phoe', 'nix'), 'go-atl': lets_go('ad', 'mir', 'als'),
+    'defense': dict(period=4 * B, say=[(0, 'DEE', 0.44, 1), (B, 'FENCE', 0.5, 0)], stomps=[2 * B, 3 * B]),
+    'mvp': dict(period=4 * 0.52, say=[(0, 'M', 0.42, 0), (0.52, 'V', 0.4, 0), (1.04, 'P', 0.5, 0.5)]),
+    'airball': dict(period=2.0, say=[(0, 'AIR', 0.46, 1.5), (0.68, 'BALL', 0.6, -1)], held=0.28),
+    'go-ncv': lets_go('VOLTAGE'), 'go-hpk': lets_go('KRAKENS'), 'go-rms': lets_go('SCORPIONS'), 'go-ngf': lets_go('FROST'),
+    'go-cap': lets_go('MONARCHS'), 'go-bay': lets_go('GATORS'), 'go-stl': lets_go('FORGE'), 'go-pac': lets_go('SURF'),
+    'go-mtv': lets_go('VIPERS'), 'go-hls': lets_go('STAGS'), 'go-svp': lets_go('PHOENIX'), 'go-atl': lets_go('ADMIRALS'),
 }
 
 
-def analyse(wav):
-    """A syllable as the vocoder has it, and where its vowel is (frames of 5 ms)."""
-    x = wav.astype(np.float64)
-    x = x / (np.abs(x).max() + 1e-9)
-    f0, t = pw.harvest(x, SR, f0_floor=70, f0_ceil=600)
-    sp = pw.cheaptrick(x, f0, t, SR)
-    ap = pw.d4c(x, f0, t, SR)
-    e = np.array([np.sqrt((x[max(0, int(s * SR) - 60):int(s * SR) + 60] ** 2).mean() + 1e-12) for s in t])
-    loud = e > e.max() * 0.22
-    v = np.where(loud & (f0 > 0))[0]
-    if len(v) < 6:
-        return None
-    # The longest voiced, loud stretch is the vowel.
-    runs = np.split(v, np.where(np.diff(v) > 3)[0] + 1)
-    r = max(runs, key=len)
-    on = np.where(e > e.max() * 0.03)[0]
-    return dict(f0=f0, sp=sp, ap=ap, v0=int(r[0]), v1=int(r[-1]) + 1, a=int(on[0]), b=int(on[-1]) + 1)
+def pitch_of(x):
+    """The median pitch of a word (0: none found), by autocorrelation."""
+    w = int(0.04 * SR)
+    got = []
+    e = np.abs(x).max()
+    for i in range(0, len(x) - w, w // 2):
+        f = x[i:i + w] * np.hanning(w)
+        if np.abs(f).max() < 0.3 * e:
+            continue
+        ac = np.fft.irfft(np.abs(np.fft.rfft(f, 2 * w)) ** 2)[:w]
+        lo, hi = SR // 600, SR // 95
+        k = lo + int(np.argmax(ac[lo:hi]))
+        if ac[k] > 0.45 * ac[0]:
+            got.append(SR / k)
+    return float(np.median(got)) if len(got) > 1 else 0.0
 
 
-# Syllables that end on an open mouth: they stop when their vowel does, which leaves a gap for the next one to start in.
-OPEN = {'dee', 'vee', 'pee', 'go', 'pi', 'vi', 'phoe', 'gay', 'kra', 'mon'}
+def quietest(a, t0, t1):
+    h = int(0.01 * SR)
+    i0, i1 = int(t0 * SR), max(int(t1 * SR), int(t0 * SR) + 3 * h)
+    x = a[i0:i1]
+    e = np.convolve((x[:len(x) // h * h].reshape(-1, h) ** 2).mean(1), [0.25, 0.5, 0.25], 'same')
+    e[0], e[-1] = e[0] * 2, e[-1] * 2  # ('same' halves the ends)
+    return t0 + (int(np.argmin(e)) + 0.5) * h / SR
 
 
-def shout(s, hold, pitch, rng, sung, open_end=False):
-    """One person's syllable: its samples, and how far into them the vowel starts (seconds)."""
-    v0, v1 = s['v0'], s['v1']
-    n = max(8, int(hold / 0.005))
-    # Frames: the consonants as they are, the vowel stretched (its middle more than its ends).
-    head = np.arange(max(s['a'], v0 - 34), v0)
-    tail = np.arange(v1, min(s['b'], v1 + (10 if open_end else 44)))
-    k = np.linspace(0, 1, n)
-    body = v0 + (v1 - v0 - 1) * (0.55 * k + 0.45 * (0.5 - 0.5 * np.cos(np.pi * k)))
-    idx = np.clip(np.concatenate([head, body, tail]), 0, len(s['f0']) - 1)
-    lo = idx.astype(int)
-    fr = (idx - lo)[:, None]
-    hi = np.minimum(lo + 1, len(s['f0']) - 1)
-    sp = np.exp(np.log(s['sp'][lo] + 1e-16) * (1 - fr) + np.log(s['sp'][hi] + 1e-16) * fr)
-    ap = s['ap'][lo] * (1 - fr) + s['ap'][hi] * fr
-    voiced = s['f0'][lo] > 0
-    voiced[len(head):len(head) + n] = True
-    # The pitch: up to it, held, and falling away at the end (a sung one stays put).
-    u = np.clip((np.arange(len(idx)) - len(head)) / n, 0, 1.25)
-    bend = -2.0 * np.exp(-u * 9) - (0.6 if sung else 3.2) * np.clip(u - 0.6, 0, 1) ** 1.3
-    wob = np.cumsum(rng.standard_normal(len(idx))) * 0.045
-    f0 = np.where(voiced, pitch * 2 ** ((bend + wob - wob.mean()) / 12), 0.0)
-    # The mouth: open (the formants, the first one most, move up) and pushed (the top of the voice comes up).
-    f = np.linspace(0, SR / 2, sp.shape[1])
-    up = 1.0 + rng.uniform(0.03, 0.10)
-    low = rng.uniform(0.08, 0.2) * np.exp(-((f - 500) / 420) ** 2)
-    src = np.clip(f / (up + low), 0, SR / 2)
-    j = src / (SR / 2) * (sp.shape[1] - 1)
-    j0 = j.astype(int)
-    jf = j - j0
-    j1 = np.minimum(j0 + 1, sp.shape[1] - 1)
-    L = np.log(sp + 1e-16)
-    L = L[:, j0] * (1 - jf) + L[:, j1] * jf
-    push = np.interp(f, [0, 250, 700, 1500, 3200, 5500, 12000], [-9, -5, 2, 8, 10, 5, 0]) * rng.uniform(0.7, 1.15)
-    sp = np.exp(L + push * np.log(10) / 10)
-    ap = np.clip(ap + rng.uniform(0.0, 0.12), 1e-3, 0.999)
-    y = pw.synthesize(f0, np.ascontiguousarray(sp), np.ascontiguousarray(ap), SR)
-    y /= np.sqrt((y ** 2).mean()) + 1e-9
-    # A voice at its limit distorts a little.
-    y = np.tanh(y * rng.uniform(0.5, 1.0)) * 1.2
-    return y, len(head) * 0.005
+def words(want):
+    """Every recording of every word wanted: {word: [(voice, samples, length of the word)]}."""
+    out = {w: [] for w in want}
+    for f in sorted(glob.glob(f'{SHOUTS}/*.json')):
+        spans = json.load(open(f))
+        a, _ = sf.read(f[:-5] + '.wav')
+        a = sosfiltfilt(butter(2, 110, 'high', fs=SR, output='sos'), a)
+        voice = os.path.basename(f)[:-5].split('-', 1)[1]
+        for i, (w, s, e, sure) in enumerate(spans):
+            if w not in out or sure < 0.3 or e - s > 1.4 or (len(w) > 1 and e - s < 0.05):
+                continue
+            before = spans[i - 1][2] if i else 0.0
+            after = spans[i + 1][1] if i + 1 < len(spans) else len(a) / SR
+            if len(w) == 1 or w in ('AIR', 'BALL'):
+                # A spelled letter is only a point in time to the aligner, and a held word ends too soon for it: these run from the quietest moment before them to the quietest after.
+                s, e = quietest(a, before, s), quietest(a, e, min(after, e + 0.9))
+                before, after = s, e
+            s0 = max(before + (s - before) * 0.5, s - 0.06)
+            e0 = min(after - 0.01, e + 0.2) if after - e > 0.03 else after
+            x = a[int(s0 * SR):int(e0 * SR)].copy()
+            if len(x) < 0.08 * SR or np.abs(x).max() < 0.02:
+                continue
+            # The silence at either end is not part of the word.
+            h = int(0.005 * SR)
+            loud = np.where((x[:len(x) // h * h].reshape(-1, h) ** 2).mean(1) > (x ** 2).mean() * 0.004)[0]
+            x = x[loud[0] * h:(loud[-1] + 1) * h]
+            s0, e0 = 0.0, len(x) / SR
+            n = int(0.006 * SR)
+            x[:n] *= np.linspace(0, 1, n)
+            m = min(len(x) // 3, int(0.04 * SR))
+            x[-m:] *= np.linspace(1, 0, m)
+            out[w].append((voice, x / (np.sqrt((x ** 2).mean()) + 1e-9), e0 - s0))
+    # A cut much longer than everybody else's caught some of the next word; a much shorter one lost some of its own.
+    for w, got in out.items():
+        mid = np.median([d for _, _, d in got] or [0])
+        out[w] = [g for g in got if 0.55 * mid < g[2] < 1.8 * mid]
+    return out
+
+
+def fit(x, tempo, pitch):
+    """A word a little longer or shorter, higher or lower, with the size of the speaker's head left alone (Rubber Band)."""
+    if abs(tempo - 1) < 0.03 and abs(pitch - 1) < 0.01:
+        return x
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-af', f'rubberband=tempo={tempo:.3f}:pitch={pitch:.4f}:formant=preserved:pitchq=quality', '-f', 'f32le', '-'], input=x.astype(np.float32).tobytes(), capture_output=True, check=True).stdout
+    return np.frombuffer(r, np.float32).astype(float)
+
+
+def vowel_at(x):
+    """When the vowel comes in (seconds): what people line up on the beat."""
+    b = sosfiltfilt(butter(2, [200, 1200], 'band', fs=SR, output='sos'), x)
+    h = 120
+    e = np.sqrt((b[:len(b) // h * h].reshape(-1, h) ** 2).mean(1))
+    return int(np.argmax(e > 0.45 * e.max())) * h / SR
+
+
+def tape(x, semis):
+    r = 2 ** (semis / 12)
+    n = int(len(x) / r)
+    return np.interp(np.arange(n) * r, np.arange(len(x)), x)
 
 
 def arena(sr, seed=5, seconds=2.6):
@@ -137,60 +147,44 @@ def arena(sr, seed=5, seconds=2.6):
     return out
 
 
-def sources(kokoro_dir, need):
-    """Every voice's every syllable (made once, kept in the cache)."""
-    os.makedirs(CACHE, exist_ok=True)
-    k = None
-    out = {}
-    names = np.load(os.path.join(kokoro_dir, 'voices-v1.0.bin')).files
-    for syl in need:
-        p = os.path.join(CACHE, f'syl-{syl}.npz')
-        if not os.path.exists(p):
-            if k is None:
-                from kokoro_onnx import Kokoro
-                k = Kokoro(os.path.join(kokoro_dir, 'kokoro-v1.0.onnx'), os.path.join(kokoro_dir, 'voices-v1.0.bin'))
-            d = {}
-            for i, v in enumerate(names):
-                a, sr = k.create(IPA[syl], voice=v, speed=0.8 + 0.1 * (i % 3), is_phonemes=True, trim=False)
-                assert sr == SR
-                d[v] = a.astype(np.float32)
-            np.savez(p, **d)
-        z = np.load(p)
-        out[syl] = {v: s for v in names if (s := analyse(z[v])) is not None}
-    return out
-
-
-def chant(name, src, people=220, rounds=4, seed=1):
-    """The voices of a chant, dry but placed (stereo, looping: what runs past the end comes round to the start)."""
+def chant(name, rounds=3, copies=3, seed=1):
+    """The voices of a chant, placed in the building (stereo, looping: what runs past the end comes round to the start)."""
     c = CHANTS[name]
     rng = np.random.default_rng(seed)
     n = int(c['period'] * rounds * SR)
     out = np.zeros((n, 2))
-    voices = sorted({v for s in src.values() for v in s})
-    for p in range(people):
-        v = voices[p % len(voices)]
-        woman = v[1] == 'f'
-        own = (rng.normal(345, 38) if woman else rng.normal(212, 26))
-        if c.get('sung'):
-            own = 293.7 * (1 if woman else 0.5) * 2 ** (rng.normal(0, 0.35) / 12)
-        far = rng.uniform(0, 1) ** 0.7
-        pan = rng.uniform(0.08, 0.92)
-        late = (rng.normal(0, 0.022) + 0.05 * far) * (0.55 if c.get('clear') else 1)
-        cut = butter(1, 9000 - 6000 * far, 'low', fs=SR, output='sos')
-        keen = rng.uniform(0.75, 1)
-        for r in range(rounds):
-            if rng.random() > keen:
-                continue
-            for t, syl, hold, st in c['say']:
-                s = src[syl].get(v)
-                if s is None:
-                    continue
-                y, lead = shout(s, hold * rng.uniform(0.85, 1.15), own * 2 ** ((st + rng.normal(0, 0.5)) / 12), rng, c.get('sung'), syl in OPEN and bool(c.get('clear')))
-                y = sosfiltfilt(cut, y) * (1 - 0.65 * far) * rng.uniform(0.7, 1.1)
-                at = (r * c['period'] + t - lead + late + rng.normal(0, 0.014))
-                i = (int(at * SR) + np.arange(len(y))) % n
-                np.add.at(out[:, 0], i, y * np.sqrt(1 - pan))
-                np.add.at(out[:, 1], i, y * np.sqrt(pan))
+    got = words({w for _, w, _, _ in c['say']})
+    for t, word, length, lean in c['say']:
+        takes = [g for g in got[word] if g[2] > c.get('held', 0)]
+        if len({v for v, _, _ in takes}) < 8:
+            raise SystemExit(f'{name}: only {len(takes)} takes of {word}')
+        f0 = [pitch_of(x) for _, x, _ in takes]
+        # Where the men and the women are, each: people drift toward the ones round them.
+        mid = {s: np.median([f for f, (v, _, _) in zip(f0, takes) if v[1] == s and f > 0] or [250]) for s in 'mf'}
+        by = {}
+        for (v, x, d), f in zip(takes, f0):
+            up = np.clip(0.4 * 12 * np.log2(mid[v[1]] / f), -1.5, 1.5) if f > 0 else 0.0
+            y = fit(x, float(np.clip(d / length, 0.84, 1.25)), 2 ** ((up + lean) / 12))
+            by.setdefault(v, []).append(y / (np.sqrt((y ** 2).mean()) + 1e-9))
+        # (Some words were shouted by more people than others: each is as loud as the rest all the same.)
+        loud = 1 / np.sqrt(sum(min(copies, len(ys)) for ys in by.values()))
+        for v, ys in by.items():
+            for k in range(copies):
+                # A person: always in the same seat, always a little early or a little late.
+                me = np.random.default_rng([seed, k] + [ord(ch) for ch in v])
+                far, pan, late, size = me.uniform(0, 1) ** 0.8, me.uniform(0.06, 0.94), me.normal(0, 0.024), me.uniform(-1.0, 1.0)
+                apart = int(me.uniform(-0.0008, 0.0008) * SR)
+                cut = butter(1, 10000 - 6000 * far, 'low', fs=SR, output='sos')
+                for r in range(rounds):
+                    if k >= len(ys) or me.random() > 0.95:
+                        continue
+                    y = tape(ys[(k + r) % len(ys)], size + rng.normal(0, 0.15))
+                    at = r * c['period'] + t - vowel_at(y) + late + 0.035 * far + rng.normal(0, 0.012)
+                    y = sosfiltfilt(cut, y) * (1 - 0.6 * far) * rng.uniform(0.8, 1.1) * loud
+                    # (It gets to one ear a little before the other, by way of a different wall.)
+                    i = (int(at * SR) + np.arange(len(y))) % n
+                    np.add.at(out[:, 0], (i + max(0, apart)) % n, y * np.sqrt(1 - pan))
+                    np.add.at(out[:, 1], (i + max(0, -apart)) % n, y * np.sqrt(pan))
     return out
 
 
@@ -199,19 +193,3 @@ def loop_convolve(x, ir):
     n = len(x)
     y = np.stack([fftconvolve(np.concatenate([x[:, c], x[:, c], x[:, c]]), ir[:, c])[n:2 * n] if len(ir) > n else fftconvolve(np.concatenate([x[:, c], x[:, c]]), ir[:, c])[n:2 * n] for c in (0, 1)], -1)
     return y
-
-
-if __name__ == '__main__':
-    import time
-    import soundfile as sf
-    t0 = time.time()
-    names = sys.argv[3].split(',')
-    need = sorted({s[1] for nm in names for s in CHANTS[nm]['say']})
-    src = sources(sys.argv[1], need)
-    print('sources', round(time.time() - t0), {k: len(v) for k, v in src.items()})
-    for nm in names:
-        d = chant(nm, src, people=int(sys.argv[4]) if len(sys.argv) > 4 else 220)
-        w = loop_convolve(d, arena(SR))
-        for tag, y in (('dry', d), ('wet', d * 0.35 / d.std() + w / w.std())):
-            sf.write(f'{sys.argv[2]}/{nm}-{tag}.wav', (y / np.abs(y).max() * 0.8).astype(np.float32), SR)
-        print(nm, round(time.time() - t0))

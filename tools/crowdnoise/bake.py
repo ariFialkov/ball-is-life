@@ -11,14 +11,13 @@ crowd however they are mixed:
   cheer-*  a basket ("RAHHH"), from applause to the roof coming off
   aww-*    a miss ("AWWW"); ooh-*: a gasp at a near thing
   boo-*    a call the crowd does not like
-  defense, mvp, airball, go-<team>: the chants (chant.py). The synthetic voices only give the words:
-           most of what is heard is the real crowd made to say them (`mouth` below).
+  defense, mvp, airball, go-<team>: the chants (chant.py), with real claps and stamps.
 
 The files: crowd.mp3 (everything every game needs, end to end), go-<team>.mp3 (that home team's
 chant), index.json (where each piece is, and what may loop).
 
-Usage (Python with numpy, scipy, soundfile, pyworld, kokoro-onnx; ffmpeg):
-  python tools/crowdnoise/bake.py <dir with kokoro-v1.0.onnx and voices-v1.0.bin> [only,these,pieces]
+Usage (Python with numpy, scipy, soundfile; ffmpeg with rubberband), after fetch.py and shout.py:
+  python tools/crowdnoise/bake.py [only,these,pieces]
 """
 import json
 import os
@@ -151,7 +150,7 @@ def loop(l, r, secs, cross=2.0):
 
 
 # ---------------------------------------------------------------------------
-# The chants: the crowd made to say the words
+# A real crowd made to make a certain sound (for the groans and gasps)
 
 N, HOP = 1024, 192
 
@@ -211,30 +210,18 @@ def hits(times, sounds, period, rounds, rng, people, tight=0.016):
     return out
 
 
-def make_chant(name, kokoro, rounds=2, people=108):
+def make_chant(name, rounds=3):
     c = CHANTS[name]
     rng = np.random.default_rng(11)
-    src = chant.sources(kokoro, sorted({s[1] for s in c['say']}))
-    d = chant.chant(name, src, people=people, rounds=rounds)
-    n = len(d)
-    # A shout carries on the mouth, not the throat: everybody's hum is turned down.
-    d = d - 0.8 * sosfiltfilt(butter(2, 380, 'low', fs=SR, output='sos'), d, axis=0)
-    yell = [load(486180, 3, 30), load(486203, 2, 28), load(480755, 1, 9), load(486215, 2, 20)]
-    aah = [load(324896, 1.2, 2.6), load(324896, 6.2, 3.0), load(264499, 2.3, 1.5), load(264499, 14.5, 1.4)]
-    roar = [np.concatenate([load(480765, 1, 25)] * 2), np.concatenate([load(486218, 20, 60)])]
-    parts = []
-    for ch in (0, 1):
-        x = (1.7 if c.get('clear') else 1.0) * norm(d[:, ch]) + 0.4 * norm(mouth(d[:, ch], cloud(aah, n, rng))) + 0.6 * norm(mouth(d[:, ch], cloud(yell, n, rng))) + 0.5 * norm(mouth(d[:, ch], roar[ch][:n]))
-        parts.append(x)
-    v = norm(np.stack(parts, -1))
+    v = norm(chant.chant(name, rounds))
     if c.get('claps'):
         claps = [load(i, 0, 0.35) for i in (377783, 377784, 377780, 377779)]
-        v = v + 0.55 * norm(hits(c['claps'], [x / np.abs(x).max() for x in claps], c['period'], rounds, rng, 26))
+        v = v + 0.5 * norm(hits(c['claps'], [x / np.abs(x).max() for x in claps], c['period'], rounds, rng, 26))
     if c.get('stomps'):
         st = [fade(load(464125, 0.45 + 0.445 * k, 0.4), 0.002, 0.2) for k in range(1, 9)]
         cl = [load(i, 0, 0.35) for i in (377783, 377780)]
-        v = v + 0.4 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in st], c['period'], rounds, rng, 24)) + 0.28 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in cl], c['period'], rounds, rng, 20))
-    return norm(v) + (0.4 * norm(loop_convolve(v, CLOSE)) if c.get('clear') else 0.65 * norm(loop_convolve(v, FULL)))
+        v = v + 0.35 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in st], c['period'], rounds, rng, 24)) + 0.28 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in cl], c['period'], rounds, rng, 20))
+    return norm(v) + 0.38 * norm(loop_convolve(v, CLOSE))
 
 
 # ---------------------------------------------------------------------------
@@ -299,10 +286,10 @@ def pieces():
 
 
 def one(job):
-    name, kokoro = job
+    name = job
     os.makedirs(WORK, exist_ok=True)
     if name in CHANTS:
-        kind, y = 'loop', make_chant(name, kokoro)
+        kind, y = 'loop', make_chant(name)
     else:
         kind, f = pieces()[name]
         y = f()
@@ -317,12 +304,11 @@ def one(job):
 
 if __name__ == '__main__':
     from concurrent.futures import ProcessPoolExecutor
-    kokoro = sys.argv[1]
     every = list(pieces()) + list(CHANTS)
-    names = sys.argv[2].split(',') if len(sys.argv) > 2 else every
+    names = sys.argv[1].split(',') if len(sys.argv) > 1 else every
     kinds = {n: k for n, (k, _) in pieces().items()} | {n: 'loop' for n in CHANTS}
     with ProcessPoolExecutor(int(os.environ.get('JOBS', 4))) as ex:
-        for n, k, d in ex.map(one, [(n, kokoro) for n in names]):
+        for n, k, d in ex.map(one, names):
             print(f'{n}: {k}, {d:.1f} s', flush=True)
     if any(not os.path.exists(f'{WORK}/{n}.npy') for n in every):
         sys.exit('(not every piece is there yet: nothing packed)')
