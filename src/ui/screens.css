@@ -590,3 +590,8 @@ body[data-scene='reel'] #gl { filter: saturate(0.85) brightness(0.62) contrast(1
 /* (The platform's test panel, on the test server only, sits above it.) */
 .radio-on .rf-dev-panel--bottom-left { bottom: calc(22px + var(--radio-h) + var(--safe-bottom)) !important; }
 @media (prefers-reduced-motion: reduce) { #radio, .playing .radio-bars i { animation: none; } .playing .radio-bars i { transform: scaleY(0.6); } }
+
+/* ---------- The menu's TOP PLAYS button ---------- */
+.menu-plays { display: inline-flex; align-items: center; gap: 8px; background: rgba(5, 7, 15, 0.7); }
+.menu-plays i { width: 0; height: 0; border-left: 9px solid var(--gold); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+@media (max-width: 520px) { .menu-plays span { display: none; } .menu-plays { padding-left: 12px; padding-right: 12px; } }

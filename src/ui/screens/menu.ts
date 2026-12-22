@@ -93,7 +93,12 @@ export function menuScreen(app: App): Screen {
   settings.onclick = () => {
     app.show(settingsScreen(app));
   };
-  const top = h('div', { class: 'menu-top' }, brand('hero'), h('div', { class: 'menu-kicker' }, h('b', {}, 'SEASON 27'), h('span', {}, 'SELECT A GAME MODE')), h('div', { class: 'grow' }), settings, balanceEl());
+  // The day's top three highlights (and the way to see your own submissions land).
+  const plays = h('button', { class: 'btn small menu-plays', 'aria-label': 'Top plays of the day' }, h('i', {}), h('span', {}, 'TOP PLAYS'));
+  plays.onclick = () => {
+    void import('./topplays.ts').then((m) => app.show(m.topPlaysScreen(app)));
+  };
+  const top = h('div', { class: 'menu-top' }, brand('hero'), h('div', { class: 'menu-kicker' }, h('b', {}, 'SEASON 27'), h('span', {}, 'SELECT A GAME MODE')), h('div', { class: 'grow' }), plays, settings, balanceEl());
   const foot = h(
     'div',
     { class: 'menu-foot' },

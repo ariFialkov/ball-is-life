@@ -36,6 +36,17 @@ export class ReplayRecorder {
     this.times = new Float64Array(this.cap);
   }
 
+  /** Where each athlete's values start in a frame, and how many bones he has; and where the ball's start (for highlights/clip.ts). */
+  layout(): { rigs: { offset: number; bones: number }[]; ball: number } {
+    let o = 0;
+    const rigs = this.rigs.map((r) => {
+      const at = { offset: o, bones: r.bones.length };
+      o += 8 + r.bones.length * 3;
+      return at;
+    });
+    return { rigs, ball: o };
+  }
+
   /** Record the current frame (call after the match update, at most RATE times a second). */
   capture(dt: number) {
     this.time += dt;

@@ -52,6 +52,9 @@ export class Hud {
   private run = { team: -1, pts: 0, shown: 0 };
   private tmp = new THREE.Vector3();
   onPause: (() => void) | null = null;
+  /** The replay's submit button was pressed. */
+  onSubmitReplay: (() => void) | null = null;
+  private submitSig = '';
 
   constructor(root: HTMLElement, match: Match, private camera: THREE.PerspectiveCamera, private input: Input, ctx: HudContext) {
     const t0 = match.opts.teams[0];
@@ -78,7 +81,7 @@ export class Hud {
       <div class="hud-banner"></div>
       <div class="hud-chyron"></div>
       <div class="hud-open"></div>
-      <div class="hud-replay"><div class="lb top"></div><div class="lb bot"></div><div class="replay-bug"><b>REPLAY</b><span></span></div></div>
+      <div class="hud-replay"><div class="lb top"></div><div class="lb bot"></div><div class="replay-bug"><b>REPLAY</b><span></span></div><button class="replay-submit" type="button"><kbd></kbd><span></span></button></div>
       <div class="coop-tags"></div>
       <div class="shot-meters"></div>
       <div class="hud-hint"></div>
@@ -135,6 +138,11 @@ export class Hud {
     this.openEl = q('.hud-open');
     this.replayEl = q('.hud-replay');
     this.pauseBtn.addEventListener('click', () => this.onPause?.());
+    q('.replay-submit').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onSubmitReplay?.();
+    });
     this.setStrip(ctx.strip);
     this.debugEl.style.display = match.debug ? '' : 'none';
     this.update(0, match, []);
@@ -211,6 +219,20 @@ export class Hud {
     this.openEl.innerHTML = `<div class="o-card"><div class="o-top"><span class="o-net">BALL IS LIFE <b>27</b></span><span class="o-kick">TONIGHT · LIVE</span></div><div class="o-teams">${team(t0, false)}<div class="o-vs">VS</div>${team(t1, true)}</div><div class="o-arena">${home.arena.name.toUpperCase()} · ${home.arena.city.toUpperCase()}</div><div class="o-skip">PRESS ANY BUTTON TO SKIP</div></div>`;
     this.openEl.classList.add('show');
     audio.ui('wipe');
+  }
+
+  /**
+   * The button on a replay that submits it as a highlight: its text (null: no button), whether it
+   * is asking, done or off, and the key that presses it (none on touch: it is tapped).
+   */
+  setReplaySubmit(text: string | null, state: 'ask' | 'done' | 'off' = 'ask', key = '') {
+    const sig = `${text}|${state}|${key}`;
+    if (sig === this.submitSig) return;
+    this.submitSig = sig;
+    const el = this.replayEl.querySelector('.replay-submit') as HTMLElement;
+    el.className = `replay-submit${text ? ` on ${state}` : ''}`;
+    (el.querySelector('kbd') as HTMLElement).textContent = state === 'ask' ? key : state === 'done' ? '✓' : '';
+    (el.querySelector('span') as HTMLElement).textContent = text ?? '';
   }
 
   /** Replay presentation: letterbox and the REPLAY bug with a caption. */
@@ -623,7 +645,7 @@ export class Hud {
 }
 
 /** A team's colours for a panel: its colour, its brighter one for glows, the ink that reads on it. */
-function teamStyle(t: TeamDef): string {
+export function teamStyle(t: TeamDef): string {
   const light = isLight(t.colors.primary);
   // (--wm: how strongly the logo shows in the colour: less on a light one, where it would go dark under the lettering.)
   return `--c:${t.colors.primary};--c2:${t.colors.secondary};--a:${teamAccent(t)};--tt:${light ? '#05070f' : '#ffffff'};--wm:${light ? 0.36 : 0.66}`;

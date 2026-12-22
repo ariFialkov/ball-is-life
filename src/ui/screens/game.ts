@@ -10,6 +10,10 @@ import { Booth } from '../../commentary/booth.ts';
 import { Fans } from '../../match/fans.ts';
 import { SideBets, type SideResult } from '../sidebets.ts';
 import type { TeamDef } from '../../data/teams.ts';
+import { encodeClip, type PlayInfo, type PlayKind } from '../../highlights/clip.ts';
+import { highlights, HighlightError, type Quota } from '../../highlights/store.ts';
+import { buttonNames } from '../../engine/input.ts';
+import { notify } from '../common.ts';
 
 export interface GameResult {
   scores: [number, number];
@@ -142,15 +146,60 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   // drivers (webdriver, autopilot, sped-up sims) skip it unless ?broadcast asks for it.
   const broadcast = new URLSearchParams(location.search).has('broadcast') || (!navigator.webdriver && !app.autopilot && app.timeScale === 1);
   const rec = new ReplayRecorder(match);
-  type Highlight = { t: number; value: number; caption: string };
+  /** A play worth a replay, and what it takes to submit it as a highlight (its score is filled in when its clip is cut). */
+  type Play = Omit<PlayInfo, 'scores'>;
+  type Highlight = { t: number; value: number; caption: string; play: Play | null };
   let stage: 'open' | 'play' | 'replay' = 'play';
   let stageT = 0;
-  let replay: { clip: Clip; t: number; focus: THREE.Vector3; angle: number; restore: Float32Array; after: 'play' | 'finish' } | null = null;
+  let replay: { clip: Clip; t: number; focus: THREE.Vector3; angle: number; restore: Float32Array; after: 'play' | 'finish'; play: PlayInfo | null } | null = null;
   let lastReplayAt = -99;
   let finishWait = false;
   let pending: Highlight | null = null;
   let bestPending: Highlight | null = null;
-  let best: { clip: Clip; value: number; caption: string } | null = null;
+  let best: { clip: Clip; value: number; caption: string; play: PlayInfo | null } | null = null;
+  // Highlights: a replay can be submitted (not MyCareer's: a clip names players by team and roster
+  // place, and a made-up player has neither). How many are left today is asked once, at the start.
+  const canSubmit = !opts.matchOptions.career;
+  let quota: Quota | null = null;
+  if (canSubmit && broadcast) void highlights.quota().then((q) => (quota = q), () => undefined);
+  const sent = new Map<string, 'sending' | 'done'>();
+  const playKey = (p: PlayInfo) => `${p.kind}:${p.period}:${p.clock.toFixed(1)}`;
+  const withScore = (p: Play | null): PlayInfo | null => (p ? { ...p, scores: [match.scores[0], match.scores[1]] } : null);
+  const submitReplay = () => {
+    const r = replay;
+    if (!r?.play || !quota || quota.left <= 0 || sent.has(playKey(r.play))) return;
+    const key = playKey(r.play);
+    const packed = encodeClip(rec, r.clip, match, r.play);
+    if (!packed) {
+      notify('This replay cannot be submitted.');
+      return;
+    }
+    sent.set(key, 'sending');
+    audio.ui('confirm');
+    highlights.submit(packed.bytes).then(
+      (q) => {
+        quota = q;
+        sent.set(key, 'done');
+      },
+      (e) => {
+        sent.delete(key);
+        if (e instanceof HighlightError && e.limit && quota) quota = { ...quota, left: 0 };
+        notify(e instanceof HighlightError ? e.message : 'That highlight could not be submitted.');
+      },
+    );
+  };
+  hud.onSubmitReplay = submitReplay;
+  /** The submit button on the replay: what is left today, in the device's own button name. */
+  const showSubmit = () => {
+    const p = replay?.play;
+    if (!p || !quota) return hud.setReplaySubmit(null);
+    const state = sent.get(playKey(p));
+    const left = `${quota.left} LEFT TODAY`;
+    if (state === 'done') return hud.setReplaySubmit(`SUBMITTED · ${left}`, 'done');
+    if (state === 'sending') return hud.setReplaySubmit('SUBMITTING…', 'done');
+    if (quota.left <= 0) return hud.setReplaySubmit('NO SUBMISSIONS LEFT TODAY', 'off');
+    hud.setReplaySubmit(`SUBMIT HIGHLIGHT · ${left}`, 'ask', buttonNames(app.input.state)?.share ?? '');
+  };
   const tmpV = new THREE.Vector3();
 
   const beginPlay = () => {
@@ -186,12 +235,13 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   };
 
   /** Play back a clip with a slow, orbiting low camera and the letterbox. */
-  const startReplay = (clip: Clip, caption: string, after: 'play' | 'finish') => {
+  const startReplay = (clip: Clip, caption: string, after: 'play' | 'finish', play: PlayInfo | null = null) => {
     stage = 'replay';
     const mid = clip.frames[Math.floor(clip.frames.length * 0.7)];
     const focus = rec.ballIn(mid, new THREE.Vector3());
-    replay = { clip, t: 0, focus, angle: Math.atan2(focus.z || 0.01, -Math.sign(focus.x || 1) * 3), restore: rec.snapshot(), after };
+    replay = { clip, t: 0, focus, angle: Math.atan2(focus.z || 0.01, -Math.sign(focus.x || 1) * 3), restore: rec.snapshot(), after, play: canSubmit ? play : null };
     hud.showReplay(true, caption);
+    showSubmit();
     app.touch.setVisible(false);
     app.camera.mode = 'manual';
     app.camera.manualRate = 6;
@@ -275,6 +325,8 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         app.camera.update(dt, app.camera.manualLook, t);
         booth.update(dt, []);
         fans.update(dt, [], booth.speaking);
+        if (app.input.state.pressed.share) submitReplay();
+        showSubmit();
         if (at >= c.times[c.times.length - 1] || (replay.t > 0.3 && anyPress())) endReplay();
         return;
       }
@@ -326,21 +378,24 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
           const who = e.athlete ? `${e.athlete.def.name.toUpperCase()}` : '';
           let value = 0;
           let caption = '';
-          if (e.type === 'dunk') [value, caption] = e.text === 'POSTERIZED!' ? [3.5, `${who} POSTERIZES HIM`] : [3, `${who} THROWS IT DOWN`];
-          else if (e.type === 'score' && e.points === 3) [value, caption] = [2, `${who} FROM DOWNTOWN`];
-          else if (e.type === 'block') [value, caption] = [2.5, `${who} SENDS IT BACK`];
+          let kind: PlayKind = 'dunk';
+          if (e.type === 'dunk') [value, caption, kind] = e.text === 'POSTERIZED!' ? [3.5, `${who} POSTERIZES HIM`, 'poster'] : [3, `${who} THROWS IT DOWN`, 'dunk'];
+          else if (e.type === 'score' && e.points === 3) [value, caption, kind] = [2, `${who} FROM DOWNTOWN`, 'three'];
+          else if (e.type === 'block') [value, caption, kind] = [2.5, `${who} SENDS IT BACK`, 'block'];
+          // (A dunk that turns out to be the end of an alley-oop is one.)
+          if (e.type === 'score' && e.text.includes('ALLEY-OOP')) for (const h of [pending, bestPending]) if (h?.play?.kind === 'dunk' && h.play.who === e.athlete) h.play.kind = 'oop';
           if (!value) continue;
           if (match.period >= 4) value += 1;
           if (e.team === 0) value += 0.5;
           // Live replays only for the big ones (any dunk or block, our threes, clutch threes).
           const live = value >= 2.5;
-          const hl = { t: rec.time, value, caption };
+          const hl: Highlight = { t: rec.time, value, caption, play: e.athlete ? { kind, who: e.athlete, t: rec.time, period: match.period, clock: match.clock } : null };
           if (live && (!pending || value >= pending.value)) pending = hl;
           if (!bestPending || value >= bestPending.value) bestPending = hl;
         }
         if (bestPending && rec.time >= bestPending.t + 1.0) {
           const clip = rec.clip(bestPending.t - 2.2, bestPending.t + 1.0);
-          if (clip && (!best || bestPending.value >= best.value)) best = { clip, value: bestPending.value, caption: bestPending.caption };
+          if (clip && (!best || bestPending.value >= best.value)) best = { clip, value: bestPending.value, caption: bestPending.caption, play: withScore(bestPending.play) };
           bestPending = null;
         }
         // Replay the highlight in the next dead ball (not too often).
@@ -348,9 +403,10 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
         if (pending && rec.time - pending.t > 1.0 && (match.phase === 'dead' || match.phase === 'inbound') && !hud.graphicShowing && !simOverlay && rec.time - lastReplayAt > 40 && !match.finished) {
           const clip = rec.clip(pending.t - 2.2, pending.t + 0.9);
           const cap = pending.caption;
+          const play = withScore(pending.play);
           pending = null;
           if (clip) {
-            startReplay(clip, cap, 'play');
+            startReplay(clip, cap, 'play', play);
             return;
           }
         }
@@ -385,7 +441,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
       // Let the FINAL graphic show, then the play of the game, then the results.
       if (finishWait && (!broadcast || !hud.graphicShowing)) {
         finishWait = false;
-        if (broadcast && best) startReplay(best.clip, `PLAY OF THE GAME · ${best.caption}`, 'finish');
+        if (broadcast && best) startReplay(best.clip, `PLAY OF THE GAME · ${best.caption}`, 'finish', best.play);
         else finishGame();
       }
     },
