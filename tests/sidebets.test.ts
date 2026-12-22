@@ -148,7 +148,7 @@ describe('which two men a side bet is offered on', () => {
   const o = { recent: () => 0, guards: () => null, roll: () => 0.5 };
   it('only a pair with a price and time for either result', () => {
     expect(pickPair([man('a', 12)], [man('b', 2)], 100, o)).toBeNull();
-    expect(pickPair([man('a', 4)], [man('b', 4)], 30, o)).toBeNull();
+    expect(pickPair([man('a', 4)], [man('b', 4)], 40, o)).toBeNull();
     const pair = pickPair([man('a', 4), man('c', 12)], [man('b', 4)], 100, o)!;
     expect(pair.a.def.name).toBe('a');
     expect(duelChance(pair.a.stats.pts - pair.b.stats.pts)).toBe(0.5);

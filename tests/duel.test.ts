@@ -6,10 +6,11 @@ describe('a duel: what the result still needs', () => {
     expect([-3, 0, 1, 4].map((l) => duelSwing(l, 'a'))).toEqual([4, 1, 0, 0]);
     expect([-3, 0, 1, 4].map((l) => duelSwing(l, 'b'))).toEqual([0, 0, 1, 4]);
   });
-  it('takes longer for more points, and longer for B than for A', () => {
+  it('takes a trip for every three points still to find', () => {
     expect(duelTime(0, 'a')).toBe(0);
-    expect(duelTime(2, 'a')).toBeLessThan(duelTime(3, 'a'));
-    expect(duelTime(2, 'a')).toBeLessThan(duelTime(2, 'b'));
+    expect(duelTime(1, 'a')).toBe(duelTime(3, 'a'));
+    expect(duelTime(3, 'a')).toBeLessThan(duelTime(4, 'a'));
+    expect(duelTime(4, 'b')).toBe(duelTime(6, 'b'));
   });
   it('is forced only when time is short for what is needed', () => {
     expect(duelCritical(0, 'a', 100)).toBe(false);
@@ -41,7 +42,8 @@ describe('a duel: which baskets count', () => {
     expect(duelMayScore('a', 2, -2, 'b', 0)).toBe(true);
     expect(duelMayScore('a', 2, 0, 'b', 100)).toBe(true);
     expect(duelMayScore('a', 2, 0, 'b', 30)).toBe(false);
-    expect(duelMayScore('a', 3, 0, 'b', 60)).toBe(false);
+    expect(duelMayScore('a', 3, 0, 'b', 55)).toBe(false);
+    expect(duelMayScore('a', 2, 2, 'b', 70)).toBe(false);
   });
   it('whatever counts, the result stays reachable: from any offer, the forcing always starts with time for it', () => {
     let seed = 7;
@@ -56,7 +58,7 @@ describe('a duel: which baskets count', () => {
       for (; left > 0; left -= 1) {
         if (duelCritical(lead, need, left)) {
           // Forced from here: a trip per basket, and the spare seconds still in hand.
-          const trips = Math.ceil(duelSwing(lead, need) / 2);
+          const trips = Math.ceil(duelSwing(lead, need) / 3);
           expect(left, `need ${need}, lead ${lead}`).toBeGreaterThanOrEqual(trips * (need === 'a' ? DUEL_TRIP_A : DUEL_TRIP_B) + DUEL_SPARE - 1);
           lead = need === 'a' ? 1 : 0;
           forced++;
@@ -109,10 +111,11 @@ describe('a side bet: the offer', () => {
     expect(duelChance(-7)).toBeNull();
   });
   it('needs time for either result, with room to spare', () => {
-    expect(duelFeasible(0, 60)).toBe(true);
-    expect(duelFeasible(0, 40)).toBe(false);
-    expect(duelFeasible(-3, 70)).toBe(false);
-    expect(duelFeasible(-3, 90)).toBe(true);
+    expect(duelFeasible(0, 72)).toBe(true);
+    expect(duelFeasible(0, 60)).toBe(false);
+    expect(duelFeasible(-2, 72)).toBe(true);
+    expect(duelFeasible(-3, 95)).toBe(false);
+    expect(duelFeasible(-3, 110)).toBe(true);
     expect(duelFeasible(2, duelTime(2, 'b') + DUEL_SLACK)).toBe(true);
   });
   it('stakes between a fifth and twice the game stake, on an amount the platform takes, within the balance', () => {

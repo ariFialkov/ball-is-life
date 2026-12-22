@@ -19,25 +19,31 @@
 
 export type DuelSide = 'a' | 'b';
 
-/** Worst-case seconds for one forced basket: by A (the bots have the player's team), by B (after the player's team has used a whole shot clock). */
-export const DUEL_TRIP_A = 26;
+/**
+ * Worst-case seconds for one forced basket: by A (the bots have the player's team; the longest of
+ * some hundreds measured in ordinary play was 32) and by B (after the player's team has used a whole shot clock).
+ */
+export const DUEL_TRIP_A = 36;
 export const DUEL_TRIP_B = 36;
-/** Seconds on top of the trips before forcing starts. */
-export const DUEL_SPARE = 10;
+/** Seconds on top of the trips before forcing starts (one basket in the harshest tests took 48 seconds). */
+export const DUEL_SPARE = 16;
 /** Seconds in hand asked for before a basket that B (or A) would have to answer may count. */
 export const DUEL_CUSHION = 8;
 /** Seconds in hand asked for, on top of all that, before a duel is offered at all. */
-export const DUEL_SLACK = 22;
+export const DUEL_SLACK = 18;
 
 /** The points that still have to swing for `need` to hold: none when it holds as things stand. */
 export function duelSwing(lead: number, need: DuelSide): number {
   return need === 'a' ? Math.max(0, 1 - lead) : Math.max(0, lead);
 }
 
-/** The game clock it takes, at worst, to force `points` for this side (counted in twos, so a three is a bonus). */
+/**
+ * The game clock it takes, at worst, to force `points` for this side. A forced basket is a three
+ * whenever three or more are still needed (he steps out behind the line for it), else a two.
+ */
 export function duelTime(points: number, who: DuelSide): number {
   if (points <= 0) return 0;
-  return Math.ceil(points / 2) * (who === 'a' ? DUEL_TRIP_A : DUEL_TRIP_B) + DUEL_SPARE;
+  return Math.ceil(points / 3) * (who === 'a' ? DUEL_TRIP_A : DUEL_TRIP_B) + DUEL_SPARE;
 }
 
 /** Only just time left for the points still needed: the forcing is on. */

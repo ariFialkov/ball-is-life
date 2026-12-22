@@ -87,6 +87,8 @@ export class SideBets {
   private lastScore = new Map<Athlete, number>();
   private inFlight: Promise<unknown> = Promise.resolve();
   private sig = '';
+  /** The player has pressed for the offer on screen. */
+  private wanted = false;
   private gone = false;
 
   constructor(
@@ -121,7 +123,7 @@ export class SideBets {
       const lead = st.offer.a.stats.pts - st.offer.b.stats.pts;
       // Left alone, or the moment has passed: it goes, declined.
       if (st.left <= 0 || !this.stillGood(st.offer, lead)) this.idle();
-      else if (this.input.state.pressed.bet || this.o.auto) this.take();
+      else if (this.input.state.pressed.bet || this.o.auto || this.wanted) this.take();
     } else if (st.at === 'on') {
       // Decided when its quarter ends (or when the rest of the game is simulated).
       if (m.duel?.result) this.decided();
@@ -155,6 +157,7 @@ export class SideBets {
 
   private idle() {
     this.state = { at: 'idle' };
+    this.wanted = false;
   }
 
   private maybeOffer() {
@@ -200,13 +203,18 @@ export class SideBets {
   private take() {
     const st = this.state;
     if (st.at !== 'offer') return;
+    // (Remembered: if it cannot be taken this instant, it is as soon as it can.)
+    this.wanted = true;
     const { offer } = st;
     const m = this.match;
+    // (A shot of either man's already in the air comes down first: the press is good a moment later.)
+    if (m.shotInAirBy(offer.a) || m.shotInAirBy(offer.b)) return;
     if (!this.stillGood(offer, offer.a.stats.pts - offer.b.stats.pts) || !platform.canSide(offer.stake, offer.line)) {
       this.idle();
       return;
     }
     audio.ui('confirm');
+    this.wanted = false;
     this.state = { at: 'placing', offer };
     // From now until the platform answers, nothing counts between the two of them.
     m.openDuel(offer.a, offer.b);

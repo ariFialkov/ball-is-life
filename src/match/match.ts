@@ -2380,7 +2380,13 @@ export class Match {
       a.decisionTimer = this.rng.float(0.15, 0.35);
       const dd = Math.hypot(basket.x - a.pos.x, basket.z - a.pos.z);
       const open = this.nearestOpponent(a).dist;
-      if (dd < 8.5 && (open > 1.3 || this.shotClock < 4 || this.rng.chance(0.35))) {
+      // A side bet's duel being forced: the ball goes to its man, and a man whose shot could not
+      // count (or would not be enough from here) moves it on, unless the shot clock says otherwise.
+      const hm = this.duelHot();
+      const his = !!hm && hm !== a && hm.team === a.team;
+      const hold = this.shotClock >= 4 && (his || this.duelUse(a) === 0 || (hm === a && duelSwing(this.duelLead, this.duel!.need!) >= 3 && !this.isThree(a.team, a.pos)));
+      if (his && this.shotClock >= 4 && hdist(a.pos, hm!.pos) > 1) this.startPass(a, hm!, 'chest');
+      else if (!hold && dd < 8.5 && (open > 1.3 || this.shotClock < 4 || this.rng.chance(0.35))) {
         this.aiTally['dead:shoot'] = (this.aiTally['dead:shoot'] ?? 0) + 1;
         this.startAction(a, 'shoot');
       }
@@ -2426,7 +2432,9 @@ export class Match {
     // (Nor does a teammate of the man a duel is being forced for: the ball is his.)
     const hotMan = this.duelHot();
     const forHim = !!hotMan && hotMan !== a && hotMan.team === a.team;
-    if (a.driving && this.shotClock > 5 && (this.duelUse(a) === 0 || forHim)) a.driving = false;
+    // (And the man himself, with three or more to find, takes nothing at the rim: it has to be a three.)
+    const mustBe3 = hotMan === a && duelSwing(this.duelLead, this.duel!.need!) >= 3;
+    if (a.driving && this.shotClock > 5 && (this.duelUse(a) === 0 || forHim || mustBe3)) a.driving = false;
     if (a.driving) {
       a.target.set(basket.x - this.attackDir(a.team) * 0.6, 0, basket.z + (a.pos.z > 0 ? 0.5 : -0.5));
       a.sprint = true;
@@ -2513,7 +2521,7 @@ export class Match {
     const shotClockPressure = this.shotClock < 4.5;
     // 1. Easy finish.
     const easy = finishRange({ toward: d > 0.01 ? (a.vel.x * (basket.x - a.pos.x) + a.vel.z * (basket.z - a.pos.z)) / d : 0, height: a.def.height, dunk: r.dunk });
-    const noShot = this.duelUse(a) === 0 || forHim;
+    const noShot = this.duelUse(a) === 0 || forHim || mustBe3;
     if (d < Math.max(2.4, easy.layup * 0.9) && (openness > 0.9 || shotClockPressure || needScore) && (!noShot || shotClockPressure)) {
       const dunk = d < Math.max(2.2, easy.dunk) && r.dunk >= 70 && this.rng.chance(0.6);
       this.startAction(a, dunk ? 'dunk' : 'layup');
@@ -2538,8 +2546,22 @@ export class Match {
     if (hotMan && timeHeld > 0.4) {
       if (a === hotMan) {
         const want3 = duelSwing(this.duelLead, this.duel!.need!) >= 3;
-        if (want3 && three) this.startAction(a, 'shoot');
-        else if (!want3 && d < 6.5) this.startAction(a, 'shoot');
+        if (want3) {
+          // Three or more to find: it has to be a three, so he steps out behind the line for it
+          // (straight out from the rim through where he is; from the top if that is the corner).
+          if (three || shotClockPressure) this.startAction(a, 'shoot');
+          else {
+            const ox = a.pos.x - basket.x;
+            const oz = a.pos.z - basket.z;
+            const ol = Math.hypot(ox, oz) || 1;
+            const out = THREE_R + 0.45;
+            a.target.set(basket.x + (ox / ol) * out, 0, basket.z + (oz / ol) * out);
+            if (Math.abs(a.target.z) > HALF_W - 1.2 || Math.abs(a.target.x) > HALF_L - 1.2) a.target.set(basket.x - this.attackDir(a.team) * out, 0, 0);
+            a.driving = false;
+          }
+          return;
+        }
+        if (d < 6.5) this.startAction(a, 'shoot');
         else if (timeHeld > 1.6 && d < 8.5) this.startAction(a, 'shoot');
         else a.driving = true;
         return;
@@ -3169,7 +3191,10 @@ export class Match {
 
   /** Under the endgame takeover, the team that is not to win (it can't steal, block or rebound). */
   private lockedOut(team: 0 | 1): boolean {
-    return (this.takeover !== null && team !== this.takeover) || this.duelLock === team;
+    // (While a side bet's duel is being forced its lock is the one that holds: with the endgame
+    // takeover's on top, both teams could be locked out at once and nobody could pick up a loose ball.)
+    if (this.duelLock !== null) return this.duelLock === team;
+    return this.takeover !== null && team !== this.takeover;
   }
 
   /**
@@ -3230,6 +3255,12 @@ export class Match {
     const sc = this.opts.script;
     if (!sc) return true;
     return (sc.userWins ? this.margin : -this.margin) > -6;
+  }
+
+  /** A shot of his is in the air (a bet on him is not taken until it has come down: it was let go before the bet). */
+  shotInAirBy(x: Athlete): boolean {
+    const s = this.ball.shot;
+    return !!s && this.ball.mode === 'shot' && s.shooterTeam === x.team && s.shooterIndex === x.slot;
   }
 
   /** A's points less B's. */
