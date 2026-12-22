@@ -5,7 +5,7 @@ import { formatClock, SHOT_IDEAL } from './match.ts';
 import { buttonNames, type Input } from '../engine/input.ts';
 import { teamLogoDataUrl } from '../data/logos.ts';
 import { streakIconSvg } from './streakIcon.ts';
-import type { TeamDef } from '../data/teams.ts';
+import { isLight, teamAccent, type TeamDef } from '../data/teams.ts';
 
 export interface HudContext {
   /** Text shown in the top strip (odds, round, contract...). */
@@ -16,8 +16,8 @@ export interface HudContext {
 /** DOM overlay for in-game information (score bug, clocks, meter, toasts, control hints). */
 export class Hud {
   readonly el: HTMLElement;
-  private score0: HTMLElement;
-  private score1: HTMLElement;
+  /** Each team's panel on the score bug, its rolling score and the points flash over its name. */
+  private teams: { el: HTMLElement; num: HTMLElement; plus: HTMLElement; fouls: HTMLElement; shown: number; fl: number }[] = [];
   private clockEl: HTMLElement;
   private periodEl: HTMLElement;
   private shotEl: HTMLElement;
@@ -42,9 +42,6 @@ export class Hud {
   private chyronEl: HTMLElement;
   private openEl: HTMLElement;
   private replayEl: HTMLElement;
-  private poss0: HTMLElement;
-  private poss1: HTMLElement;
-  private bonus: HTMLElement[] = [];
   private toastTimer = 0;
   private bannerTimer = 0;
   private chyronTimer = 0;
@@ -61,15 +58,20 @@ export class Hud {
     const t1 = match.opts.teams[1];
     this.el = document.createElement('div');
     this.el.className = 'hud';
-    const logo = (t: TeamDef) => `<img src="${teamLogoDataUrl(t, 96)}" alt="">`;
+    // A team's panel: its colour with its logo let into it (big, cropped by the panel, part of the
+    // background), its name (which rolls away for a "+3" when it scores), its fouls, and the score.
+    const panel = (t: TeamDef, side: 'l' | 'r') => {
+      const id = `<div class="sb-id"><div class="sb-roll"><span class="sb-abbr">${t.abbr}</span><span class="sb-plus"></span></div><div class="sb-fouls"><span>FOULS <b>0</b></span><em>BONUS</em></div></div>`;
+      const score = `<div class="sb-score"><span class="sb-num"><b>0</b></span></div>`;
+      return `<div class="sb-team sb-${side}" style="${teamStyle(t)}"><div class="sb-face"><img class="sb-logo" src="${teamLogoDataUrl(t, 192)}" alt=""><i class="sb-tex"></i><i class="sb-sheen"></i><i class="sb-poss"></i></div>${side === 'l' ? id + score : score + id}</div>`;
+    };
     this.el.innerHTML = `
       <div class="hud-bug">
-        <div class="bug-net"><span>BIL</span><b>27</b></div>
-        <div class="hud-team" style="--c:${t0.colors.primary};--c2:${t0.colors.secondary}">${logo(t0)}<span class="abbr">${t0.abbr}</span><span class="score s0">0</span><i class="poss p0"></i><i class="bonus b0">BONUS</i></div>
-        <div class="hud-clock"><span class="period">Q1</span><span class="clock">12:00</span><span class="shot">24</span></div>
-        <div class="hud-team away" style="--c:${t1.colors.primary};--c2:${t1.colors.secondary}"><i class="poss p1"></i><i class="bonus b1">BONUS</i><span class="score s1">0</span><span class="abbr">${t1.abbr}</span>${logo(t1)}</div>
+        ${panel(t0, 'l')}
+        <div class="sb-mid"><span class="sb-period">1ST</span><span class="sb-clock"></span><span class="sb-shot"></span></div>
+        ${panel(t1, 'r')}
       </div>
-      <div class="hud-strip"></div>
+      <div class="hud-strip"><b>BIL<i>27</i></b><span></span></div>
       <button class="hud-pause" aria-label="Pause">II</button>
       <div class="hud-career"></div>
       <div class="hud-toast"></div>
@@ -83,11 +85,10 @@ export class Hud {
       <div class="hud-debug"></div>`;
     root.appendChild(this.el);
     const q = (s: string) => this.el.querySelector(s) as HTMLElement;
-    this.score0 = q('.s0');
-    this.score1 = q('.s1');
-    this.clockEl = q('.clock');
-    this.periodEl = q('.period');
-    this.shotEl = q('.shot');
+    this.el.querySelectorAll<HTMLElement>('.sb-team').forEach((el) => this.teams.push({ el, num: el.querySelector('.sb-num') as HTMLElement, plus: el.querySelector('.sb-plus') as HTMLElement, fouls: el.querySelector('.sb-fouls b') as HTMLElement, shown: -1, fl: -1 }));
+    this.clockEl = q('.sb-clock');
+    this.periodEl = q('.sb-period');
+    this.shotEl = q('.sb-shot');
     this.toastEl = q('.hud-toast');
     // Its own layer above the touch controls, so the badges can be tapped over the swipe pad.
     this.iconsEl = document.createElement('div');
@@ -125,7 +126,7 @@ export class Hud {
       }
     }
     this.hintEl = q('.hud-hint');
-    this.stripEl = q('.hud-strip');
+    this.stripEl = q('.hud-strip span');
     this.bannerEl = q('.hud-banner');
     this.careerEl = q('.hud-career');
     this.debugEl = q('.hud-debug');
@@ -133,17 +134,15 @@ export class Hud {
     this.chyronEl = q('.hud-chyron');
     this.openEl = q('.hud-open');
     this.replayEl = q('.hud-replay');
-    this.poss0 = q('.p0');
-    this.poss1 = q('.p1');
-    this.bonus = [q('.b0'), q('.b1')];
     this.pauseBtn.addEventListener('click', () => this.onPause?.());
-    this.stripEl.textContent = ctx.strip;
+    this.setStrip(ctx.strip);
     this.debugEl.style.display = match.debug ? '' : 'none';
     this.update(0, match, []);
   }
 
   setStrip(text: string) {
     this.stripEl.textContent = text;
+    (this.stripEl.parentElement as HTMLElement).style.display = text ? '' : 'none';
   }
 
   banner(text: string, seconds = 2.5) {
@@ -157,11 +156,15 @@ export class Hud {
   /** A full-width broadcast graphic: label over the two teams' logos and the score (and halftime stats). */
   scoreGraphic(match: Match, label: string, seconds: number, stats = false) {
     const [t0, t1] = match.opts.teams;
-    const side = (t: TeamDef, pts: number, r: boolean) => `<div class="g-side${r ? ' r' : ''}" style="--c:${t.colors.primary};--c2:${t.colors.secondary}"><img src="${teamLogoDataUrl(t, 128)}" alt=""><span class="g-ab">${t.abbr}</span><span class="g-pts">${pts}</span></div>`;
-    let html = `<div class="g-label">${label}</div><div class="g-score">${side(t0, match.scores[0], false)}${side(t1, match.scores[1], true)}</div>`;
+    const side = (t: TeamDef, pts: number, r: boolean) => `<div class="g-side${r ? ' r' : ''}" style="${teamStyle(t)}"><img src="${teamLogoDataUrl(t, 256)}" alt=""><i class="sb-tex"></i><span class="g-ab">${t.abbr}</span><span class="g-pts">${pts}</span></div>`;
+    let html = `<div class="g-label"><span>${label}</span></div><div class="g-score">${side(t0, match.scores[0], false)}${side(t1, match.scores[1], true)}</div>`;
     if (stats) {
       const st = teamStats(match);
-      const row = (k: string, a: string, b: string) => `<div class="g-row"><span>${a}</span><b>${k}</b><span>${b}</span></div>`;
+      // (The better number of the two is the bright one.)
+      const row = (k: string, a: string, b: string) => {
+        const d = (parseFloat(a) || 0) - (parseFloat(b) || 0);
+        return `<div class="g-row"><span${d > 0 ? ' class="lead"' : ''}>${a}</span><b>${k}</b><span${d < 0 ? ' class="lead"' : ''}>${b}</span></div>`;
+      };
       html += `<div class="g-stats">${row('FG%', st[0].fg, st[1].fg)}${row('3PT%', st[0].tp, st[1].tp)}${row('REB', st[0].reb, st[1].reb)}${row('AST', st[0].ast, st[1].ast)}${row('STL', st[0].stl, st[1].stl)}</div>`;
     }
     audio.ui('slide');
@@ -177,7 +180,12 @@ export class Hud {
       return;
     }
     audio.ui('slide', 0.8);
-    this.chyronEl.innerHTML = `<div class="ch" style="--c:${team.colors.primary};--c2:${team.colors.secondary}"><img src="${teamLogoDataUrl(team, 96)}" alt=""><div class="ch-txt"><div class="ch-title">${title}</div><div class="ch-line">${line}</div></div></div>`;
+    // A player's number goes on the team plate, over its logo; each figure in the line stands out from its label.
+    const no = /^#(\d+)\s+(.*)$/.exec(title);
+    const cells = statCells(line)
+      .map((c) => `<span>${c.value ? `<b>${c.value}</b> ${c.label}` : c.label}</span>`)
+      .join('');
+    this.chyronEl.innerHTML = `<div class="ch" style="${teamStyle(team)}"><div class="ch-team"><img src="${teamLogoDataUrl(team, 192)}" alt=""><i class="sb-tex"></i>${no ? `<b>${no[1]}</b>` : ''}</div><div class="ch-txt"><div class="ch-title">${no ? no[2] : title}</div><div class="ch-line">${cells}</div></div></div>`;
     this.chyronEl.classList.remove('show');
     void this.chyronEl.offsetWidth;
     this.chyronEl.classList.add('show');
@@ -199,8 +207,8 @@ export class Hud {
     }
     const [t0, t1] = match.opts.teams;
     const home = match.opts.teams[match.opts.homeIndex ?? 0];
-    const team = (t: TeamDef) => `<div class="o-team" style="--c:${t.colors.primary};--c2:${t.colors.secondary}"><img src="${teamLogoDataUrl(t, 192)}" alt=""><div class="o-city">${t.city}</div><div class="o-name">${t.name}</div><div class="o-ovr">${t.ovr} OVR</div></div>`;
-    this.openEl.innerHTML = `<div class="o-card"><div class="o-top"><span class="o-net">BALL IS LIFE <b>27</b></span><span class="o-kick">TONIGHT · LIVE</span></div><div class="o-teams">${team(t0)}<div class="o-vs">VS</div>${team(t1)}</div><div class="o-arena">${home.arena.name.toUpperCase()} · ${home.arena.city.toUpperCase()}</div><div class="o-skip">PRESS ANY BUTTON TO SKIP</div></div>`;
+    const team = (t: TeamDef, r: boolean) => `<div class="o-team${r ? ' r' : ''}" style="${teamStyle(t)}"><img src="${teamLogoDataUrl(t, 256)}" alt=""><i class="sb-tex"></i><div class="o-city">${t.city}</div><div class="o-name">${t.name}</div><div class="o-ovr"><b>${t.ovr}</b> OVR</div></div>`;
+    this.openEl.innerHTML = `<div class="o-card"><div class="o-top"><span class="o-net">BALL IS LIFE <b>27</b></span><span class="o-kick">TONIGHT · LIVE</span></div><div class="o-teams">${team(t0, false)}<div class="o-vs">VS</div>${team(t1, true)}</div><div class="o-arena">${home.arena.name.toUpperCase()} · ${home.arena.city.toUpperCase()}</div><div class="o-skip">PRESS ANY BUTTON TO SKIP</div></div>`;
     this.openEl.classList.add('show');
     audio.ui('wipe');
   }
@@ -245,18 +253,21 @@ export class Hud {
   }
 
   update(dt: number, match: Match, events: MatchEvent[]) {
-    this.score0.textContent = String(match.scores[0]);
-    this.score1.textContent = String(match.scores[1]);
-    this.clockEl.textContent = formatClock(match.clock);
-    this.periodEl.textContent = match.period <= 4 ? `Q${match.period}` : `OT${match.period - 4}`;
-    this.shotEl.textContent = String(Math.max(0, Math.ceil(match.shotClock)));
+    digits(this.clockEl, formatClock(match.clock));
+    // (The last ten seconds of a period run red.)
+    this.clockEl.classList.toggle('late', match.clock <= 10 && match.clock > 0 && match.phase === 'live');
+    const period = periodName(match.period);
+    if (this.periodEl.textContent !== period) this.periodEl.textContent = period;
+    digits(this.shotEl, String(Math.max(0, Math.ceil(match.shotClock))));
     this.shotEl.classList.toggle('warn', match.shotClock < 5 && match.phase === 'live');
     const live = match.phase === 'live' || match.phase === 'inbound';
-    this.poss0.classList.toggle('on', live && match.possession === 0);
-    this.poss1.classList.toggle('on', live && match.possession === 1);
-    // In the bonus: the other team has used up its fouls this period (every foul is two shots now).
-    this.bonus[0].classList.toggle('on', match.teamFouls[1] >= match.bonusAt);
-    this.bonus[1].classList.toggle('on', match.teamFouls[0] >= match.bonusAt);
+    this.teams.forEach((t, i) => {
+      if (match.scores[i] !== t.shown) this.setScore(i, match.scores[i]);
+      t.el.classList.toggle('has', live && match.possession === i);
+      // In the bonus: the other team has used up its fouls this period (every foul is two shots now).
+      t.el.classList.toggle('bonus', match.teamFouls[1 - i] >= match.bonusAt);
+      if (match.teamFouls[i] !== t.fl) t.fouls.textContent = String((t.fl = match.teamFouls[i]));
+    });
     for (const e of events) {
       const t0 = match.opts.teams[0];
       const t1 = match.opts.teams[1];
@@ -346,6 +357,36 @@ export class Hud {
       const d = match.director.lastMods;
       this.debugEl.textContent = `t=${match.t01.toFixed(2)} margin=${match.margin} target=${d.targetMargin.toFixed(1)} err=${d.error.toFixed(1)} user×${d.userShot.toFixed(2)} opp×${d.oppShot.toFixed(2)} force=${d.force.toFixed(2)}${d.forceDir} feed=${d.feedUser.toFixed(2)} ${match.phase}`;
     }
+  }
+
+  /**
+   * A team's score changes. A basket (one to four points) rolls the new number in from below, runs a
+   * light across the panel and puts "+3" where the team's name was for a moment; anything else (the
+   * start, a simulated stretch) is just written.
+   */
+  private setScore(i: number, value: number) {
+    const t = this.teams[i];
+    const by = t.shown < 0 ? 0 : value - t.shown;
+    t.shown = value;
+    const old = t.num.lastElementChild as HTMLElement;
+    if (by < 1 || by > 4 || this.el.classList.contains('replaying')) {
+      old.textContent = String(value);
+      return;
+    }
+    for (const stale of Array.from(t.num.children)) if (stale !== old) stale.remove();
+    const now = document.createElement('b');
+    now.textContent = String(value);
+    now.className = 'in';
+    old.className = 'out';
+    now.addEventListener('animationend', () => {
+      old.remove();
+      now.className = '';
+    });
+    t.num.append(now);
+    t.plus.textContent = `+${by}`;
+    t.el.classList.remove('pop', 'p1', 'p2', 'p3', 'p4');
+    void t.el.offsetWidth;
+    t.el.classList.add('pop', `p${by}`);
   }
 
   destroy() {
@@ -581,7 +622,37 @@ export class Hud {
   }
 }
 
-/** A skewed broadcast slab around a line of text. */
+/** A team's colours for a panel: its colour, its brighter one for glows, the ink that reads on it. */
+function teamStyle(t: TeamDef): string {
+  const light = isLight(t.colors.primary);
+  // (--wm: how strongly the logo shows in the colour: less on a light one, where it would go dark under the lettering.)
+  return `--c:${t.colors.primary};--c2:${t.colors.secondary};--a:${teamAccent(t)};--tt:${light ? '#05070f' : '#ffffff'};--wm:${light ? 0.36 : 0.66}`;
+}
+
+/**
+ * Writes a clock: every figure in a cell of its own width, so the numbers do not shuffle sideways
+ * as they change.
+ */
+function digits(el: HTMLElement, text: string) {
+  if (el.dataset.t === text) return;
+  el.dataset.t = text;
+  el.innerHTML = Array.from(text, (ch) => (ch >= '0' && ch <= '9' ? `<i>${ch}</i>` : `<s>${ch}</s>`)).join('');
+}
+
+/** What the score bug calls a period: 1ST to 4TH, then OT, OT2... */
+export function periodName(period: number): string {
+  return period <= 4 ? ['1ST', '2ND', '3RD', '4TH'][Math.max(1, period) - 1] : period === 5 ? 'OT' : `OT${period - 4}`;
+}
+
+/** A lower third's line ("21 PTS · 8/12 FG · ON FIRE") as cells: the figure each one opens with, and its label. */
+export function statCells(line: string): { value: string; label: string }[] {
+  return line.split(' · ').map((c) => {
+    const v = /^([\d/.+-]*\d[\d/.+-]*)\s+(.*)$/.exec(c);
+    return v ? { value: v[1], label: v[2] } : { value: '', label: c };
+  });
+}
+
+/** A broadcast plate around a line of text. */
 function slab(text: string): HTMLElement {
   const d = document.createElement('div');
   d.className = 'slab';

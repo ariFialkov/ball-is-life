@@ -37,13 +37,25 @@ series and to rosters that keep getting updated.
   - **The draw** (Playoffs) and **draft night** (MyCareer) are shows: see the modes below.
   - A red, white and blue wipe crosses the screen between menus. People who ask their system for
     less motion get no wipe, no sparks and no auto-play.
-- **In game**:
-  - a logo scorebug with team-colour slabs, a possession marker and the shot clock;
-  - lower-third chyrons with the scorer's line, scoring runs ("CAP ON A 9-0 RUN"), steals and
-    blocks;
-  - team-colour slab call-outs;
-  - full-width period, halftime and final graphics, with a team stat comparison at the half;
-  - a pre-game open: a cinematic orbit of the arena under a TONIGHT matchup card.
+- **In game**, the overlays have a look of their own, apart from the menus (`src/ui/broadcast.css`,
+  `src/match/hud.ts`): upright block lettering (Russo One) with a glow, plates with a corner cut, and
+  each team's colour with its logo let into it: bigger than the plate, so the plate's edges crop it,
+  and blended so it keeps its light and dark while the panel keeps the colour, under a fine print of dots.
+  - **The score bug**: the two teams' panels lean away from a dark clock plate between them (period,
+    game clock, shot clock in amber lamps; the game clock runs red in a period's last ten seconds and
+    the shot clock flashes under five). Each panel has the team's name, its fouls this period and its
+    score on a dark plate. The side with the ball is lit, with a light run along the foot of its panel;
+    a gold BONUS tab drops from under a team that is shooting two on every foul. The bet hangs on a
+    tab underneath.
+  - **A basket moves it**: the new score rolls up into place, a light sweeps the panel, and the team's
+    name rolls away for a moment for "+2" (a three is gold).
+  - lower thirds with the scorer's number over his team's logo and his line in cells, scoring runs
+    ("CAP ON A 9-0 RUN"), steals and blocks;
+  - calls on a plate that opens from a bar of the team's colour;
+  - period, halftime and final boards in the bug's own style, with a team stat comparison at the half
+    (the better number of each pair is the bright one);
+  - a pre-game open: a cinematic orbit of the arena under a TONIGHT matchup card;
+  - the All-Star contests wear the same lettering and plates.
 - **Instant replays**: made dunks, threes and blocks are replayed in the next dead ball, slowed
   down, with an orbiting low camera and a letterbox. The best one comes back as the
   **play of the game** before the final. Any button skips the open or a replay. Replays are drawn
@@ -349,7 +361,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 
 ### Debug / test hooks
 
-`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match and `window.__platform` the platform client.
+`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match, `window.__hud` its overlays and `window.__platform` the platform client.
 
 ### Player models
 

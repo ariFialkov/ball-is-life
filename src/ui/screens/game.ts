@@ -44,6 +44,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   app.camera.attackDir = match.attackDir(match.possession);
   app.camera.prime(match.ball.pos);
   const hud = new Hud(app.overlay, match, app.renderer.camera, app.input, { strip: opts.strip });
+  (window as any).__hud = hud;
   // The commentary team (not in sped-up automated runs).
   const booth = new Booth(match, store.data.settings.commentary && app.timeScale === 1);
   booth.intro();
