@@ -8,11 +8,15 @@ import * as THREE from 'three';
 import { coopDevices } from '../coop.ts';
 import { Booth } from '../../commentary/booth.ts';
 import { Fans } from '../../match/fans.ts';
+import { SideBets, type SideResult } from '../sidebets.ts';
+import type { TeamDef } from '../../data/teams.ts';
 
 export interface GameResult {
   scores: [number, number];
   userWon: boolean;
   match: Match;
+  /** The side bets taken during the game, as settled. */
+  sides: SideResult[];
 }
 
 export interface GameScreenOptions {
@@ -21,6 +25,8 @@ export interface GameScreenOptions {
   onFinish: (result: GameResult) => void;
   /** Every frame while the match runs (the live win shown to Ragency). */
   onTick?: (match: Match) => void;
+  /** Side bets come up during this game (Quick Game): the stake the game itself is played for sets theirs. */
+  sideBets?: { gameStake: number };
 }
 
 /** Plays a full match with HUD, pause menu and (career) moment fast-forwards. */
@@ -53,6 +59,13 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
   const fans = new Fans(match, store.data.settings.crowd && app.timeScale === 1);
   (window as any).__fans = fans;
   (window as any).__hud = hud;
+  // Side bets (not in sped-up automated runs, unless ?sidebets=accept asks: it takes every offer).
+  const sideParam = new URLSearchParams(location.search).get('sidebets');
+  const sides =
+    opts.sideBets && store.data.settings.sideBets && sideParam !== 'off' && (app.timeScale === 1 || sideParam === 'accept')
+      ? new SideBets(app.overlay, match, app.input, { gameStake: opts.sideBets.gameStake, teams: opts.matchOptions.teams as [TeamDef, TeamDef], auto: sideParam === 'accept' })
+      : null;
+  (window as any).__sides = sides;
   const touchSetting = store.data.settings.touch;
   const showTouch = touchSetting === 'on' || (touchSetting === 'auto' && app.mobile);
   app.touch.setVisible(showTouch);
@@ -100,10 +113,20 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     if (skipped || finished || match.phase === 'end') return;
     skipped = true;
     endReplay();
-    match.simToFinal();
+    // (A side bet on its way to the platform is waited for: the simulation has to know its result.)
+    const sim = () => {
+      match.simToFinal();
+      opts.onTick?.(match);
+    };
+    if (sides?.placing) {
+      match.paused = true;
+      void sides.flush().then(() => {
+        match.paused = false;
+        sim();
+      });
+    } else sim();
     startSim('FINAL');
     simTimer = 1.8;
-    opts.onTick?.(match);
   };
 
   const startSim = (text: string) => {
@@ -191,16 +214,18 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
     if (handedOff) return;
     handedOff = true;
     opts.onTick?.(match);
-    const result: GameResult = { scores: [match.scores[0], match.scores[1]], userWon: match.scores[0] > match.scores[1], match };
+    const result: GameResult = { scores: [match.scores[0], match.scores[1]], userWon: match.scores[0] > match.scores[1], match, sides: sides?.results ?? [] };
     destroy();
     // While the round settles with the platform, the final stays up (not an empty court).
     el.appendChild(h('div', { class: 'sim-overlay' }, h('div', { class: 'big' }, 'FINAL'), h('div', { class: 'scoreline' }, `${result.scores[0]} – ${result.scores[1]}`), h('div', { class: 'muted' }, 'SETTLING THE ROUND...')));
-    opts.onFinish(result);
+    // (A side bet still being settled is waited for: the results show what it paid.)
+    void (sides ? sides.flush() : Promise.resolve()).then(() => opts.onFinish(result));
   };
 
   const destroy = () => {
     app.input.coop = null;
     hud.destroy();
+    sides?.destroy();
     booth.destroy();
     fans.destroy();
     app.touch.setVisible(false);
@@ -291,6 +316,7 @@ export function gameScreen(app: App, opts: GameScreenOptions): Screen {
       opts.onTick?.(match);
       const events = match.takeEvents();
       hud.update(dt, match, events);
+      sides?.update(dt, events);
       booth.update(dt, events);
       fans.update(dt, events, booth.speaking);
       if (broadcast) {

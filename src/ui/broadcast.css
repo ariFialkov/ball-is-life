@@ -258,3 +258,56 @@
 .judge-total { font-family: var(--bcf); font-weight: 400; text-shadow: 0 0 16px rgba(255, 210, 63, 0.6), 0 3px 0 #000; }
 .contest-skip { border: 0; border-radius: 0; padding: 9px 18px 7px; background: rgba(6, 7, 13, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); font-family: var(--bcs); font-weight: 800; }
 @media (max-width: 720px) { .judge-card { font-size: 20px; } }
+
+/* ---------- Side bets: the offer, the bet being played out, its result ---------- */
+/* On the left edge, clear of the play: it slides in, and fades when it goes. */
+.sidebet { position: fixed; z-index: 7; left: calc(14px + var(--safe-left)); top: clamp(84px, 13vh, 132px); width: clamp(236px, 23vw, 300px); pointer-events: none; opacity: 0; transform: translateX(-18px); transition: opacity 0.45s ease, transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); font-family: 'Russo One', 'Barlow Condensed', 'Arial Black', sans-serif; --ink: #06070d; --bcs: 'Barlow Condensed', 'Arial Narrow', sans-serif; }
+.sidebet.show { opacity: 1; transform: none; }
+.sidebet.offer { pointer-events: auto; cursor: pointer; }
+.hud.replaying ~ .sidebet, .hud.opening ~ .sidebet { opacity: 0; pointer-events: none; }
+.sx-card { position: relative; overflow: hidden; background: linear-gradient(180deg, rgba(24, 27, 43, 0.95), rgba(6, 7, 13, 0.95)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 3px 0 0 var(--gold); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.5)); color: #fff; }
+.sx-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 14px 5px 15px; font-size: 13px; line-height: 1; letter-spacing: 0.2em; }
+.sx-head b { font-weight: 400; color: var(--gold); }
+.sx-head span { font-family: var(--bcs); font-weight: 800; font-size: 13px; letter-spacing: 0.1em; color: #dfe3f2; white-space: nowrap; }
+.offer .sx-head span { font-family: inherit; font-weight: 400; font-size: 17px; letter-spacing: 0.02em; color: #fff; text-shadow: 0 0 12px rgba(255, 210, 63, 0.7); }
+/* The two men: each on his team's colour, his points on a dark plate at the inside. */
+.sx-duel { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; margin: 0 0 0 3px; }
+.sx-duel > span { display: flex; align-items: center; padding: 0 6px; font-size: 10px; letter-spacing: 0.1em; color: var(--gold); }
+.sx-man { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 6px; min-width: 0; padding: 6px 8px 5px 10px; background: linear-gradient(100deg, color-mix(in srgb, var(--c) 74%, #000), var(--c) 70%); color: var(--tt); transition: filter 0.3s; }
+.sx-man.r { background: linear-gradient(260deg, color-mix(in srgb, var(--c) 74%, #000), var(--c) 70%); }
+.sx-man i { grid-row: 1 / 3; font-style: normal; font-size: 21px; line-height: 1; opacity: 0.85; }
+.sx-man b { font-weight: 400; font-size: 13px; line-height: 1; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sx-man em { font-family: var(--bcs); font-style: normal; font-weight: 800; font-size: 12px; line-height: 1.1; letter-spacing: 0.12em; }
+.sx-man em::after { content: ' PTS'; opacity: 0.8; }
+/* (While it is being played out, the man in front is lit.) */
+.sx-duel.up .sx-man.r, .sx-duel.down .sx-man:not(.r) { filter: brightness(0.62) saturate(0.8); }
+.sx-what { padding: 7px 14px 0 15px; font-family: var(--bcs); font-weight: 700; font-size: 12px; line-height: 1.25; letter-spacing: 0.12em; color: #dfe3f2; }
+.sx-what b { font-weight: 800; color: #fff; }
+.sx-on .sx-what { padding-bottom: 9px; color: var(--muted); }
+.sx-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 26px 11px 15px; }
+.sx-price { font-size: 14px; line-height: 1; white-space: nowrap; }
+.sx-price i { font-family: var(--bcs); font-style: normal; font-weight: 700; font-size: 11px; letter-spacing: 0.14em; color: var(--muted); margin: 0 2px; }
+.sx-price b { font-weight: 400; color: var(--gold); text-shadow: 0 0 12px rgba(255, 190, 40, 0.6); }
+.sx-take { display: flex; align-items: center; gap: 6px; font-family: var(--bcs); font-weight: 800; font-size: 13px; letter-spacing: 0.12em; white-space: nowrap; animation: sxAsk 1.1s ease-in-out infinite alternate; }
+.sx-take kbd { min-width: 22px; padding: 4px 6px 2px; background: #fff; color: var(--ink); font: 400 13px/1 'Russo One', sans-serif; text-align: center; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%); }
+@keyframes sxAsk { from { opacity: 0.7; } to { opacity: 1; } }
+/* The time left to take it, running out along the foot. */
+.sx-timer { position: absolute; left: 3px; right: 0; bottom: 0; height: 3px; background: var(--gold); transform-origin: 0 50%; }
+/* The result. */
+.sx-out { padding: 7px 14px 11px 15px; font-size: 19px; line-height: 1; letter-spacing: 0.04em; color: var(--muted); }
+.sx-won { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 3px 0 0 var(--lime); animation: sxWon 0.7s ease-out; }
+.sx-won .sx-out { color: #fff; }
+.sx-won .sx-out b { font-weight: 400; color: var(--lime); text-shadow: 0 0 14px rgba(61, 255, 143, 0.7); }
+.sx-lost { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 3px 0 0 var(--danger); }
+@keyframes sxWon { from { filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.5)) brightness(1.9); } }
+/* Touch: the bottom corners are the controls, so it stays up top; smaller on a phone. */
+@media (max-width: 760px), (max-height: 460px) {
+  .sidebet { top: calc(var(--safe-top) + 58px); left: calc(8px + var(--safe-left)); width: 216px; }
+  .sx-head { padding: 6px 10px 4px 12px; font-size: 11px; }
+  .sx-man { padding: 5px 6px 4px 8px; } .sx-man i { font-size: 17px; } .sx-man b { font-size: 11px; } .sx-man em { font-size: 11px; }
+  .sx-what { padding: 5px 10px 0 12px; font-size: 11px; } .sx-on .sx-what { padding-bottom: 7px; }
+  .sx-foot { padding: 5px 20px 9px 12px; } .sx-price { font-size: 12px; } .sx-out { padding: 5px 10px 9px 12px; font-size: 16px; }
+}
+/* (A phone held upright: under the calls, above the stick.) */
+@media (max-aspect-ratio: 1/1) and (max-width: 760px) { .sidebet { top: 36vh; } }
+@media (prefers-reduced-motion: reduce) { .sidebet { transition: opacity 0.3s; transform: none; } .sx-take, .sx-won { animation: none; } }

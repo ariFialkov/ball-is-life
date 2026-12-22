@@ -12,7 +12,7 @@ import { coopAvailable, coopDevices, devicesLabel } from '../coop.ts';
 import { platform, type Round } from '../../platform/rollerz.ts';
 import { formatOdds, matchupChance } from '../../platform/lines.ts';
 import { scriptForResult } from '../../core/script.ts';
-import { liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
+import { sideLines, liveWin, placeRound, roundStrip, settleRound } from '../roundflow.ts';
 
 type Step = 'pick' | 'bet';
 
@@ -156,7 +156,8 @@ export function quickGameScreen(app: App): Screen {
   };
   start.onclick = async () => {
     const [m, o] = [mine, opp];
-    const round = await placeRound(start, { mode: 'quick', label: `Quick Game · ${m.abbr} vs ${o.abbr}`, stake: stake.stake, line: line(), context: { mine: m.id, opp: o.id } });
+    // (Settled with the platform at tip-off, so that side bets can be taken during the game: see platform/rollerz.ts.)
+    const round = await placeRound(start, { mode: 'quick', label: `Quick Game · ${m.abbr} vs ${o.abbr}`, stake: stake.stake, line: line(), context: { mine: m.id, opp: o.id }, early: true });
     if (round) launchQuickGame(app, round, m, o, store.data.settings.coop && coopAvailable(app));
   };
   const hint = h('div', { class: 'mu-hint' });
@@ -206,6 +207,7 @@ export function launchQuickGame(app: App, round: Round, mine: TeamDef, opp: Team
       matchOptions: { teams: [mine, opp], script: scriptForResult(round.hit, Math.abs(mine.ovr - opp.ovr), round.id), quarterLength: store.data.settings.quarterLength, homeIndex: 1, seed: `quick:${round.id}`, coop },
       strip: `${coop ? '2 PLAYERS · ' : ''}QUICK GAME · ${roundStrip(round)}`,
       onTick: liveWin(round),
+      sideBets: { gameStake: round.stake },
       onFinish: async (r) => {
         // Settle on the on-court result (the director plays the platform's result out).
         const settled = await settleRound(round, r.userWon, r.scores[0]);
@@ -216,6 +218,7 @@ export function launchQuickGame(app: App, round: Round, mine: TeamDef, opp: Team
             scores: r.scores,
             match: r.match,
             round: settled,
+            lines: sideLines(r.sides),
             actions: [
               { label: 'RUN IT BACK', primary: true, onClick: () => app.show(quickGameScreen(app)) },
               { label: 'MAIN MENU', onClick: () => app.show(menuScreen(app)) },

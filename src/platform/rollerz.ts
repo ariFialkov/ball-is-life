@@ -7,9 +7,18 @@
  * page can change an outcome or an amount: the page only picks the stake (one of the session's play
  * amounts) and the line (a preset and option), and shows what the platform answered.
  *
+ * Side bets (Quick Game). The platform keeps one round open at a time, and refuses a new play until
+ * it is collected. So that side bets can be taken during a game, each as a round of its own, a
+ * Quick Game's bet is settled with the platform at tip-off (`early`): played, reported to Ragency
+ * and collected before the game is shown. The game still plays the result out; its winnings are
+ * held back from the balance this client shows until the final (`held`). A side bet is then played
+ * when it is taken, played out on the court, and reported and collected when its duel is decided.
+ * The rounds are separate plays: none knows of another, and none can change another.
+ *
  * Safety rules this client keeps:
  * - One round at a time. A round is written to storage the moment the platform answers the play, so
- *   a reload, a crash or a closed tab never loses it: the next launch collects it.
+ *   a reload, a crash or a closed tab never loses it: the next launch collects it (and tells the
+ *   player how a game that was settled at tip-off came out).
  * - A play is never sent again blindly. When the platform cannot confirm a play (RECOVER_REQUIRED,
  *   CLIENT_TIMEOUT), the player is asked to reload, and the platform resumes the round on open.
  *   Collect is safe to retry and is retried.
@@ -53,6 +62,10 @@ export interface Round {
   prize: number;
   /** What this round pays: prize on a hit, 0 otherwise. */
   win: number;
+  /** Settled with the platform at tip-off: what it pays is held back until the game has shown it. */
+  early?: boolean;
+  /** A side bet. */
+  side?: boolean;
 }
 
 export interface Settled {
@@ -84,14 +97,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const codeOf = (e: unknown): string | undefined => (e && typeof e === 'object' && 'code' in e && typeof (e as { code: unknown }).code === 'string' ? (e as { code: string }).code : undefined);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-class Platform {
+export class Platform {
   state: PlatformState = 'idle';
   /** What the player is told while the state is error / ended / reload. */
   notice = '';
   /** Where 'ended' sends the player. */
   lobby: { url: string; target: '_self' | '_parent' } | null = null;
   session: GameSession | null = null;
-  balance = 0;
+  /** The player's balance on the platform. */
+  private wallet = 0;
+  /** Winnings of a game settled at tip-off that the game has not shown yet. */
+  private held = 0;
   /** Messages for the player about rounds settled after a reload. */
   readonly recovered: string[] = [];
   private devPanel: DevPanelHandle | null = null;
@@ -125,6 +141,11 @@ class Platform {
     return this.state === 'ready';
   }
 
+  /** The balance the game shows: the platform's, less winnings of a game still being played out. */
+  get balance(): number {
+    return Math.max(0, this.wallet - this.held);
+  }
+
   get demo() {
     return this.session?.mode !== 'real';
   }
@@ -135,7 +156,7 @@ class Platform {
 
   /** Whether a round is being played or settled right now. */
   get inRound() {
-    return this.busy || !!store.data.pendingRound;
+    return this.busy || !!store.data.pendingRound || !!store.data.heldRound;
   }
 
   // -------------------------------------------------------------------------
@@ -177,7 +198,7 @@ class Platform {
       }
       const session = await sdk.openGame();
       this.session = session;
-      this.balance = session.balance;
+      this.wallet = session.balance;
       if (import.meta.env.DEV) this.ragency()?.setLogging(true);
       await this.setupDevPanel();
       this.setState('ready');
@@ -261,7 +282,7 @@ class Platform {
     }
     const sdkBalance = (e as { balance?: unknown }).balance;
     if (typeof sdkBalance === 'number') {
-      this.balance = sdkBalance;
+      this.wallet = sdkBalance;
       this.emit();
     }
     if (code === 'PLAY_IN_PROGRESS') return new PlatformError('Your last play is still going through. Try again in a moment.', code, true);
@@ -332,9 +353,28 @@ class Platform {
    * Plays one Pick One round: debits the stake and returns the decided result. The round is in
    * storage before this returns, so it is settled even if the page goes away.
    */
-  async play(opts: { mode: ModeId; label: string; stake: number; line: Line; context?: Record<string, unknown> }): Promise<Round> {
+  async play(opts: { mode: ModeId; label: string; stake: number; line: Line; context?: Record<string, unknown>; early?: boolean }): Promise<Round> {
     if (!this.ready) throw new PlatformError(this.notice || 'Not connected to the game platform.', undefined, this.state === 'error');
     if (this.inRound) throw new PlatformError('Finish the game in progress first.', undefined, false);
+    return this.place(opts, opts.early ? 'early' : 'game');
+  }
+
+  /** Whether a side bet can be taken now: connected, nothing else in flight or open, and within the balance shown. */
+  canSide(stake: number, line: Line | null): boolean {
+    return this.ready && !this.busy && !store.data.pendingRound && !!line && this.stakes(line).includes(stake) && stake <= this.balance;
+  }
+
+  /**
+   * Takes a side bet: a Pick One round of its own, played now. It stays open while the court plays
+   * it out, and is settled with `settle` like any round.
+   */
+  async playSide(opts: { label: string; stake: number; line: Line; context?: Record<string, unknown> }): Promise<Round> {
+    if (!this.ready) throw new PlatformError(this.notice || 'Not connected to the game platform.', undefined, false);
+    if (this.busy || store.data.pendingRound) throw new PlatformError('Your last side bet is still being settled.', undefined, true);
+    return this.place({ ...opts, mode: 'quick', context: { ...opts.context, side: true } }, 'side');
+  }
+
+  private async place(opts: { mode: ModeId; label: string; stake: number; line: Line; context?: Record<string, unknown> }, kind: 'game' | 'early' | 'side'): Promise<Round> {
     const { stake, line } = opts;
     if (!this.stakes(line).includes(stake)) throw new PlatformError('That stake is not available.', undefined, true);
     if (stake > this.balance) throw new PlatformError('Not enough balance for that stake.', undefined, true);
@@ -348,7 +388,7 @@ class Platform {
           throw this.classify(e, 'preset');
         }
       }
-      this.ragency()?.updateWin({ winAmount: 0 });
+      if (kind !== 'side') this.ragency()?.updateWin({ winAmount: 0 });
       this.lastLive = '';
       let result;
       try {
@@ -373,9 +413,9 @@ class Platform {
         context: opts.context,
       };
       store.data.pendingRound = record;
-      store.data.lastStake = stake;
+      if (kind !== 'side') store.data.lastStake = stake;
       store.save();
-      this.balance = result.balance;
+      this.wallet = result.balance;
       this.emit();
       if (!valid) {
         // The platform answered something this game cannot play out: settle it straight away.
@@ -383,7 +423,25 @@ class Platform {
         throw new PlatformError('The platform sent a round this game cannot show. It has been settled; check your balance.', 'BAD_ROUND', false);
       }
       const prize = d.hit ? result.totalWinAmount : prizeFor(record.stake, d.odds);
-      return { id: record.roundId, mode: opts.mode, stake: record.stake, line, odds: d.odds, hit: d.hit, prize, win: result.totalWinAmount };
+      const round: Round = { id: record.roundId, mode: opts.mode, stake: record.stake, line, odds: d.odds, hit: d.hit, prize, win: result.totalWinAmount, early: kind === 'early', side: kind === 'side' };
+      if (kind === 'early') {
+        // Settled now, shown later: Ragency is told what the game is about to play out, the round
+        // is collected, and what it pays stays out of the balance shown until the final.
+        const report = this.ragency()?.reportResult({ roundId: round.id, winAmount: d.hit ? prizeFor(record.stake, d.odds) : 0, multiplier: d.hit ? d.odds : 0 });
+        record.checked = report ? report.ok : undefined;
+        if (report && !report.ok) console.warn('[ragency] the result to be shown does not match the platform', report);
+        this.held = result.totalWinAmount;
+        try {
+          this.held = await this.collect(record);
+        } catch (e) {
+          this.held = 0;
+          throw e;
+        }
+        store.data.heldRound = record;
+        store.save();
+        this.emit();
+      }
+      return round;
     } finally {
       this.busy = false;
     }
@@ -394,6 +452,8 @@ class Platform {
    * now (the prize while the player's side is ahead, nothing otherwise), and the score margin.
    */
   live(round: Round, winning: boolean, score: number) {
+    // (A round settled at tip-off is closed on the platform: there is nothing to report as it is shown.)
+    if (round.early) return;
     const winAmount = winning ? round.prize : 0;
     const key = `${round.id}:${winAmount}:${score}`;
     if (key === this.lastLive) return;
@@ -406,6 +466,21 @@ class Platform {
    * when the player's side won), then collects, retrying when the answer is lost.
    */
   async settle(round: Round, shown: { won: boolean; score: number }): Promise<Settled> {
+    const shownNow = store.data.heldRound;
+    if (round.early && shownNow && shownNow.roundId === round.id) {
+      // Settled at tip-off: the game has now shown it, and its winnings join the balance.
+      const paid = shownNow.paid ?? 0;
+      this.held = 0;
+      store.data.heldRound = null;
+      store.save();
+      this.emit();
+      try {
+        this.sdk().log.score({ score: shown.score, playAmount: shownNow.stake, winAmount: paid, roundId: shownNow.roundId, roundIndex: ++this.roundIndex });
+      } catch {
+        /* telemetry only */
+      }
+      return { paid, balance: this.balance, checked: shownNow.checked ?? null };
+    }
     const record = store.data.pendingRound;
     if (!record || record.roundId !== round.id) throw new PlatformError('This round is already settled.', undefined, false);
     const winAmount = shown.won ? round.prize : 0;
@@ -432,7 +507,7 @@ class Platform {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const res = await this.sdk().collect<PickOneRound>(record.roundId);
-        this.balance = res.balance;
+        this.wallet = res.balance;
         const paid = res.result?.totalWinAmount ?? record.win;
         this.finish(record, paid);
         return paid;
@@ -471,6 +546,16 @@ class Platform {
    * (`resume`); the game's own record says what it was on, so its mode can apply it.
    */
   private async recoverPending(session: GameSession) {
+    // A game settled at tip-off that was never played to its end: it is over, and the player is told how it came out.
+    const unshown = store.data.heldRound;
+    if (unshown) {
+      store.data.heldRound = null;
+      store.save();
+      const paid = unshown.paid ?? 0;
+      this.recoveryHandlers.get(unshown.mode)?.(unshown, paid);
+      this.recovered.push(paid > 0 ? `${unshown.label}: your unfinished game was a win. ${this.format(paid)} was paid.` : `${unshown.label}: your unfinished game was a loss.`);
+      this.emit();
+    }
     const stored = store.data.pendingRound;
     const resumeId = session.resume?.roundId;
     if (!stored && !resumeId) return;
@@ -492,8 +577,10 @@ class Platform {
     try {
       // Ragency watches rounds played on this page only: a round from an earlier page is not reported here.
       const paid = await this.collect(record);
-      this.recoveryHandlers.get(record.mode)?.(record, paid);
-      this.recovered.push(paid > 0 ? `${record.label}: your unfinished game was settled as a win. ${this.format(paid)} paid.` : `${record.label}: your unfinished game was settled as a loss.`);
+      const side = record.context?.side === true;
+      if (!side) this.recoveryHandlers.get(record.mode)?.(record, paid);
+      const what = side ? 'your open side bet' : 'your unfinished game';
+      this.recovered.push(paid > 0 ? `${record.label}: ${what} was settled as a win. ${this.format(paid)} paid.` : `${record.label}: ${what} was settled as a loss.`);
       this.emit();
     } catch {
       /* collect() has set the state the player sees */

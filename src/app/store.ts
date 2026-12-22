@@ -50,6 +50,8 @@ export interface Settings {
   crowd: boolean;
   /** The radio in the menus. */
   music: boolean;
+  /** Side bets offered during a Quick Game. */
+  sideBets: boolean;
 }
 
 export interface CareerGameLog {
@@ -119,6 +121,8 @@ export interface SaveData {
   rounds: RoundRecord[];
   /** A round the platform has answered but the game has not collected yet. */
   pendingRound: RoundRecord | null;
+  /** A game settled with the platform at tip-off whose result the game has not shown yet (see platform/rollerz.ts). */
+  heldRound: RoundRecord | null;
   /** The stake last chosen (minor units), offered again next time when the session allows it. */
   lastStake: number | null;
   favTeam: string;
@@ -135,11 +139,12 @@ const VERSION = 2;
 function defaults(): SaveData {
   return {
     version: VERSION,
-    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true, crowd: true, music: true },
+    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true, crowd: true, music: true, sideBets: true },
     career: null,
     playoffs: null,
     rounds: [],
     pendingRound: null,
+    heldRound: null,
     lastStake: null,
     favTeam: 'cap',
     playerName: '',

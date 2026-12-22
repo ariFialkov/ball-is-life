@@ -3,6 +3,7 @@ import type { ModeId } from '../app/store.ts';
 import type { Line } from '../platform/lines.ts';
 import type { Match } from '../match/match.ts';
 import type { ResultRound } from './screens/results.ts';
+import type { SideResult } from './sidebets.ts';
 import { notify } from './common.ts';
 import { audio } from '../engine/audio.ts';
 
@@ -10,7 +11,7 @@ import { audio } from '../engine/audio.ts';
  * Places a round from a button: the button shows the wait, a refusal is shown to the player.
  * Resolves to the round, or null when the platform refused it.
  */
-export async function placeRound(btn: HTMLElement, req: { mode: ModeId; label: string; stake: number; line: Line | null; context?: Record<string, unknown> }): Promise<Round | null> {
+export async function placeRound(btn: HTMLElement, req: { mode: ModeId; label: string; stake: number; line: Line | null; context?: Record<string, unknown>; early?: boolean }): Promise<Round | null> {
   const b = btn as HTMLButtonElement;
   if (b.disabled) return null;
   if (!req.line) {
@@ -50,6 +51,16 @@ export async function settleRound(round: Round, won: boolean, score: number): Pr
     notify(e instanceof PlatformError ? e.message : 'The round could not be settled yet. It settles when you reload.');
     return { id: round.id, stake: round.stake, odds: round.odds, paid: null };
   }
+}
+
+/** The side bets of a game, a line each for the results screen. */
+export function sideLines(sides: SideResult[]): string[] {
+  if (!sides.length) return [];
+  const net = sides.reduce((n, s) => n + (s.paid ?? 0) - s.stake, 0);
+  return [
+    ...sides.map((s) => `SIDE BET · ${s.label} · ${platform.format(s.stake)} @ ${s.odds.toFixed(2)}× · ${s.paid == null ? 'SETTLES ON RELOAD' : s.paid > 0 ? `WON ${platform.format(s.paid)}` : 'LOST'}`),
+    `SIDE BETS ${net >= 0 ? '+' : '−'}${platform.format(Math.abs(net))} OVERALL`,
+  ];
 }
 
 /** The strip line in the game: what the round is on. */

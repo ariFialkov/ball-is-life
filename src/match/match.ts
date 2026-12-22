@@ -14,6 +14,7 @@ import type { Input, InputState } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
 import { ballSound, Countdown, Feet } from './courtSounds.ts';
 import { Director } from './director.ts';
+import { duelCritical, duelMayScore, duelShot, duelSwing, duelUse, duelWarm, type DuelSide } from './duel.ts';
 import { cancelHang, dunkBallPos, evalDunk, newDunkFrame, planDunk, type DunkContext, type DunkFrame, type DunkPlan } from './dunk.ts';
 
 export interface Stats {
@@ -295,8 +296,26 @@ interface ScreenState {
   side?: 1 | -1;
 }
 
+/**
+ * A side bet's duel (see duel.ts): one of the player's men against one of theirs, on points, decided
+ * when the quarter it was taken in ends.
+ */
+export interface Duel {
+  a: Athlete;
+  b: Athlete;
+  /** The period it is decided at the end of. */
+  period: number;
+  /**
+   * Who the platform's result needs on top: 'a' (A strictly ahead: the bet hits) or 'b' (A level or
+   * behind); null while the bet is being placed.
+   */
+  need: DuelSide | null;
+  /** How it stood when it was decided. */
+  result: { a: number; b: number; won: boolean } | null;
+}
+
 export interface MatchEvent {
-  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft' | 'call' | 'streak';
+  type: 'score' | 'miss' | 'block' | 'steal' | 'turnover' | 'rebound' | 'shotclock' | 'oob' | 'period' | 'end' | 'green' | 'dunk' | 'assist' | 'tip' | 'sub' | 'foul' | 'ft' | 'call' | 'streak' | 'duel';
   /** 'streak': a player going on fire ('hot'), ice cold ('cold'), or back to normal (null) from `was`. */
   streak?: StreakState;
   was?: StreakState;
@@ -783,6 +802,12 @@ export class Match {
    * nothing of the other team's does, and the other team can't steal, block or rebound from it.
    */
   takeover: 0 | 1 | null = null;
+  /** The side bet being played out, if any (see duel.ts). */
+  duel: Duel | null = null;
+  /** The duel's forcing has the bots playing the player's team (until his man is in front), and what drove it before. */
+  private duelDrive: { was: Match['autopilot'] } | null = null;
+  /** The team a duel's forcing has locked out this moment (it can't steal, block or rebound). */
+  private duelLock: 0 | 1 | null = null;
   /** How often the bots chose what (tuning and tests). */
   readonly aiTally: Record<string, number> = {};
   /** Each team's shots this game by zone: what is working for it, and what is being taken away (brain.ts). */
@@ -1474,6 +1499,7 @@ export class Match {
 
   private endPeriod() {
     this.soundHorn();
+    this.closeDuel();
     this.inbound = null;
     this.ft = null;
     this.clockHeld = true;
@@ -1620,6 +1646,7 @@ export class Match {
 
   /** Simulate the rest of the game, overtime included, to its final score (career benches, or the player skips ahead). */
   simToFinal() {
+    this.simDuel();
     this.subUserOut();
     this.ball.shot = null;
     this.ball.pass = null;
@@ -1741,6 +1768,7 @@ export class Match {
       this.elapsed = this.gameTime;
       this.shotClock -= dt;
       this.checkTakeover();
+      this.checkDuel();
       // Streaks wear off with play unless fed (see streak.ts).
       for (const a of this.athletes) if (a.streak.state) this.streakNews(a, streakTick(a.streak, dt, a.onCourt));
       if (this.shotClock <= 0 && this.holder && !this.ball.shot) {
@@ -2394,6 +2422,11 @@ export class Match {
         return;
       }
     }
+    // (A man whose basket a side bet's duel could not let count pulls out of his drive and moves it on.)
+    // (Nor does a teammate of the man a duel is being forced for: the ball is his.)
+    const hotMan = this.duelHot();
+    const forHim = !!hotMan && hotMan !== a && hotMan.team === a.team;
+    if (a.driving && this.shotClock > 5 && (this.duelUse(a) === 0 || forHim)) a.driving = false;
     if (a.driving) {
       a.target.set(basket.x - this.attackDir(a.team) * 0.6, 0, basket.z + (a.pos.z > 0 ? 0.5 : -0.5));
       a.sprint = true;
@@ -2480,7 +2513,8 @@ export class Match {
     const shotClockPressure = this.shotClock < 4.5;
     // 1. Easy finish.
     const easy = finishRange({ toward: d > 0.01 ? (a.vel.x * (basket.x - a.pos.x) + a.vel.z * (basket.z - a.pos.z)) / d : 0, height: a.def.height, dunk: r.dunk });
-    if (d < Math.max(2.4, easy.layup * 0.9) && (openness > 0.9 || shotClockPressure || needScore)) {
+    const noShot = this.duelUse(a) === 0 || forHim;
+    if (d < Math.max(2.4, easy.layup * 0.9) && (openness > 0.9 || shotClockPressure || needScore) && (!noShot || shotClockPressure)) {
       const dunk = d < Math.max(2.2, easy.dunk) && r.dunk >= 70 && this.rng.chance(0.6);
       this.startAction(a, dunk ? 'dunk' : 'layup');
       return;
@@ -2498,6 +2532,36 @@ export class Match {
       return;
     }
     const timeHeld = this.time - a.lastCatch;
+    // A side bet's duel being forced (see duel.ts): the man who has points to find gets the ball and
+    // takes his shot at once (from three when it is three or more and he is out there), and the
+    // other team's bots get theirs up quickly so the ball comes back.
+    if (hotMan && timeHeld > 0.4) {
+      if (a === hotMan) {
+        const want3 = duelSwing(this.duelLead, this.duel!.need!) >= 3;
+        if (want3 && three) this.startAction(a, 'shoot');
+        else if (!want3 && d < 6.5) this.startAction(a, 'shoot');
+        else if (timeHeld > 1.6 && d < 8.5) this.startAction(a, 'shoot');
+        else a.driving = true;
+        return;
+      }
+      if (hotMan.team === a.team) {
+        // Get it to him (once he is up the floor, and not through a defender's hands: they can't take it anyway).
+        const dm = hdist(a.pos, hotMan.pos);
+        const up = this.attackDir(a.team) * hotMan.pos.x > 0.4 && Math.abs(hotMan.pos.x) < HALF_L - 0.3 && Math.abs(hotMan.pos.z) < HALF_W - 0.3;
+        if (up && dm > 1 && dm < 20 && a.action.type === 'none') {
+          this.startPass(a, hotMan);
+          return;
+        }
+        // He is not there yet: hold it for him (the shot clock aside).
+        if (!shotClockPressure) {
+          this.spotWorld(a.team, a.slot, a.target);
+          return;
+        }
+      } else if (timeHeld > 1.2) {
+        this.startAction(a, 'shoot');
+        return;
+      }
+    }
     // The endgame takeover: no clock-killing. The side that must win attacks at once (from three
     // when it needs three or more, else going to the rim or a jumper in range); the other side
     // gets its shot up quickly.
@@ -2578,6 +2642,10 @@ export class Match {
     if (!screenOn && this.shotClock > 8 && timeHeld > 0.6 && d > 5.5 && (openness < 1.7 || this.shotClock > 18)) options.push({ what: 'screen', value: 0.9 + (r.handle - 75) / 120 });
     // Or keep it moving and look again (less and less as the clock runs down).
     options.push({ what: 'probe', value: this.shotClock > 14 ? 0.84 : this.shotClock > 8 ? 0.7 : 0.4 });
+    // A side bet's duel: its man with points to find takes more of the shots, the one whose basket
+    // could not count none (he moves it on).
+    const use = this.duelUse(a);
+    if (use !== 1) for (const o of options) if (o.what === 'shoot' || o.what === 'post' || o.what === 'drive' || o.what === 'fake') o.value *= use;
     const pick = choose(options, () => this.rng.next());
     if (pick) {
       const key = pick.what === 'shoot' ? `shoot:${three ? 'three' : 'two'}` : pick.what;
@@ -2653,6 +2721,8 @@ export class Match {
     v *= m.streak.state === 'hot' ? 1.25 : m.streak.state === 'cold' ? 0.8 : 1;
     v *= clamp(1 + (r.ovr - a.def.ratings.ovr) / 60, 0.85, 1.2);
     if (m.isUser && mods) v += (mods.feedUser - 0.5) * 1.6;
+    // A side bet's duel: its man with points to find is looked for, the one whose basket could not count is not.
+    v *= this.duelUse(m);
     // A defender in the passing lane.
     for (const o of this.opponents(a)) {
       const t = ((o.pos.x - a.pos.x) * (m.pos.x - a.pos.x) + (o.pos.z - a.pos.z) * (m.pos.z - a.pos.z)) / (d * d);
@@ -3074,6 +3144,8 @@ export class Match {
       allow = clamp(0.3 + 0.75 * mult, 0, 1);
       if (this.forcedAgainst(a.team, mods)) allow = 0;
     }
+    // (A dunk that gets off goes down, so one the duel could not let count becomes a layup, which can miss.)
+    if (this.duelVeto(a, 2)) allow = 0;
     this.lastMeeting = best ? { wall: best.wall, poster: best.poster } : null;
     if (!this.rng.chance(allow)) return { who: best?.who ?? null, layup: true };
     if (!best) return { who: null, layup: false };
@@ -3097,7 +3169,7 @@ export class Match {
 
   /** Under the endgame takeover, the team that is not to win (it can't steal, block or rebound). */
   private lockedOut(team: 0 | 1): boolean {
-    return this.takeover !== null && team !== this.takeover;
+    return (this.takeover !== null && team !== this.takeover) || this.duelLock === team;
   }
 
   /**
@@ -3126,6 +3198,144 @@ export class Match {
       u.pickHold = null;
     }
     this.events.push({ type: 'tip', team: 0, text: 'AUTOPILOT' });
+  }
+
+  // ---------------------------------------------------------------------------
+  // The side bet's duel (the rules are in duel.ts)
+
+  /** A side bet is offered on these two: from now until it is decided nothing counts between them until `setDuelNeed`. */
+  openDuel(a: Athlete, b: Athlete) {
+    this.duel = { a, b, period: this.period, need: null, result: null };
+  }
+
+  /** The platform has answered: the bet hits (A must end the quarter ahead) or not (level or behind). */
+  setDuelNeed(hit: boolean) {
+    if (this.duel && !this.duel.result) this.duel.need = hit ? 'a' : 'b';
+  }
+
+  /** The bet was not placed after all. */
+  cancelDuel() {
+    this.endDuelDrive();
+    this.duel = null;
+    this.duelLock = null;
+  }
+
+  /**
+   * Whether a side bet may be offered now: not once the game's own endgame takeover is on, and not
+   * while the team that has to win the game is well behind (the takeover could then come while the
+   * duel is still open, and the two would be pulling on the same baskets).
+   */
+  get sideBetOk(): boolean {
+    if (this.takeover !== null || this.period > 3) return false;
+    const sc = this.opts.script;
+    if (!sc) return true;
+    return (sc.userWins ? this.margin : -this.margin) > -6;
+  }
+
+  /** A's points less B's. */
+  get duelLead(): number {
+    const d = this.duel;
+    return d ? d.a.stats.pts - d.b.stats.pts : 0;
+  }
+
+  private duelSide(x: Athlete): DuelSide | null {
+    const d = this.duel;
+    return !d || d.result ? null : x === d.a ? 'a' : x === d.b ? 'b' : null;
+  }
+
+  /** This basket of his must not count (see duelMayScore). */
+  private duelVeto(x: Athlete, pts: number): boolean {
+    const who = this.duelSide(x);
+    return !!who && !duelMayScore(who, pts, this.duelLead, this.duel!.need, this.clock);
+  }
+
+  /** The man the duel needs points from, once it is being forced: he gets the ball, and his shot goes in. */
+  private duelHot(): Athlete | null {
+    const d = this.duel;
+    if (!d || d.result || !d.need || !duelCritical(this.duelLead, d.need, this.clock)) return null;
+    return d.need === 'a' ? d.a : d.b;
+  }
+
+  /** He is the man with points to find and the forcing is near: what he takes goes in (only a block stops it). */
+  private duelWarmFor(x: Athlete): boolean {
+    const d = this.duel;
+    const who = this.duelSide(x);
+    return !!d && !!who && who === d.need && duelWarm(this.duelLead, d.need, this.clock);
+  }
+
+  /** How much of the offence a duel player is when bots run it (1 for anybody else). */
+  private duelUse(x: Athlete): number {
+    const who = this.duelSide(x);
+    return who ? duelUse(who, this.duelLead, this.duel!.need, this.clock) : 1;
+  }
+
+  /** How the duel leans on his shot (1 for anybody else). */
+  private duelShot(x: Athlete, pts: number): number {
+    const who = this.duelSide(x);
+    return who ? duelShot(who, pts, this.duelLead, this.duel!.need) : 1;
+  }
+
+  /**
+   * Every live tick: when the duel has to be forced, who is locked out, and (when it is the
+   * player's own man who has points to find and time is nearly up) the bots take the player's team
+   * until he is in front. They run their normal play; control comes straight back.
+   */
+  private checkDuel() {
+    this.duelLock = null;
+    const d = this.duel;
+    if (!d || d.result || !d.need) {
+      this.endDuelDrive();
+      return;
+    }
+    const hot = this.duelHot();
+    if (d.need === 'a') {
+      if (hot && !this.duelDrive && this.opts.userControlled && this.autopilot !== 'ai' && this.takeover === null) {
+        this.duelDrive = { was: this.autopilot };
+        this.autopilot = 'ai';
+        for (const u of this.users) {
+          u.passIcons = null;
+          u.passHold = null;
+          u.pickHold = null;
+        }
+        this.events.push({ type: 'tip', team: 0, text: `AUTOPILOT · GET IT TO ${d.a.def.last.toUpperCase()}` });
+      }
+      if (this.duelDrive && duelSwing(this.duelLead, 'a') === 0) this.endDuelDrive();
+    }
+    // While a man has to score, the other team can't take the ball away from his, and the rebounds are his team's.
+    if (hot) this.duelLock = hot.team === 0 ? 1 : 0;
+  }
+
+  private endDuelDrive() {
+    if (!this.duelDrive) return;
+    // (The game's own endgame takeover may have come on meanwhile: that one keeps the bots.)
+    if (this.takeover === null) this.autopilot = this.duelDrive.was;
+    this.duelDrive = null;
+  }
+
+  /** The quarter is over: the duel is decided on what the two of them have. */
+  private closeDuel() {
+    const d = this.duel;
+    if (!d || d.result || d.period > this.period) return;
+    this.endDuelDrive();
+    this.duelLock = null;
+    d.result = { a: d.a.stats.pts, b: d.b.stats.pts, won: d.a.stats.pts > d.b.stats.pts };
+    this.events.push({ type: 'duel', team: 0, text: '' });
+  }
+
+  /** The rest of the game is being simulated with a duel open: its quarter is simulated to the platform's result first. */
+  private simDuel() {
+    const d = this.duel;
+    if (!d || d.result) return;
+    if (d.need) {
+      const who = d.need === 'a' ? d.a : d.b;
+      while (duelSwing(this.duelLead, d.need) > 0) {
+        who.stats.pts += 2;
+        who.stats.fgm++;
+        who.stats.fga++;
+        this.scores[who.team] += 2;
+      }
+    }
+    this.closeDuel();
   }
 
   /** How a player's streak moves his shooting ratings: up on fire, down ice cold. */
@@ -3494,6 +3704,8 @@ export class Match {
       p *= a.team === 0 ? mods.userShot : mods.oppShot;
       if (a.isUser) p *= mods.userPlayerShot;
     }
+    // A side bet's duel leans on its two men's shots.
+    p *= this.duelShot(a, three ? 3 : 2);
     // Deep shots stay rare whatever the director wants (it has other ways to steer the game).
     const deep = type === 'shoot' ? deepFactor(dist) : 1;
     if (deep < 1) p = Math.min(p, 0.6 * deep);
@@ -3524,7 +3736,10 @@ export class Match {
     const rating = (this.isThree(a.team, a.pos) ? r.three : dist < 4.5 ? r.inside : r.mid) * this.streakK(a);
     const act = a.action;
     const separation = 1 - 0.5 * (act.fade ?? 0) - 0.2 * Math.abs(act.offBalance ?? 0) - 0.15 * (act.turn ?? 0) - 0.45 * (act.floater ?? 0);
-    const director = mods ? (a.team === 0 ? mods.userShot : mods.oppShot) * (a.isUser ? mods.userPlayerShot : 1) : 1;
+    const three = this.isThree(a.team, a.pos);
+    // (A basket the duel could not let count has no green to hit: it is a missed shot, not a robbed one.)
+    if (this.duelVeto(a, three ? 3 : 2)) return 0;
+    const director = (mods ? (a.team === 0 ? mods.userShot : mods.oppShot) * (a.isUser ? mods.userPlayerShot : 1) : 1) * this.duelShot(a, three ? 3 : 2);
     return greenWindow({ fade: act.fade ?? 0, offBalance: act.offBalance ?? 0, turn: act.turn ?? 0, floater: act.floater ?? 0, dist, rating, contest: this.contestOn(a) * separation, director });
   }
 
@@ -3537,13 +3752,17 @@ export class Match {
     // A green release always goes in (only a block stops it).
     // (Except when the director's endgame force is on the other side: then nothing of theirs drops.)
     const against = this.forcedAgainst(a.team, mods);
-    const green = type === 'shoot' && !!a.action.greened && !against;
-    let willMake = green || this.rng.chance(p) || this.takeover === a.team;
+    // A side bet's duel: a basket of his that must not count is missed, and the man it is being
+    // forced for does not miss (see duel.ts).
+    const veto = this.duelVeto(a, three ? 3 : 2);
+    const hot = !veto && this.duelHot() === a;
+    const green = type === 'shoot' && !!a.action.greened && !against && !veto;
+    let willMake = !veto && (green || this.rng.chance(p) || this.takeover === a.team || hot || this.duelWarmFor(a));
     // Blocks: a defender in the air with his hand up can swat it (see blockChance).
     let blocked = false;
     let blocker: Athlete | null = null;
     for (const o of this.opponents(a)) {
-      if (this.lockedOut(o.team)) continue;
+      if (this.lockedOut(o.team) || hot) continue;
       let pb = this.blockChance(o, a, type);
       if (pb > 0) {
         const disruption = mods ? (o.team === 1 ? mods.oppSteal : mods.userSteal) : 1;
@@ -3693,7 +3912,7 @@ export class Match {
     this.ball.pos.set(hand.x, Math.max(1.2, hand.y), hand.z);
     // Bad pass chance.
     const disruption = mods ? (a.team === 0 ? mods.oppSteal : mods.userSteal) : 1;
-    const pBad = this.takeover === a.team ? 0 : clamp(0.025 * (80 / a.def.ratings.pass) * disruption, 0.005, 0.6);
+    const pBad = this.takeover === a.team || this.lockedOut(a.team === 0 ? 1 : 0) ? 0 : clamp(0.025 * (80 / a.def.ratings.pass) * disruption, 0.005, 0.6);
     // A lob to a man going to the rim: an alley-oop, thrown up to where he will catch it above the iron.
     const oop = style === 'lob' ? this.planOop(a, target, this.ball.pos) : null;
     let to: THREE.Vector3;
@@ -4192,7 +4411,7 @@ export class Match {
     }
     const u = this.userOf(a)!;
     const director = mods ? (a.team === 0 ? mods.userShot : mods.oppShot) * (a.isUser ? mods.userPlayerShot : 1) : 1;
-    a.action.greenW = greenWindow({ fade: 0, offBalance: 0, turn: 0, dist: 4.2, rating: this.ftRating(a), contest: 0, director });
+    a.action.greenW = this.duelVeto(a, 1) ? 0 : greenWindow({ fade: 0, offBalance: 0, turn: 0, dist: 4.2, rating: this.ftRating(a), contest: 0, director });
     u.meter = { active: true, t: 0, fade: 0, win: shotWindowOf(a.action), greenW: a.action.greenW, green: false, release: null, quality: null, endedAt: -10 };
   }
 
@@ -4227,8 +4446,9 @@ export class Match {
     const ft = this.ft;
     // (Under the director's endgame force against his team nothing goes in, a green release included.)
     const against = this.forcedAgainst(a.team, mods);
-    const green = !!a.action.greened && !against;
-    const willMake = this.takeover === a.team || (!against && (green || this.rng.chance(this.ftProbability(a, quality, mods))));
+    const veto = this.duelVeto(a, 1);
+    const green = !!a.action.greened && !against && !veto;
+    const willMake = !veto && (this.takeover === a.team || this.duelHot() === a || this.duelWarmFor(a) || (!against && (green || this.rng.chance(this.ftProbability(a, quality, mods)))));
     const side = this.attackDir(a.team);
     const basket = this.basket(a.team, this.tmp3);
     a.stats.fta++;

@@ -202,7 +202,7 @@ Every game you bet on is one Pick One round: pick a stake from the platform's pl
 
 | Mode | Each round is | A hit means |
 | --- | --- | --- |
-| **Quick Game** | One game, your team against the opponent you pick. | Your team wins. |
+| **Quick Game** | One game, your team against the opponent you pick. Side bets come up during it (see How the betting layer works). | Your team wins. |
 | **MyCareer** | One career game, staked from the locker room. Build your rookie for free (name, position, number and one of five archetypes: Sharpshooter, Slasher, Playmaker, Lockdown, Glass Cleaner), then watch draft night: the board fills pick by pick until one of the twelve teams calls your name (see below). Start on the bench and get subbed in for your "moments" (the stretches you sit are simulated, so you never watch live play from the bench; if the game goes to overtime you play all of it). Every game is graded F to A+ from your real stat line, judged for your position and how far into your career you are; good grades earn you more minutes. Grades never touch money. | Your team wins. |
 | **Playoffs** | One bracket game (QF, SF, Final) of an 8-team single-elimination run. Pick your team, then watch the draw: the eight seeds come out one at a time and take their lines in the bracket, ending on your quarter-final. Nothing is staked between games: stake each game from the bracket. | Your team wins and goes through. A loss ends the run. |
 | **All-Star** | One contest entry: pick the 3-Point Contest, the Slam Dunk Contest or the Skills Challenge, then pick the league star you take into it (every team sends its best at that contest; a stronger player is likelier to win and pays less). You face three league stars, in the real formats (a first round, then a final). The field is drawn and shown before you stake. You go first in every round; the bots go after. | You win the title. Any other place pays nothing. |
@@ -231,6 +231,17 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 5. **Ragency.** While the match runs the game reports what it shows of the payout (`ragency.updateWin`: the prize while your side leads, nothing while it trails, with your score), and once it is over it reports the shown result (`reportResult`) before collecting. Ragency checks it against the platform's result.
 6. **Settle.** `collect(roundId)` pays; it is retried when an answer is lost. Modes follow the platform's result (a playoff run ends on a losing round), and the round goes to Settings → History.
 
+**Side bets (Quick Game).** During the first three quarters a side bet comes up now and then: one of your men against one of theirs, yours to have MORE points than theirs when the quarter ends (level is not more). It is offered on a small card at the left edge with a timer; one button takes it (**B**, **R1 / RB**, or a tap on the card), and left alone it goes away, declined. Settings → Side bets turns them off.
+
+- **What is offered** follows the game (`pickPair` in `src/ui/sidebets.ts`): men who are scoring, lately, close to each other in points, and the men who guard each other. The price follows where the two stand (`duelChance` in `src/match/duel.ts`): even money when your man is level or just ahead, the 33% line when he is a basket behind, the 20% line further back; no bet when they are too far apart. The stake is the game's choice: between a fifth of the game's stake and twice it, on one of the platform's play amounts, within your balance (`sideStake`).
+- **Each one is its own Pick One round.** The platform keeps one round open at a time and refuses a play until the open round is collected (`ROUND_OPEN`). So a Quick Game's own bet is **settled with the platform at tip-off**: played, reported to Ragency and collected before the game is shown. The game still plays that result out exactly as before; its winnings are held back from the balance the game shows until the final buzzer (and a reload mid-game tells you how the game came out). A side bet is then played when you take it, played out on the court, and reported and collected when its quarter ends, paying at once. The rounds are separate plays: none knows of another and none can change another, so you can win a side bet in a game you are set to lose, and the other way round. **Known trade-off:** for the game's own bet, Ragency is told the result before the game has shown it, which is not the order the Rollerz docs describe (report once played out, then collect), and a balance shown outside the game would move at tip-off. The other modes keep the documented order.
+- **Playing it out** (`src/match/duel.ts`, pure and unit tested; wired in `src/match/match.ts`). The court lands every side bet on the platform's result, the way it does the game's:
+  - a basket that would put the result out of reach does not count: it is a missed shot (with no green to hit on the meter, so it is never a made shot taken away). Their man's never costs yours a lead he has to keep; yours may go ahead of a man who must end level only while that man's bots still have time to answer;
+  - the man with points to find is looked for by his team's bots and shoots better; the other sees less of the ball;
+  - when only just enough time is left for the points still needed, it is forced: he gets the ball, what he takes goes in, and nobody takes it off him. For their man that is his own bots. For yours, if you have not got him there yourself, the bots play your team until he is in front (**AUTOPILOT · GET IT TO …**), then hand it back;
+  - an offer is only made with time for either result and room to spare, and only in quarters one to three, so a side bet never meets the endgame that lands the game's own result.
+- **Checked** by simulating hundreds of duels with both results, a third of them with the controlled player deliberately holding the ball (`?autopilot=stall`), and by real rounds on the testing environment with Ragency's check on each (`tests/duel.test.ts`, `tests/sidebets.test.ts`).
+
 **Safety.** One round at a time. A play is never resent blindly: when the platform cannot confirm one (`RECOVER_REQUIRED`, a timed-out play), the game asks for a reload, and on the next launch the platform resumes the open round and the game collects it, applies it to its mode and tells the player. Leaving mid-game (closing the tab, or **SIM TO FINAL** in the pause menu) never loses a round. Session-ending errors (expired, signed out, blocked territory, opened elsewhere) show a gate with the lobby link the launch provided. Test outcomes are sent only when the server lists them, never against production, never in a real session. The docs token used to install the SDK skill lives in `~/.rollerz` and never in this repository.
 
 ## Controls (2K layout)
@@ -247,6 +258,7 @@ All the money runs through the Rollerz SDK (`src/platform/rollerz.ts`), loaded f
 | Dribble moves (skill stick) | Arrow keys | Right stick | Right stick | Swipe on the right side |
 | Skill-stick jumper (hold down, flick up to release) | Hold ↓, then ↑ (or let go) | Right stick | Right stick | Swipe down and hold, swipe up (or lift) |
 | Skill-stick pump fake (quick pull down and release) | Tap ↓ | Right stick | Right stick | Quick swipe down |
+| Take the side bet on offer | B | R1 | RB | Tap the card |
 | Pause | Esc / P | Options | Menu | II |
 | Menus | Arrows, Enter, Esc | D-pad or left stick, Cross, Circle | D-pad or left stick, A, B | Tap |
 
@@ -361,7 +373,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 
 ### Debug / test hooks
 
-`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame. `window.__match` exposes the live match, `window.__hud` its overlays and `window.__platform` the platform client.
+`?debug=1` shows the director telemetry in the HUD. `?autopilot=ai` lets the bots drive the controlled player, `?autopilot=stall` makes the controlled player hold the ball and run (an adversarial test of the director), `?speed=N` runs N simulation steps per frame, `?sidebets=accept` takes every side bet offered (`off` offers none). `window.__match` exposes the live match, `window.__hud` its overlays, `window.__sides` its side bets and `window.__platform` the platform client.
 
 ### Player models
 

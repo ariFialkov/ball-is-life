@@ -24,7 +24,7 @@
  * Menus read `nav` (D-pad / left stick / arrow keys, Cross or A or Enter to
  * select, Circle or B or Escape to go back), with auto-repeat on directions.
  */
-export type Action = 'a' | 'b' | 'x' | 'y' | 'sprint' | 'pick' | 'stick' | 'pause' | 'confirm' | 'back';
+export type Action = 'a' | 'b' | 'x' | 'y' | 'sprint' | 'pick' | 'stick' | 'pause' | 'confirm' | 'back' | 'bet';
 export type Device = 'keyboard' | 'mouse' | 'gamepad' | 'touch';
 
 export interface NavState {
@@ -116,6 +116,7 @@ const KEYMAP: Record<string, Action | Dir> = {
   KeyR: 'y',
   KeyI: 'y',
   KeyF: 'pick',
+  KeyB: 'bet',
   ShiftLeft: 'sprint',
   ShiftRight: 'sprint',
   Escape: 'pause',
@@ -131,7 +132,7 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 };
 
-const ACTIONS: Action[] = ['a', 'b', 'x', 'y', 'sprint', 'pick', 'stick', 'pause', 'confirm', 'back'];
+const ACTIONS: Action[] = ['a', 'b', 'x', 'y', 'sprint', 'pick', 'stick', 'pause', 'confirm', 'back', 'bet'];
 
 /** True while the user is typing into a text field (keyboard shortcuts stand down). */
 export function isTyping(): boolean {
@@ -497,6 +498,7 @@ export class Input {
     if (b(3)) held.y = true;
     if (b(7) || (pad.buttons[7]?.value ?? 0) > 0.25) held.sprint = true;
     if (b(4)) held.pick = true; // L1 / LB: set or call a screen
+    if (b(5)) held.bet = true; // R1 / RB: take the side bet on offer
     if (b(9)) held.pause = true;
     // Menu navigation: D-pad, left stick, Cross/A select, Circle/B back.
     let navDir: Dir | null = null;
@@ -552,7 +554,7 @@ export class Input {
 }
 
 function emptyActions(): Record<Action, boolean> {
-  return { a: false, b: false, x: false, y: false, sprint: false, pick: false, stick: false, pause: false, confirm: false, back: false };
+  return { a: false, b: false, x: false, y: false, sprint: false, pick: false, stick: false, pause: false, confirm: false, back: false, bet: false };
 }
 
 function emptyNav(): NavState {
@@ -708,10 +710,10 @@ export class TouchControls {
 }
 
 /** Button names for on-screen hints on the current device (null on touch, where the buttons are labelled). */
-export function buttonNames(s: InputState): { a: string; b: string; x: string; y: string; sprint: string; skill: string; pick: string } | null {
+export function buttonNames(s: InputState): { a: string; b: string; x: string; y: string; sprint: string; skill: string; pick: string; bet: string } | null {
   const pad = s.lastDevice === 'gamepad' ? s.gamepadType : null;
-  if (pad === 'ps') return { a: '□', b: '✕', x: '○', y: '△', sprint: 'R2', skill: 'R-STICK', pick: 'L1' };
-  if (pad) return { a: 'X', b: 'A', x: 'B', y: 'Y', sprint: 'RT', skill: 'R-STICK', pick: 'LB' };
+  if (pad === 'ps') return { a: '□', b: '✕', x: '○', y: '△', sprint: 'R2', skill: 'R-STICK', pick: 'L1', bet: 'R1' };
+  if (pad) return { a: 'X', b: 'A', x: 'B', y: 'Y', sprint: 'RT', skill: 'R-STICK', pick: 'LB', bet: 'RB' };
   if (s.usingTouch) return null;
-  return { a: 'SPACE', b: 'E', x: 'Q', y: 'R', sprint: 'SHIFT', skill: 'ARROWS', pick: 'F' };
+  return { a: 'SPACE', b: 'E', x: 'Q', y: 'R', sprint: 'SHIFT', skill: 'ARROWS', pick: 'F', bet: 'B' };
 }
