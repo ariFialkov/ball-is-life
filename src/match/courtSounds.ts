@@ -26,10 +26,26 @@ export class Countdown {
   }
 }
 
+/**
+ * Whether his shoes squeak on this frame, and how loudly (0 for no). Rubber squeaks as a foot is put
+ * down under load: nearly always on a hard cut or stop, often when braking, turning or driving off,
+ * now and then in a defensive slide, hardly ever running straight. No two are equally loud.
+ */
+export function squeaks(c: { skid: number; footfall: boolean; grip: number; state: string }, speed: number, roll: () => number = Math.random): number {
+  let p = 0;
+  if (c.skid) p = 0.7;
+  else if (c.footfall && speed > 0.7) p = 0.01 + 0.32 * Math.min(1, Math.max(0, (c.grip - 3) / 13)) + (c.state === 'defense' ? 0.06 : 0);
+  if (!p || roll() >= p) return 0;
+  return Math.min(1, Math.max(c.skid, 0.3 + c.grip * 0.03) * (0.6 + 0.6 * roll()));
+}
+
 /** One man's shoes: his steps, the squeak of a hard cut or stop, coming down from a jump. */
 export class Feet {
   private top = 0;
   private quiet = 0;
+
+  /** `shoe`: which pair he has on (they squeak differently). */
+  constructor(readonly shoe = 0) {}
 
   update(c: Character, at: { x: number; z: number }, speed: number, dt: number) {
     this.quiet -= dt;
@@ -41,10 +57,11 @@ export class Feet {
     if (this.top > 0.15) audio.court('land', at, Math.min(1, 0.35 + this.top * 0.9));
     this.top = 0;
     if (c.footfall && speed > 1.2) audio.court('step', at, Math.min(1, 0.12 + (speed / 7) ** 1.4 * 0.88));
-    // A shoe doesn't squeak every time it grips.
-    if (c.skid && this.quiet <= 0 && Math.random() < 0.45) {
-      audio.court('squeak', at, c.skid);
-      this.quiet = 1;
+    const force = squeaks(c, speed);
+    if (force && this.quiet <= 0) {
+      audio.squeak(at, force, this.shoe);
+      // Often a second one straight after it, as the other foot catches; then a while without.
+      this.quiet = Math.random() < 0.3 ? 0.12 + Math.random() * 0.12 : 0.6 + Math.random();
     }
   }
 }

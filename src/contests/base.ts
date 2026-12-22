@@ -384,7 +384,7 @@ export class ContestScene {
     for (const c of this.chars) {
       const p = c.root.position;
       let f = this.feet.get(c);
-      if (!f) this.feet.set(c, (f = { feet: new Feet(), x: p.x, z: p.z }));
+      if (!f) this.feet.set(c, (f = { feet: new Feet(this.chars.indexOf(c)), x: p.x, z: p.z }));
       // (A man put somewhere new has not run there.)
       const speed = dt > 0 ? Math.hypot(p.x - f.x, p.z - f.z) / dt : 0;
       f.feet.update(c, p, speed > 12 ? 0 : speed, dt);

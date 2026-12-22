@@ -652,7 +652,7 @@ class DunkContest {
     }
     if (t.id === USER) s.sub.textContent = d >= FAR_MARK ? 'FROM THE FREE-THROW LINE!' : d < 1.3 ? 'TOO CLOSE' : 'UP!';
     if (d >= FAR_MARK) this.combo(a, 'FROM THE LINE');
-    audio.court('squeak', t.char.root.position, 0.7);
+    audio.squeak(t.char.root.position, 0.8, t.id + 1);
   }
 
   /** The hurdled teammate dives out of the way. */

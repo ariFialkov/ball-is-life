@@ -106,6 +106,14 @@ export class AudioEngine {
     if (this.courtOn && force > 0.02) this.sfx.play(name, { at, force, delay, rate });
   }
 
+  /** A shoe biting the floor: each man's own pair, at his own pitch, spread wide across the court. */
+  squeak(at: { x: number; z: number }, force: number, shoe: number) {
+    if (!this.courtOn) return;
+    // (A few percent up or down keeps two men in the same shoes apart.)
+    const rate = 0.93 + (((shoe * 5) % 11) / 10) * 0.14;
+    this.sfx.play('squeak', { at, force, shoe, rate, wide: 1.6 });
+  }
+
   /** Something in the menus. */
   ui(name: 'move' | 'select' | 'back' | 'toggle' | 'confirm' | 'pick' | 'wipe' | 'slide' | 'win' | 'lose', force = 1) {
     this.sfx.play(`ui-${name}`, { force });

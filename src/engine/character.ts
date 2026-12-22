@@ -551,6 +551,8 @@ export class Character {
   footfall = false;
   /** How hard the shoes bit the floor this frame (a hard cut, a sudden stop), 0 when they did not. */
   skid = 0;
+  /** What the floor is asked to hold (m/s²): how hard he is turning, braking or driving off. */
+  grip = 0;
   /** 0..1 how fully the hand is driving the ball (ramps in when a dribble starts). */
   dribbleWeight = 0;
   private dribTop = 0;
@@ -697,6 +699,7 @@ export class Character {
     this.stateTime += dt;
     this.footfall = false;
     this.skid = 0;
+    this.grip = 0;
     if (this.clip) {
       this.stepClip(dt);
       return;
@@ -1446,6 +1449,7 @@ export class Character {
     const turn = Math.hypot(ax, az);
     const grounded = this.current.jump < 0.03;
     const kin = grounded && GROUNDED_STATES.has(this.state) ? 1 : 0;
+    this.grip = grounded ? Math.hypot(this.acc.x, this.acc.z) : 0;
     // Lean into the acceleration about the feet (forward to speed up, back to brake), and shift the
     // hips over the inside leg in a turn, through lightly underdamped springs so they settle cleanly.
     const pitchT = Math.max(-0.13, Math.min(0.17, af * 0.018)) * kin;

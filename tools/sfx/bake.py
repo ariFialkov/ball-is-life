@@ -118,6 +118,24 @@ VIB_LO, VIB_HI = 593549, 593540
 WOOD = [375741, 375742, 375743]
 
 
+# Eight pairs of sneakers, five squeaks of each, so every player can wear his own (SHOES in src/engine/sfx.ts).
+PAIRS = [
+    [(68247, t, 0.32) for t in (14.23, 16.27, 40.79, 43.02, 44.46)],
+    [(543574, t, 0.22) for t in (0.86, 1.75, 3.53, 4.38, 6.87)],
+    [(88502, t, 0.26) for t in (1.71, 2.08, 3.4, 4.64, 6.96)],
+    [(71224, 3.6, 0.16), (71224, 4.04, 0.15), (71224, 4.55, 0.2), (71224, 4.81, 0.13), (71224, 6.42, 0.16)],
+    [(518658, 3.21, 0.15), (518658, 4.34, 0.2), (518658, 5.29, 0.19), (518658, 6.45, 0.13), (518658, 7.38, 0.17)],
+    [(83471, 0.98, 0.18), (83471, 1.3, 0.1), (83471, 1.49, 0.08), (83471, 2.18, 0.16), (83471, 4.95, 0.21)],
+    [(88502, 5.77, 0.22), (88502, 7.7, 0.2), (88502, 8.65, 0.24), (88502, 9.2, 0.17), (187343, 0.05, 0.3)],
+    [(235713, 23.97, 0.22), (235713, 26.0, 0.12), (235713, 30.25, 0.21), (235713, 39.44, 0.17), (235713, 40.31, 0.17)],
+]
+
+
+def squeak(i, t, d):
+    # (What is left of the footstep under it is taken out: the steps are their own sound.)
+    return room(cut(i, t, d, 1000, 13000, snap=False, attack=0.004, fade=d * 0.5), -13, 4.5, 0.45)
+
+
 def sounds():
     s = {}
     # A ball on a wooden gym floor: two gyms.
@@ -138,7 +156,7 @@ def sounds():
     # Shoes: a man in sport shoes running on a wooden floor; the same shoes coming down from a jump; and the squeaks.
     s['step'] = [cut(273408, t, 0.24, 60, 14000, fade=0.1) for t in (2.58, 2.94, 3.32, 4.03, 5.92, 6.3, 7.05, 7.42, 7.78, 8.53, 8.92, 9.3)]
     s['land'] = [room(mix((cut(273408, a, 0.17, 60, 7000, rate=0.88), 0, 0), (cut(273408, b, 0.17, 60, 7000, rate=0.92), -2, 0.028), (cut(496187, 0.05, 0.22, 45, 900), -3, 0.005)), -18) for a, b in ((2.94, 7.05), (3.32, 8.92), (7.42, 5.92))]
-    s['squeak'] = [room(cut(42204, t, d, 700, 12000, snap=False, attack=0.008, fade=d * 0.45), -19) for t, d in ((4.99, 0.36), (6.9, 0.22), (8.53, 0.22), (10.08, 0.24), (12.2, 0.36), (15.8, 0.2), (20.0, 0.2))] + [room(cut(518658, t, d, 900, 12000, snap=False, attack=0.012, fade=d * 0.45), -17) for t, d in ((3.55, 0.13), (4.33, 0.16), (6.07, 0.13), (7.35, 0.16))]
+    s['squeak'] = [squeak(i, t, d) for pair in PAIRS for i, t, d in pair]
     # Bodies: a bump through a jersey.
     s['bump'] = [room(mix((x, 0, 0), (cut(c, a, 0.25, 600, 8000, snap=False, attack=0.02), -11, 0)), -19) for x, c, a in ((cut(496187, 0.05, 0.24, 50, 3000), 493320, 0.4), (cut(584414, 2.6, 0.2, 60, 3000), 493301, 0.4), (cut(187136, 0.37, 0.2, 60, 2500), 493320, 0.42), (cut(584414, 0.69, 0.2, 60, 3000), 493301, 0.42))]
     # The officials and the scorer's table.

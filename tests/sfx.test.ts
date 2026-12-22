@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import ix from '../public/sfx/index.json';
 import { audio } from '../src/engine/audio.ts';
-import { hearing, LEVEL } from '../src/engine/sfx.ts';
-import { Countdown, Feet } from '../src/match/courtSounds.ts';
+import { hearing, LEVEL, SHOES } from '../src/engine/sfx.ts';
+import { Countdown, Feet, squeaks } from '../src/match/courtSounds.ts';
 import { soundOf } from '../src/ui/uiSound.ts';
 import sources from '../tools/sfx/sources.json';
 
@@ -48,15 +48,37 @@ describe('shoes', () => {
   const man = (o: object) => ({ airHeight: 0, footfall: false, skid: 0, ...o }) as never;
   it('steps when a foot comes down, lands from a jump, and never touches the game', () => {
     const heard: string[] = [];
-    const spy = vi.spyOn(audio, 'court').mockImplementation((n) => void heard.push(n));
+    vi.spyOn(audio, 'court').mockImplementation((n) => void heard.push(n));
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
     const f = new Feet();
-    f.update(man({ footfall: true }), { x: 0, z: 0 }, 5, 1 / 60);
+    f.update(man({ footfall: true, grip: 0, state: 'run' }), { x: 0, z: 0 }, 5, 1 / 60);
     f.update(man({}), { x: 0, z: 0 }, 5, 1 / 60);
     f.update(man({ footfall: true }), { x: 0, z: 0 }, 0.3, 1 / 60);
     f.update(man({ airHeight: 0.6 }), { x: 0, z: 0 }, 1, 1 / 60);
     f.update(man({}), { x: 0, z: 0 }, 1, 1 / 60);
     expect(heard).toEqual(['step', 'land']);
-    spy.mockRestore();
+    vi.restoreAllMocks();
+  });
+});
+
+describe('squeaks', () => {
+  const man = (o: object) => ({ skid: 0, footfall: true, grip: 0, state: 'run', ...o });
+  const often = (o: object, speed = 4) => {
+    let n = 0;
+    for (let i = 0; i < 100; i++) if (squeaks(man(o), speed, () => i / 100)) n++;
+    return n;
+  };
+  it('come from hard cuts most, then braking and turning, then slides, and rarely from running straight', () => {
+    expect(often({ skid: 0.8 })).toBeGreaterThan(60);
+    expect(often({ grip: 14 })).toBeGreaterThan(20);
+    expect(often({ state: 'defense' }, 1.5)).toBeGreaterThan(often({}) + 4);
+    expect(often({})).toBeLessThan(5);
+    expect(often({ footfall: false, grip: 14 })).toBe(0);
+    expect(often({ grip: 14 }, 0.2)).toBe(0);
+  });
+  it('have the same number of takes for every pair of shoes', () => {
+    expect(ix.sounds.squeak.length % SHOES).toBe(0);
+    expect(ix.sounds.squeak.length / SHOES).toBeGreaterThanOrEqual(4);
   });
 });
 

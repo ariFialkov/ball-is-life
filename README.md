@@ -113,7 +113,8 @@ series and to rosters that keep getting updated.
   - Dribbles (soft or hard), passes and shots leaving the hands, catches and boards, the rim, the glass, the
     net, dunks, blocks, a hand on the ball for a steal or a tip, bodies on a screen or a foul, the whistle, the
     shot-clock buzzer and the horn (which sounds at zero, a shot in the air or not). Every man's shoes are on
-    the floor in stride, squeak on a hard cut or stop, and land from a jump.
+    the floor in stride and land from a jump, and he wears his own pair of the eight recorded: they squeak where
+    he is as he plants a foot under load, mostly on cuts and stops, then braking, turning and sliding on defence.
   - The last three seconds of a clock beep: the shot clock a little higher than the game clock. Only the clock
     that ends first is heard, and the shot clock goes quiet once a shot is up. The 3-point contest does it too.
   - Each has several takes, never the same one twice running, a hair different every time, quieter and duller
@@ -122,7 +123,7 @@ series and to rosters that keep getting updated.
   - Menus: `src/ui/uiSound.ts` gives every control its sound by what it is (move, select, back, a switch, a
     confirm), and screens sliding in, draws, a win and a loss have their own. They are played on a marimba, a
     vibraphone and wood blocks.
-  - `tools/sfx/bake.py` cuts it all from 39 public-domain (CC0) recordings on freesound.org, listed in
+  - `tools/sfx/bake.py` cuts it all from 43 public-domain (CC0) recordings on freesound.org, listed in
     `tools/sfx/sources.json`. Only the countdown beep is made, as an arena's is. To make them again:
     `python tools/crowdnoise/fetch.py tools/sfx`, then `python tools/sfx/bake.py`.
 - **Crowd noise.** The building is the home team's, and it follows the game (it can be turned off in Settings).

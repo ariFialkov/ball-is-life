@@ -1,24 +1,4 @@
 {
- "12000": {
-  "title": "Dist Chr G rock pm",
-  "by": "SpeedY",
-  "licence": "CC0-1.0",
-  "url": "https://freesound.org/people/SpeedY/sounds/12000/",
-  "file": "data/train-00935-of-01352.parquet",
-  "size": 497699880,
-  "group": 0,
-  "row": 39
- },
- "14000": {
-  "title": "48",
-  "by": "adcbicycle",
-  "licence": "CC0-1.0",
-  "url": "https://freesound.org/people/adcbicycle/sounds/14000/",
-  "file": "data/train-00339-of-01352.parquet",
-  "size": 441027671,
-  "group": 3,
-  "row": 29
- },
  "175833": {
   "title": "Basketball practice",
   "by": "amthomas101",
@@ -39,6 +19,16 @@
   "group": 3,
   "row": 11
  },
+ "187343": {
+  "title": "Rubber Shoe Squeak",
+  "by": "baidonovan",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/baidonovan/sounds/187343/",
+  "file": "data/train-00612-of-01352.parquet",
+  "size": 496116926,
+  "group": 1,
+  "row": 12
+ },
  "218318": {
   "title": "Referee whistle blow, gymnasium",
   "by": "SpliceSound",
@@ -48,6 +38,16 @@
   "size": 392177664,
   "group": 0,
   "row": 67
+ },
+ "235713": {
+  "title": "Footsteps Squeaky Sneakers on marble tile",
+  "by": "speedygonzo",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/speedygonzo/sounds/235713/",
+  "file": "data/train-00520-of-01352.parquet",
+  "size": 437349907,
+  "group": 2,
+  "row": 34
  },
  "262507": {
   "title": "Dribbling basketball",
@@ -209,16 +209,6 @@
   "group": 2,
   "row": 70
  },
- "42204": {
-  "title": "fancy foot work",
-  "by": "martian",
-  "licence": "CC0-1.0",
-  "url": "https://freesound.org/people/martian/sounds/42204/",
-  "file": "data/train-00154-of-01352.parquet",
-  "size": 453747199,
-  "group": 0,
-  "row": 42
- },
  "425254": {
   "title": "Ball Catching ",
   "by": "TOMPARSONS",
@@ -329,6 +319,16 @@
   "group": 0,
   "row": 53
  },
+ "543574": {
+  "title": "shoesqueakingonfloor",
+  "by": "BiancaDrey",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/BiancaDrey/sounds/543574/",
+  "file": "data/train-00894-of-01352.parquet",
+  "size": 454362311,
+  "group": 1,
+  "row": 74
+ },
  "582892": {
   "title": "Short Woosh 01",
   "by": "ironcross32",
@@ -378,6 +378,46 @@
   "size": 486593817,
   "group": 0,
   "row": 98
+ },
+ "68247": {
+  "title": "sneaker skid",
+  "by": "shakaharu",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/shakaharu/sounds/68247/",
+  "file": "data/train-01181-of-01352.parquet",
+  "size": 489935130,
+  "group": 2,
+  "row": 51
+ },
+ "71224": {
+  "title": "30 Sneaker Squeaks",
+  "by": "adegenerate",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/adegenerate/sounds/71224/",
+  "file": "data/train-01295-of-01352.parquet",
+  "size": 459921725,
+  "group": 1,
+  "row": 61
+ },
+ "83471": {
+  "title": "Squeeky Shoes",
+  "by": "bsumusictech",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/bsumusictech/sounds/83471/",
+  "file": "data/train-01167-of-01352.parquet",
+  "size": 374763104,
+  "group": 1,
+  "row": 56
+ },
+ "88502": {
+  "title": "sneaker squeak rubber",
+  "by": "shakaharu",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/shakaharu/sounds/88502/",
+  "file": "data/train-00793-of-01352.parquet",
+  "size": 475919366,
+  "group": 2,
+  "row": 41
  },
  "94647": {
   "title": "palming football",

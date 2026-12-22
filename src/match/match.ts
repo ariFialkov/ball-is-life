@@ -1467,7 +1467,7 @@ export class Match {
     for (const a of this.athletes) {
       if (!a.onCourt) continue;
       let f = this.feet.get(a);
-      if (!f) this.feet.set(a, (f = new Feet()));
+      if (!f) this.feet.set(a, (f = new Feet(this.feet.size)));
       f.update(a.char, a.pos, a.vel.length(), dt);
     }
   }
@@ -3307,7 +3307,7 @@ export class Match {
     a.cooldown = dur * 0.8;
     a.handSwitchCd = dur + 0.8;
     a.char.setState('dribble');
-    if (kind !== 'hesi' || Math.random() < 0.3) audio.court('squeak', a.pos, kind === 'stepback' || kind === 'spin' ? 0.9 : 0.6);
+    if (kind !== 'hesi' || Math.random() < 0.3) audio.squeak(a.pos, kind === 'stepback' || kind === 'spin' ? 1 : 0.7, this.feet.get(a)?.shoe ?? 0);
     // The move can freeze the defender (better with good handles and when chained).
     const { who, dist } = this.nearestOpponent(a);
     if (who && dist < 2.0 && who.stunned <= 0) {

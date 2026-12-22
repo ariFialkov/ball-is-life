@@ -28,7 +28,7 @@ export const LEVEL: Record<Sound, { gain: number; gap: number; vary: number }> =
   dunk: { gain: 0.68, gap: 0.3, vary: 0.02 },
   step: { gain: 0.13, gap: 0.03, vary: 0.06 },
   land: { gain: 0.24, gap: 0.06, vary: 0.05 },
-  squeak: { gain: 0.15, gap: 0.16, vary: 0.05 },
+  squeak: { gain: 0.31, gap: 0.035, vary: 0.035 },
   bump: { gain: 0.25, gap: 0.8, vary: 0.05 },
   whistle: { gain: 0.42, gap: 0.5, vary: 0.012 },
   shotclock: { gain: 0.45, gap: 1, vary: 0 },
@@ -47,7 +47,10 @@ export const LEVEL: Record<Sound, { gain: number; gap: number; vary: number }> =
 };
 
 /** How many of one sound may ring at once (ten men's shoes would otherwise pile up). */
-const VOICES: Partial<Record<Sound, number>> = { step: 7, squeak: 3, bounce: 4, land: 3, bump: 2, 'ui-move': 3 };
+const VOICES: Partial<Record<Sound, number>> = { step: 7, squeak: 7, bounce: 4, land: 3, bump: 2, 'ui-move': 3 };
+
+/** Pairs of shoes in the squeaks: the takes come in this many equal sets, one pair each. */
+export const SHOES = 8;
 
 export interface PlayOptions {
   /** 0..1: how hard it was hit. */
@@ -58,6 +61,10 @@ export interface PlayOptions {
   delay?: number;
   /** Pitch, 1 as recorded. */
   rate?: number;
+  /** Only the takes of this pair of shoes. */
+  shoe?: number;
+  /** How far to the sides it is spread (1 as heard from the camera). */
+  wide?: number;
 }
 
 /** From the listener (the camera) to a spot on the court: how much of it is heard, and from which side. */
@@ -119,8 +126,10 @@ export class Sampler {
     if (t - (this.lastAt[name] ?? -9) < lv.gap) return;
     const on = (this.ringing[name] ?? []).filter((end) => end > t);
     if (on.length >= (VOICES[name] ?? 4)) return;
-    let k = Math.floor(Math.random() * takes.length);
-    if (takes.length > 1 && k === this.lastTake[name]) k = (k + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
+    const n = o.shoe === undefined ? takes.length : takes.length / SHOES;
+    const from = o.shoe === undefined ? 0 : (o.shoe % SHOES) * n;
+    let k = from + Math.floor(Math.random() * n);
+    if (n > 1 && k === this.lastTake[name]) k = from + ((k - from + 1 + Math.floor(Math.random() * (n - 1))) % n);
     this.lastTake[name] = k;
     this.lastAt[name] = t;
     const force = Math.min(1, Math.max(0, o.force ?? 1));
@@ -144,7 +153,7 @@ export class Sampler {
     }
     if (h && ctx.createStereoPanner) {
       const p = ctx.createStereoPanner();
-      p.pan.value = h.pan;
+      p.pan.value = Math.max(-0.9, Math.min(0.9, h.pan * (o.wide ?? 1)));
       out = out.connect(p);
     }
     out.connect(g).connect(bus.input);
