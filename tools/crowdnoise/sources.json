@@ -109,6 +109,16 @@
   "group": 2,
   "row": 54
  },
+ "438404": {
+  "title": "G29-44-Fight Crowd Yelling",
+  "by": "craigsmith",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/craigsmith/sounds/438404/",
+  "file": "data/train-00044-of-01352.parquet",
+  "size": 422042396,
+  "group": 2,
+  "row": 32
+ },
  "464125": {
   "title": "Stomping on wood",
   "by": "takeabeat",
@@ -118,6 +128,16 @@
   "size": 501756624,
   "group": 2,
   "row": 41
+ },
+ "479969": {
+  "title": "R29-46-Men Yell and Cheer at Sporting Event",
+  "by": "craigsmith",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/craigsmith/sounds/479969/",
+  "file": "data/train-00766-of-01352.parquet",
+  "size": 492282544,
+  "group": 1,
+  "row": 4
  },
  "480688": {
   "title": "R07-07-Applause and Cheers",
@@ -189,16 +209,6 @@
   "group": 3,
   "row": 11
  },
- "480755": {
-  "title": "R07-42-Waves of Cheers",
-  "by": "craigsmith",
-  "licence": "CC0-1.0",
-  "url": "https://freesound.org/people/craigsmith/sounds/480755/",
-  "file": "data/train-00938-of-01352.parquet",
-  "size": 494879361,
-  "group": 2,
-  "row": 38
- },
  "480765": {
   "title": "R08-54-Large Crowd Cheering at Event",
   "by": "craigsmith",
@@ -228,6 +238,16 @@
   "size": 480143286,
   "group": 2,
   "row": 44
+ },
+ "480793": {
+  "title": "R08-07-Men Cheering at Event",
+  "by": "craigsmith",
+  "licence": "CC0-1.0",
+  "url": "https://freesound.org/people/craigsmith/sounds/480793/",
+  "file": "data/train-00822-of-01352.parquet",
+  "size": 456833048,
+  "group": 2,
+  "row": 21
  },
  "486180": {
   "title": "R08-31-Men and Women Yelling Encouragement",

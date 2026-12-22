@@ -135,7 +135,7 @@ export class Fans {
     if (n.chanting === 'defense' && (m.possession === this.home || !live || m.ball.shot)) n.hush(0.7);
     if (this.wantDefense && live && m.possession !== this.home && !m.ball.shot && m.frontcourt && m.shotClock < 20 && m.shotClock > 6 && this.free(9)) {
       this.wantDefense = false;
-      this.sing('defense', 6, 0.62 + 0.2 * this.drama);
+      this.sing('defense', 6, 0.74 + 0.2 * this.drama);
     }
     // LET'S GO ...: it gives way once we are near enough to score.
     if (n.chanting === this.ourChant && (m.possession !== this.home ? live : live && Math.abs(m.ball.pos.x - m.attackDir(this.home) * RIM_X) < 6)) n.hush(1.2);
@@ -145,7 +145,7 @@ export class Fans {
       const s = m.ft.shooter;
       if (this.ftSung !== s && m.ft.stage !== 'flight' && this.isStar(s) && this.free(6)) {
         this.ftSung = s;
-        this.sing('mvp', 5, 0.55);
+        this.sing('mvp', 5, 0.68);
       }
       if (n.chanting === 'mvp' && m.ft.stage === 'flight') n.hush(0.5);
     } else this.ftSung = null;
@@ -208,8 +208,8 @@ export class Fans {
           lift(slam ? 0.95 : e.points === 3 ? 0.8 : 0.62);
           // And then, some of the time, a song about it.
           const hot = e.athlete && this.isStar(e.athlete) && e.athlete.streak.state === 'hot';
-          if (hot && this.free(20) && this.rnd() < 0.55) this.sing('mvp', 3, 0.5, 2.2);
-          else if (this.run >= 6 && this.free(20) && this.rnd() < 0.5) this.sing(this.ourChant, 3, 0.55, 2.6);
+          if (hot && this.free(20) && this.rnd() < 0.55) this.sing('mvp', 3, 0.62, 2.2);
+          else if (this.run >= 6 && this.free(20) && this.rnd() < 0.5) this.sing(this.ourChant, 3, 0.68, 2.6);
         } else {
           this.run = 0;
           if (ft) {
@@ -231,7 +231,7 @@ export class Fans {
         else if (ft) n.react('cheer', 0.55);
         else if (e.air) {
           n.react('cheer-small', 0.5);
-          if (this.free(4)) this.sing('airball', 3, 0.62, 0.9);
+          if (this.free(4)) this.sing('airball', 3, 0.72, 0.9);
         } else n.react('cheer-small', 0.42 + 0.35 * big);
         break;
       }
@@ -269,12 +269,12 @@ export class Fans {
         if (/POSTER/.test(e.text)) lift(1);
         break;
       case 'streak':
-        if (ours && e.streak === 'hot' && this.free(12) && this.rnd() < 0.5) this.sing('mvp', 3, 0.5, 1.8);
+        if (ours && e.streak === 'hot' && this.free(12) && this.rnd() < 0.5) this.sing('mvp', 3, 0.62, 1.8);
         break;
       case 'period':
         n.hush(0.3);
         n.react('applause', 0.5);
-        if (/END OF/.test(e.text) && this.free(6) && this.rnd() < 0.6) this.sing(this.ourChant, 3, 0.5, 2.4);
+        if (/END OF/.test(e.text) && this.free(6) && this.rnd() < 0.6) this.sing(this.ourChant, 3, 0.62, 2.4);
         break;
       case 'end': {
         n.hush(0.2);

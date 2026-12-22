@@ -119,18 +119,18 @@ series and to rosters that keep getting updated.
     up; **LET'S GO** and the team's name, with the claps, after a run or between quarters; **M-V-P** for the
     home team's own star (its top scorer, or a man on fire) at the free-throw line or after he scores;
     **AIR-BALL** for a visitor who misses everything. The people in the stands clap along.
-  - The sounds (`tools/crowdnoise/bake.py`) are real crowds: 39 field recordings from freesound.org (a
+  - The sounds (`tools/crowdnoise/bake.py`) are real crowds: 41 field recordings from freesound.org (a
     college basketball game, hockey arenas, football grounds, boxing halls), every one put in the public
     domain (CC0) by whoever recorded it. `tools/crowdnoise/sources.json` lists them with their authors and
     pages; none needs a credit or a licence. They are cut into three background loops and 14 reactions.
   - There is no recording of the right chants that a game may use, so people were made to shout them
-    (`tools/crowdnoise/shout.py`): 24 voices, twelve men and twelve women, each shouting every chant three
-    times over, with the voice model behind the commentary (Chatterbox) pushed until it really shouts.
-    `chant.py` cuts out their words and puts them on the beat (DE-FENSE at the pace of a real one, 2.04
-    seconds a round), each person somewhere else in the building. The words are nudged a little in length
-    and pitch and otherwise left alone, and no recording is heard twice at once: an earlier version took the
-    voices apart with a vocoder to fit them to the beat, and sounded like machines. The claps and stamps
-    are real.
+    (`tools/crowdnoise/shout.py`): 24 men, each shouting every chant three times over, with the voice model
+    behind the commentary (Chatterbox) pushed until it really shouts. `chant.py` cuts out their words and puts
+    them on the beat (DE-FENSE at the pace of a real one, 2.04 seconds a round), each person somewhere else in
+    the building. The words are nudged a little in length and pitch and otherwise left alone, and no recording
+    is heard twice at once: an earlier version took the voices apart with a vocoder to fit them to the beat, and
+    sounded like machines. Shouts that go shrill are left out. The claps, the stamps and the men yelling
+    underneath are real recordings.
   - `public/crowd-noise` holds one file for every game (`crowd.mp3`), one small one per home team and an
     index; `src/engine/crowdNoise.ts` plays them. To make them again: `python tools/crowdnoise/fetch.py`
     (the recordings), `shout.py` (the people; about 35 minutes), then `bake.py` (each says what it needs).

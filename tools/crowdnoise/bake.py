@@ -214,13 +214,16 @@ def make_chant(name, rounds=3):
     c = CHANTS[name]
     rng = np.random.default_rng(11)
     v = norm(chant.chant(name, rounds))
+    # The rowdy ones who are not chanting: men at a fight and at a game, yelling whatever they yell.
+    secs = len(v) / SR
+    v = v + 0.25 * norm(loop(load(438404, 4, secs + 2.1), load(480793, 7, secs + 2.1), secs)) + 0.1 * norm(np.resize(loop(load(479969, 16, 9), load(479969, 7, 8.1), 6), (len(v), 2)))
     if c.get('claps'):
         claps = [load(i, 0, 0.35) for i in (377783, 377784, 377780, 377779)]
         v = v + 0.5 * norm(hits(c['claps'], [x / np.abs(x).max() for x in claps], c['period'], rounds, rng, 26))
     if c.get('stomps'):
         st = [fade(load(464125, 0.45 + 0.445 * k, 0.4), 0.002, 0.2) for k in range(1, 9)]
         cl = [load(i, 0, 0.35) for i in (377783, 377780)]
-        v = v + 0.35 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in st], c['period'], rounds, rng, 24)) + 0.28 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in cl], c['period'], rounds, rng, 20))
+        v = v + 0.48 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in st], c['period'], rounds, rng, 24)) + 0.28 * norm(hits(c['stomps'], [x / np.abs(x).max() for x in cl], c['period'], rounds, rng, 20))
     return norm(v) + 0.38 * norm(loop_convolve(v, CLOSE))
 
 

@@ -1,11 +1,12 @@
 """
 The crowd's chants: a building full of people shouting the same words together.
 
-The people are in shout.py: 24 of them, each of whom really shouts every word (three times over).
+The people are in shout.py: 24 men, each of whom really shouts every word (three times over). A shout
+that goes shrill is left out: enough of them, and a rowdy building sounds like a school.
 Here their words are cut out and put on the beat, and that is all: a word is sped up or slowed down
 a little to fit, and nudged a little toward the pitch the others are at, the way people in a crowd
 do, but never taken apart and rebuilt, so every voice in it stays a voice. Each person's three takes
-are three people, a touch higher or lower, each somewhere else in the building, a little early or
+are three people, some of them bigger, each somewhere else in the building, a little early or
 late, and they swap takes every round: no recording is ever heard twice at once (that is what makes
 a small crowd sound like a machine).
 
@@ -26,6 +27,12 @@ B = 0.51  # the Garden's beat
 Q = 0.5
 
 
+# The highest a man's shout may go, Hz.
+SHRILL = 325
+# And where they settle.
+DEEP = 255
+
+
 def lets_go(name):
     """LET'S - GO - NAME, then the claps everybody knows: clap, clap, clap-clap-clap."""
     return dict(period=8 * Q, say=[(0, "LET'S", 0.4, 0), (Q, 'GO', 0.42, 0), (2 * Q, name, 0.78, 0.5)], claps=[4 * Q, 5 * Q, 6 * Q, 6.5 * Q, 7 * Q])
@@ -35,7 +42,7 @@ def lets_go(name):
 CHANTS = {
     'defense': dict(period=4 * B, say=[(0, 'DEE', 0.44, 1), (B, 'FENCE', 0.5, 0)], stomps=[2 * B, 3 * B]),
     'mvp': dict(period=4 * 0.52, say=[(0, 'M', 0.42, 0), (0.52, 'V', 0.4, 0), (1.04, 'P', 0.5, 0.5)]),
-    'airball': dict(period=2.0, say=[(0, 'AIR', 0.46, 1.5), (0.68, 'BALL', 0.6, -1)], held=0.28),
+    'airball': dict(period=2.0, say=[(0, 'AIR', 0.46, 1.5), (0.68, 'BALL', 0.6, 0)], held=0.28),
     'go-ncv': lets_go('VOLTAGE'), 'go-hpk': lets_go('KRAKENS'), 'go-rms': lets_go('SCORPIONS'), 'go-ngf': lets_go('FROST'),
     'go-cap': lets_go('MONARCHS'), 'go-bay': lets_go('GATORS'), 'go-stl': lets_go('FORGE'), 'go-pac': lets_go('SURF'),
     'go-mtv': lets_go('VIPERS'), 'go-hls': lets_go('STAGS'), 'go-svp': lets_go('PHOENIX'), 'go-atl': lets_go('ADMIRALS'),
@@ -155,15 +162,15 @@ def chant(name, rounds=3, copies=3, seed=1):
     out = np.zeros((n, 2))
     got = words({w for _, w, _, _ in c['say']})
     for t, word, length, lean in c['say']:
-        takes = [g for g in got[word] if g[2] > c.get('held', 0)]
+        takes = [g for g in got[word] if g[2] > c.get('held', 0) and pitch_of(g[1]) < SHRILL]
         if len({v for v, _, _ in takes}) < 8:
             raise SystemExit(f'{name}: only {len(takes)} takes of {word}')
         f0 = [pitch_of(x) for _, x, _ in takes]
-        # Where the men and the women are, each: people drift toward the ones round them.
-        mid = {s: np.median([f for f, (v, _, _) in zip(f0, takes) if v[1] == s and f > 0] or [250]) for s in 'mf'}
+        # Where a grown man shouts from: people drift toward the ones round them, and these settle low.
+        mid = min(DEEP, np.median([f for f in f0 if f > 0] or [DEEP]))
         by = {}
         for (v, x, d), f in zip(takes, f0):
-            up = np.clip(0.4 * 12 * np.log2(mid[v[1]] / f), -1.5, 1.5) if f > 0 else 0.0
+            up = np.clip(0.55 * 12 * np.log2(mid / f), -2.0, 1.5) if f > 0 else 0.0
             y = fit(x, float(np.clip(d / length, 0.84, 1.25)), 2 ** ((up + lean) / 12))
             by.setdefault(v, []).append(y / (np.sqrt((y ** 2).mean()) + 1e-9))
         # (Some words were shouted by more people than others: each is as loud as the rest all the same.)
@@ -172,7 +179,7 @@ def chant(name, rounds=3, copies=3, seed=1):
             for k in range(copies):
                 # A person: always in the same seat, always a little early or a little late.
                 me = np.random.default_rng([seed, k] + [ord(ch) for ch in v])
-                far, pan, late, size = me.uniform(0, 1) ** 0.8, me.uniform(0.06, 0.94), me.normal(0, 0.024), me.uniform(-1.0, 1.0)
+                far, pan, late, size = me.uniform(0, 1) ** 0.8, me.uniform(0.06, 0.94), me.normal(0, 0.026), me.uniform(-1.0, 0.3)
                 apart = int(me.uniform(-0.0008, 0.0008) * SR)
                 cut = butter(1, 10000 - 6000 * far, 'low', fs=SR, output='sos')
                 for r in range(rounds):
