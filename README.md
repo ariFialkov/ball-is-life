@@ -126,6 +126,15 @@ series and to rosters that keep getting updated.
   - `tools/sfx/bake.py` cuts it all from 43 public-domain (CC0) recordings on freesound.org, listed in
     `tools/sfx/sources.json`. Only the countdown beep is made, as an arena's is. To make them again:
     `python tools/crowdnoise/fetch.py tools/sfx`, then `python tools/sfx/bake.py`.
+- **Menu radio.** Songs play in the menus, one after another in a shuffled order (all of them once before any
+  comes round again), and fade out for a game (it can be turned off in Settings).
+  - The panel in the bottom left corner has the title, the artist under it and a button for the next song
+    (`src/ui/radio.ts`; also N on a keyboard and a click of the right stick on a controller).
+    `src/engine/music.ts` plays them. A browser holds the sound back until the page is first touched.
+  - All songs are equally loud to the ear: each is brought to -16 LUFS, a measure of average loudness, and
+    long quiet stretches are lifted a little so an intro doesn't sound like a different volume.
+  - To add a song: `python tools/music/add.py song.mp3 "Title" "Artist"` levels it and puts it in
+    `public/music` and its `index.json`. To take one out, delete the file and its entry.
 - **Crowd noise.** The building is the home team's, and it follows the game (it can be turned off in Settings).
   - What you hear (`src/match/fans.ts`): the noise rises as the ball gets nearer the basket, with room to
     shoot, on the break, as the shot clock runs down and at the end of a close game, and settles slowly.
@@ -336,7 +345,7 @@ The whole body is driven kinematically (gather, a ballistic flight timed so the 
 - Ball physics: ballistic flight with rim (torus), backboard and floor collisions; scripted makes get a soft rim, scripted misses a realistic rattle-out.
 - 2K-style camera behind the offense (flips with possession) plus a broadcast camera and a cinematic multi-shot reel that plays an all-bot game behind the main menu with a red-and-blue/film-grain/scanline overlay.
 - PWA: `public/manifest.json` + `public/sw.js` (app-shell precache, stale-while-revalidate runtime cache, installable on iOS/Android/desktop). Fullscreen, safe-area aware, portrait and landscape.
-- Sound effects, the commentary and the crowd are recordings (see Presentation).
+- Sound effects, the commentary, the crowd and the menu songs are recordings (see Presentation).
 
 ### Debug / test hooks
 

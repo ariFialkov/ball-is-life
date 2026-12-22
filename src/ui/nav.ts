@@ -1,6 +1,7 @@
 import type { Input } from '../engine/input.ts';
 import { isTyping } from '../engine/input.ts';
 import { audio } from '../engine/audio.ts';
+import { pressSkip } from './radio.ts';
 
 const FOCUSABLE = 'button:not([disabled]), .team-card:not(.disabled), input:not([type=hidden]), select, [data-nav]';
 
@@ -23,6 +24,8 @@ export class MenuNav {
   private scopeKey: Element | null = null;
   private active = false;
   private hint: HTMLElement;
+  /** Told which key or button skips a song (null once the mouse or a finger is in use). */
+  onKeys: (skip: string | null) => void = () => undefined;
   /** What was last activated: picks a sensible place for focus if that click re-rendered the screen. */
   private lastActivated: 'pick' | 'advance' | 'other' | null = null;
 
@@ -38,12 +41,14 @@ export class MenuNav {
     if (!this.active) return;
     this.active = false;
     this.paint(null);
+    this.onKeys(null);
   }
 
   /** Run once per frame, after Input.poll and before the screen updates. */
   update() {
     const s = this.input.state;
     const n = s.nav;
+    if (n.skip) pressSkip();
     const scope = this.scope();
     const items = scope ? this.items(scope) : [];
     if (!items.length) {
@@ -247,6 +252,7 @@ export class MenuNav {
     const html = `<b>${sel}</b> SELECT &nbsp; <b>${back}</b> BACK`;
     if (this.hint.innerHTML !== html) this.hint.innerHTML = html;
     this.hint.classList.add('show');
+    this.onKeys(pad === 'xbox' ? 'RS' : pad ? 'R3' : 'N');
   }
 }
 

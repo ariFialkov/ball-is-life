@@ -12,6 +12,8 @@ import { Rng } from '../core/rng.ts';
 import { MenuNav } from '../ui/nav.ts';
 import { fx } from '../ui/fx.ts';
 import { installUiSound } from '../ui/uiSound.ts';
+import { installRadio } from '../ui/radio.ts';
+import { music } from '../engine/music.ts';
 import { headNameFor, modelsReady, preloadPlayerModels } from '../engine/models/playerModels.ts';
 import { DRIBBLE_CLIPS, IDLE_CLIPS, getClip, preloadClips } from '../engine/anim/clips.ts';
 import { Ball } from '../engine/ball.ts';
@@ -428,6 +430,10 @@ export class App {
     audio.setEnabled(store.data.settings.sound);
     void audio.sfx.load();
     installUiSound();
+    const radio = installRadio();
+    this.nav.onKeys = (skip) => radio.key(skip);
+    music.setWanted(store.data.settings.music);
+    void music.load();
     const unlock = () => audio.unlock();
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
@@ -459,6 +465,7 @@ export class App {
     // Menus get the wipe and the drifting sparks; a game or a contest gets a clean picture.
     const menu = screen.el.classList.contains('screen');
     fx.setAmbient(menu);
+    music.setMenu(menu);
     if (menu && !first) fx.wipe();
     this.syncBody();
   }
@@ -581,6 +588,7 @@ export class App {
     const cam = this.renderer.camera;
     const e = cam.matrixWorld.elements;
     audio.sfx.hear(cam.position.x, cam.position.y, cam.position.z, e[0], e[2]);
+    music.update();
     fx.update(dt);
     this.current?.update?.(dt, t);
   }

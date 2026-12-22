@@ -1,0 +1,45 @@
+{
+ "lufs": -16.0,
+ "songs": [
+  {
+   "file": "back-then.mp3",
+   "title": "Back Then",
+   "artist": "Alana Jordan",
+   "seconds": 180.0,
+   "lufs": -16.0,
+   "peak": -3.9
+  },
+  {
+   "file": "bag-talk.mp3",
+   "title": "Bag Talk",
+   "artist": "VellumLounge",
+   "seconds": 114.9,
+   "lufs": -16.0,
+   "peak": -5.1
+  },
+  {
+   "file": "block.mp3",
+   "title": "Block",
+   "artist": "Kontraa",
+   "seconds": 186.9,
+   "lufs": -16.0,
+   "peak": -2.9
+  },
+  {
+   "file": "boss-shit-crossland-remix.mp3",
+   "title": "Boss Shit (Crossland Remix)",
+   "artist": "AAP ft. Grafezzy",
+   "seconds": 194.7,
+   "lufs": -16.0,
+   "peak": -3.5
+  },
+  {
+   "file": "city-hustle.mp3",
+   "title": "City Hustle",
+   "artist": "Tuck9",
+   "seconds": 196.7,
+   "lufs": -15.9,
+   "peak": -0.6
+  }
+ ]
+}

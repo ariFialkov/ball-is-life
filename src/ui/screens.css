@@ -383,6 +383,8 @@ body[data-scene='reel'] #gl { filter: saturate(0.85) brightness(0.62) contrast(1
 /* The team's colour, darkened so white text reads on any team (some are yellow or ice blue). */
 .hub-card { background: linear-gradient(105deg, color-mix(in srgb, var(--tc) 62%, #070914) 0, color-mix(in srgb, var(--tc) 38%, #070914) 46%, rgba(7, 9, 20, 0.9) 78%); border-top-color: var(--ta); color: #fff; }
 .hub-card .kicker { color: #fff; opacity: 0.9; }
+/* (On a sideways phone only a sliver of the game log is left: the stakes get its room.) */
+@media (max-height: 400px) and (min-aspect-ratio: 1/1) { .hub-card + .fill { display: none; } .hub-card { flex: none; } }
 .hub .panel.volt { border-top-color: var(--ta); }
 .hub .panel.volt h3 { background: var(--ta); color: var(--tat); box-shadow: 4px 4px 0 #fff; }
 
@@ -542,3 +544,49 @@ body[data-scene='reel'] #gl { filter: saturate(0.85) brightness(0.62) contrast(1
   .mu-rival i { display: none; }
   .create .mu-rules { display: none; }
 }
+
+/* ---------- The radio: bottom left on every menu, which makes room for it ---------- */
+:root { --radio-w: 266px; --radio-h: 46px; }
+#radio { position: fixed; left: calc(18px + var(--safe-left)); bottom: calc(12px + var(--safe-bottom)); z-index: 3; width: var(--radio-w); height: var(--radio-h); display: none; align-items: center; gap: 10px; padding: 0 0 0 12px; background: rgba(5, 7, 15, 0.86); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 3px 0 0 var(--red); transform: skewX(-10deg); font-family: var(--font-display); animation: radioIn 0.5s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.radio-on #radio { display: flex; }
+@keyframes radioIn { from { opacity: 0; transform: skewX(-10deg) translateX(-24px); } to { opacity: 1; transform: skewX(-10deg); } }
+#radio > * { transform: skewX(10deg); }
+.radio-bars { flex: none; display: flex; align-items: flex-end; gap: 2px; height: 15px; }
+.radio-bars i { width: 3px; height: 100%; background: var(--red); transform: scaleY(0.2); transform-origin: bottom; }
+.radio-bars i:nth-child(2) { background: #fff; } .radio-bars i:nth-child(3) { background: var(--blue); }
+.playing .radio-bars i { animation: radioBar 0.9s ease-in-out infinite alternate; }
+.playing .radio-bars i:nth-child(2) { animation-duration: 0.62s; animation-delay: -0.3s; } .playing .radio-bars i:nth-child(3) { animation-duration: 0.76s; animation-delay: -0.5s; }
+@keyframes radioBar { 0% { transform: scaleY(0.25); } 45% { transform: scaleY(0.95); } 70% { transform: scaleY(0.5); } 100% { transform: scaleY(0.8); } }
+.radio-text { flex: 1; min-width: 0; line-height: 1.05; }
+.radio-text b, .radio-text small { display: block; overflow: hidden; white-space: nowrap; }
+.radio-text span { display: inline-block; vertical-align: top; }
+.radio-text b { font-weight: 800; font-size: 16px; letter-spacing: 0.01em; color: #fff; }
+.radio-text small { margin-top: 2px; font-weight: 700; font-size: 12px; letter-spacing: 0.04em; color: var(--muted); }
+#radio .radio-skip { flex: none; align-self: stretch; min-width: 44px; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; transform: none; transition: background 0.15s; }
+.radio-skip svg { width: 16px; height: 16px; fill: currentColor; transform: skewX(10deg); }
+.radio-skip kbd { font: 800 11px/1 var(--font-display); color: var(--accent); transform: skewX(10deg); }
+.radio-skip kbd:empty { display: none; }
+.radio-skip:hover { background: var(--red); } .radio-skip:active { background: #ff6a78; }
+.radio-on .screen .frame-foot, .radio-on .menu .menu-foot { min-height: var(--radio-h); padding-left: calc(var(--radio-w) + 18px); }
+.radio-on .screen.center { padding-bottom: calc(18px + var(--radio-h) + var(--safe-bottom)); }
+.radio-on .screen.center .frame-foot { min-height: 0; padding-left: 0; }
+@media (max-height: 460px) { :root { --radio-w: 206px; --radio-h: 38px; } #radio { bottom: calc(8px + var(--safe-bottom)); } .radio-text b { font-size: 14px; } .radio-text small { margin-top: 1px; font-size: 11px; }
+  /* (A results card fills a sideways phone: its buttons go beside the radio, not above it.) */
+  .radio-on .screen.center { padding-bottom: calc(8px + var(--safe-bottom)); }
+  .radio-on .screen.center .frame-foot { padding-left: calc(var(--radio-w) + 18px); }
+  .radio-on .screen.center .frame-foot .fine { max-width: 24%; }
+}
+/* (The tab above already says it: every row fits without it.) */
+@media (max-height: 400px) { .gameplay h3 { display: none; } }
+/* A tall phone's buttons need the whole width: the radio gets a slim strip under them. */
+@media (max-aspect-ratio: 1/1) and (max-width: 700px) {
+  :root { --radio-h: 40px; }
+  #radio { bottom: calc(8px + var(--safe-bottom)); }
+  .radio-on .screen, .radio-on .screen.center { padding-bottom: calc(14px + var(--radio-h) + var(--safe-bottom)); }
+  .radio-on .screen .frame-foot, .radio-on .menu .menu-foot { min-height: 0; padding-left: 0; }
+}
+/* Short phones: the player's picture gives the radio its room, never the stakes or the ratings. */
+@media (max-aspect-ratio: 1/1) and (max-height: 760px) { .radio-on .mu-body, .radio-on .matchup.solo .mu-body { grid-template-rows: 36% minmax(0, 1fr); } }
+/* (The platform's test panel, on the test server only, sits above it.) */
+.radio-on .rf-dev-panel--bottom-left { bottom: calc(22px + var(--radio-h) + var(--safe-bottom)) !important; }
+@media (prefers-reduced-motion: reduce) { #radio, .playing .radio-bars i { animation: none; } .playing .radio-bars i { transform: scaleY(0.6); } }

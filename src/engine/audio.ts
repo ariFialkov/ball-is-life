@@ -5,6 +5,8 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   enabled = true;
+  /** Called when the sound starts, stops or is switched on or off (the music follows it). */
+  onState: () => void = () => undefined;
 
   private ensure() {
     if (!this.ctx) {
@@ -13,6 +15,7 @@ export class AudioEngine {
         this.master = this.ctx.createGain();
         this.master.gain.value = 0.6;
         this.master.connect(this.ctx.destination);
+        this.ctx.onstatechange = () => this.onState();
       } catch {
         this.enabled = false;
       }
@@ -59,6 +62,13 @@ export class AudioEngine {
   setEnabled(v: boolean) {
     this.enabled = v;
     if (this.master) this.master.gain.value = v ? 0.6 : 0;
+    this.onState();
+  }
+
+  /** Where the menu music (music.ts) goes in: straight through, since every song is already levelled. */
+  musicBus(): { ctx: AudioContext; input: AudioNode } | null {
+    const ctx = this.ensure();
+    return ctx && this.master ? { ctx, input: this.master } : null;
   }
 
   private crowdIn: AudioNode | null = null;

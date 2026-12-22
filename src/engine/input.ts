@@ -34,6 +34,8 @@ export interface NavState {
   right: boolean;
   confirm: boolean;
   back: boolean;
+  /** The next song on the menu radio (a click of the right stick). */
+  skip: boolean;
 }
 
 export interface InputState {
@@ -69,6 +71,7 @@ interface Raw {
   navDir: Dir | null;
   confirm: boolean;
   back: boolean;
+  skip: boolean;
   active: boolean;
 }
 
@@ -310,6 +313,7 @@ export class Input {
       if (r.navDir) navDir = r.navDir;
       if (r.confirm) nav.confirm = true;
       if (r.back) nav.back = true;
+      if (r.skip) nav.skip = true;
       if (r.active) padActive = true;
     }
     if (lastPad) {
@@ -455,6 +459,7 @@ export class Input {
       navDir,
       confirm: this.keysDown.has('Enter'),
       back: this.keysDown.has('Escape') || (!typing && this.keysDown.has('Backspace')),
+      skip: false,
       active: this.keys.size > 0 || this.keysDown.size > 0,
     };
   }
@@ -502,6 +507,7 @@ export class Input {
     else if (Math.max(Math.abs(ax), Math.abs(ay)) > 0.6) navDir = Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : ay > 0 ? 'down' : 'up';
     const confirm = edge(0);
     const back = edge(1);
+    const skip = edge(11);
     // Skill stick flick: the right stick snapping out from rest.
     let flick: { x: number; y: number } | null = null;
     const rx = pad.axes[2] ?? 0;
@@ -531,7 +537,7 @@ export class Input {
       mem.prev[i] = !!pad.buttons[i]?.pressed;
     }
     if (rmag > 0.5) active = true;
-    return { mx, my, moving, held, tapped: new Set(), flick, navDir, confirm, back, active };
+    return { mx, my, moving, held, tapped: new Set(), flick, navDir, confirm, back, skip, active };
   }
 
   consume(action: Action) {
@@ -550,7 +556,7 @@ function emptyActions(): Record<Action, boolean> {
 }
 
 function emptyNav(): NavState {
-  return { up: false, down: false, left: false, right: false, confirm: false, back: false };
+  return { up: false, down: false, left: false, right: false, confirm: false, back: false, skip: false };
 }
 
 /** Builds the on-screen touch controls and wires them to an Input. */

@@ -48,6 +48,8 @@ export interface Settings {
   commentary: boolean;
   /** The crowd's noise: its murmur, its reactions, its chants. */
   crowd: boolean;
+  /** The radio in the menus. */
+  music: boolean;
 }
 
 export interface CareerGameLog {
@@ -133,7 +135,7 @@ const VERSION = 2;
 function defaults(): SaveData {
   return {
     version: VERSION,
-    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true, crowd: true },
+    settings: { quarterLength: 120, camera: '2k', sound: true, touch: 'auto', quality: 'auto', coop: false, coopSwap: false, commentary: true, crowd: true, music: true },
     career: null,
     playoffs: null,
     rounds: [],

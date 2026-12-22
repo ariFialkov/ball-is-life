@@ -1,6 +1,7 @@
 import { App, h, type Screen } from '../../app/app.ts';
 import { store } from '../../app/store.ts';
 import { audio } from '../../engine/audio.ts';
+import { music } from '../../engine/music.ts';
 import { frame } from '../common.ts';
 import { platform, ROLLERZ_URL } from '../../platform/rollerz.ts';
 import { formatOdds } from '../../platform/lines.ts';
@@ -28,11 +29,12 @@ export function settingsScreen(app: App, tab = 0): Screen {
   };
   const gameplay = h(
     'div',
-    { class: 'panel fill' },
+    { class: 'panel fill scroll-y gameplay' },
     h('h3', {}, 'GAMEPLAY'),
     toggle('Quarter length', [{ v: 60, l: '1 MIN' }, { v: 120, l: '2 MIN' }, { v: 180, l: '3 MIN' }], () => s.quarterLength, (v) => (s.quarterLength = v)),
     toggle('Camera', [{ v: '2k', l: '2K CAM' }, { v: 'broadcast', l: 'BROADCAST' }], () => s.camera, (v) => (s.camera = v)),
     toggle('Sound', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.sound ? 1 : 0), (v) => { s.sound = v === 1; audio.setEnabled(s.sound && !platform.platformMuted); }),
+    toggle('Menu music', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.music ? 1 : 0), (v) => { s.music = v === 1; music.setWanted(s.music); }),
     toggle('Commentary', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.commentary ? 1 : 0), (v) => (s.commentary = v === 1)),
     toggle('Crowd noise', [{ v: 1, l: 'ON' }, { v: 0, l: 'OFF' }], () => (s.crowd ? 1 : 0), (v) => (s.crowd = v === 1)),
     toggle('Touch controls', [{ v: 'auto', l: 'AUTO' }, { v: 'on', l: 'ON' }, { v: 'off', l: 'OFF' }], () => s.touch, (v) => (s.touch = v)),
@@ -45,9 +47,9 @@ export function settingsScreen(app: App, tab = 0): Screen {
     h(
       'div',
       { class: 'controls-help' },
-      h('div', {}, h('h4', {}, 'Keyboard'), dl([['WASD', 'Move'], ['Shift', 'Sprint'], ['Space / J', 'Shoot (hold, release in the green) · Steal'], ['E / K', 'Pass · Switch · Call for the ball'], ['Q / L', 'Bounce pass'], ['R / I', 'Lob pass · Block · Rebound'], ['F', 'Call a screen (with the ball) · Set one (off it)'], ['Arrow keys', 'Dribble moves (skill stick)'], ['Esc / P', 'Pause'], ['Arrows + Enter / Esc', 'Menus']])),
-      h('div', {}, h('h4', {}, 'PlayStation'), dl([['Left stick', 'Move'], ['R2', 'Sprint'], ['Square', 'Shoot · Steal'], ['Cross', 'Pass · Switch · Call for the ball'], ['Circle', 'Bounce pass'], ['Triangle', 'Lob pass · Block · Rebound'], ['L1', 'Call a screen (with the ball) · Set one (off it)'], ['Right stick', 'Dribble moves'], ['Options', 'Pause'], ['D-pad + Cross / Circle', 'Menus']])),
-      h('div', {}, h('h4', {}, 'Xbox'), dl([['Left stick', 'Move'], ['RT', 'Sprint'], ['X', 'Shoot · Steal'], ['A', 'Pass · Switch · Call for the ball'], ['B', 'Bounce pass'], ['Y', 'Lob pass · Block · Rebound'], ['LB', 'Call a screen (with the ball) · Set one (off it)'], ['Right stick', 'Dribble moves'], ['Menu', 'Pause'], ['D-pad + A / B', 'Menus']])),
+      h('div', {}, h('h4', {}, 'Keyboard'), dl([['WASD', 'Move'], ['Shift', 'Sprint'], ['Space / J', 'Shoot (hold, release in the green) · Steal'], ['E / K', 'Pass · Switch · Call for the ball'], ['Q / L', 'Bounce pass'], ['R / I', 'Lob pass · Block · Rebound'], ['F', 'Call a screen (with the ball) · Set one (off it)'], ['Arrow keys', 'Dribble moves (skill stick)'], ['Esc / P', 'Pause'], ['Arrows + Enter / Esc', 'Menus'], ['N', 'Next song (menus)']])),
+      h('div', {}, h('h4', {}, 'PlayStation'), dl([['Left stick', 'Move'], ['R2', 'Sprint'], ['Square', 'Shoot · Steal'], ['Cross', 'Pass · Switch · Call for the ball'], ['Circle', 'Bounce pass'], ['Triangle', 'Lob pass · Block · Rebound'], ['L1', 'Call a screen (with the ball) · Set one (off it)'], ['Right stick', 'Dribble moves'], ['Options', 'Pause'], ['D-pad + Cross / Circle', 'Menus'], ['R3', 'Next song (menus)']])),
+      h('div', {}, h('h4', {}, 'Xbox'), dl([['Left stick', 'Move'], ['RT', 'Sprint'], ['X', 'Shoot · Steal'], ['A', 'Pass · Switch · Call for the ball'], ['B', 'Bounce pass'], ['Y', 'Lob pass · Block · Rebound'], ['LB', 'Call a screen (with the ball) · Set one (off it)'], ['Right stick', 'Dribble moves'], ['Menu', 'Pause'], ['D-pad + A / B', 'Menus'], ['RS', 'Next song (menus)']])),
       h('div', {}, h('h4', {}, 'Touch'), dl([['Left stick', 'Move'], ['SHOOT / STEAL', 'Hold & release to shoot'], ['PASS / SWITCH', 'Pass · Switch · Call'], ['LOB / BLOCK', 'Lob pass · Block'], ['SCREEN', 'Call or set a screen'], ['SPRINT', 'Hold to sprint'], ['Swipe right side', 'Dribble moves']])),
       h('div', {}, h('h4', {}, 'Dribble moves'), dl([['Forward', 'Hesitation'], ['Away from the ball', 'Crossover'], ['Toward the ball', 'Spin'], ['Back-diagonal, away', 'Between the legs'], ['Back-diagonal, toward', 'Behind the back'], ['Straight back', 'Step-back']])),
     ),
